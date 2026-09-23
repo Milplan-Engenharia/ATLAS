@@ -1,11 +1,11 @@
 """Migrações leves para o SQLite local, sem Alembic.
 
 `db.create_all()` só cria tabelas que ainda não existem — não adiciona colunas
-novas a uma tabela já existente. Como o SAM já roda com dados reais, qualquer
+novas a uma tabela já existente. Como o SAMI já roda com dados reais, qualquer
 coluna nova em um model existente precisa de um `ALTER TABLE` explícito aqui.
 Cada migração é idempotente (verifica se a coluna já existe antes de adicionar).
 """
-from sam.extensions import db
+from sami.extensions import db
 
 # (tabela, coluna, definição SQL) — adicionar no fim da lista conforme necessário.
 _COLUMNS = [

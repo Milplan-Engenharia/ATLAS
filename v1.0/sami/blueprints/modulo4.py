@@ -1,28 +1,25 @@
 import csv
 import io
-import re
 from datetime import datetime, timedelta
 
 from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
-from sam.block_actions import freeze_devices, remove_freeze
-from sam.data_sync import sync_all
-from sam.emc_lookup import build_emc_info_by_serial, get_emc_info_for_serial
-from sam.extensions import db
-from sam.models import AbsoluteCredential, AuditLog, Device, SyncState
-from sam.table_filters import apply_filters, read_filters_from_args
+from sami.block_actions import freeze_devices, remove_freeze
+from sami.data_sync import sync_all
+from sami.emc_lookup import build_emc_info_by_serial, get_emc_info_for_serial
+from sami.extensions import db
+from sami.models import AbsoluteCredential, AuditLog, Device, SyncState
+from sami.table_filters import apply_filters, read_filters_from_args
 
-bp = Blueprint("modulo1", __name__, url_prefix="/modulo1")
+bp = Blueprint("modulo4", __name__, url_prefix="/modulo4")
 
-# Documentação: seção 4.1 — padrão esperado é EMC + número de patrimônio (só dígitos).
-NAME_PATTERN = re.compile(r"^EMC\d+$")
-
-# Colunas filtráveis por texto na listagem (mesmo padrão a repetir nos módulos 2 e 3).
+# Colunas filtráveis por texto na listagem (mesmo padrão do Módulo 1).
 FILTER_COLUMNS = [
     "device_name",
     "serial_number",
     "current_username",
+    "os_name",
     "filial",
     "imobilizado",
     "last_action",
@@ -42,19 +39,20 @@ def _build_emc_columns_by_device(devices) -> tuple[dict, dict]:
     return filial_by_device, imobilizado_by_device
 
 
-def _is_nonconforming(device_name: str | None) -> bool:
-    if not device_name:
-        return True
-    return NAME_PATTERN.match(device_name.strip()) is None
+def _is_windows10(device: Device) -> bool:
+    """Windows 10 e 11 usam a mesma numeração de kernel (10.0.x); o campo
+    operatingSystem.name do Absolute é quem diferencia de forma confiável
+    (confirmado com dados reais: "Microsoft Windows 10 Pro" x "...11 Pro")."""
+    return bool(device.os_name) and "windows 10" in device.os_name.lower()
 
 
-def _nonconforming_devices():
+def _windows10_devices():
     devices = Device.query.order_by(Device.device_name.asc()).all()
-    return [d for d in devices if _is_nonconforming(d.device_name)]
+    return [d for d in devices if _is_windows10(d)]
 
 
 def _latest_audit_by_device():
-    rows = AuditLog.query.filter_by(module="modulo1").order_by(AuditLog.created_at.desc()).all()
+    rows = AuditLog.query.filter_by(module="modulo4").order_by(AuditLog.created_at.desc()).all()
     latest = {}
     for row in rows:
         latest.setdefault(row.device_uid, row)
@@ -76,7 +74,7 @@ def index():
     sync_state = SyncState.query.filter_by(source="absolute").first()
     emc_sync_state = SyncState.query.filter_by(source="emc").first()
 
-    devices = _nonconforming_devices()
+    devices = _windows10_devices()
     latest_audit = _latest_audit_by_device()
     total_count = len(devices)
 
@@ -88,6 +86,7 @@ def index():
         "device_name": lambda d: d.device_name,
         "serial_number": lambda d: d.serial_number,
         "current_username": lambda d: d.current_username,
+        "os_name": lambda d: d.os_name,
         "filial": lambda d: filial_by_device.get(d.device_uid),
         "imobilizado": lambda d: imobilizado_by_device.get(d.device_uid),
         "last_action": lambda d: last_action_by_device.get(d.device_uid),
@@ -104,7 +103,7 @@ def index():
             next_sync_at = sync_state.last_synced_at + min_interval
 
     return render_template(
-        "modulo1.html",
+        "modulo4.html",
         devices=devices,
         total_count=total_count,
         filters=filters,
@@ -136,9 +135,9 @@ def sincronizar():
                 f"(intervalo mínimo de {current_app.config['MIN_SYNC_INTERVAL_MINUTES']} min).",
                 "warning",
             )
-            return redirect(url_for("modulo1.index"))
+            return redirect(url_for("modulo4.index"))
 
-    # Atualiza Absolute e EMC juntos — mesmo botão, mesmo intervalo mínimo.
+    # Mesmo cache/estado do Módulo 1 — Absolute e EMC são compartilhados entre módulos.
     result = sync_all(current_user.username)
 
     if result.absolute_error:
@@ -152,7 +151,7 @@ def sincronizar():
     else:
         flash(f"EMC: {result.emc_count} item(ns) de contrato atualizados.", "success")
 
-    return redirect(url_for("modulo1.index"))
+    return redirect(url_for("modulo4.index"))
 
 
 def _devices_from_form():
@@ -171,7 +170,7 @@ def _devices_from_form():
 def confirmar_bloqueio():
     devices, emc_columns = _devices_from_form()
     if devices is None:
-        return redirect(url_for("modulo1.index"))
+        return redirect(url_for("modulo4.index"))
     filial_by_device, imobilizado_by_device = emc_columns
 
     return render_template(
@@ -181,8 +180,8 @@ def confirmar_bloqueio():
         filial_by_device=filial_by_device,
         imobilizado_by_device=imobilizado_by_device,
         mostrar_mensagem=True,
-        form_action=url_for("modulo1.bloquear"),
-        voltar_url=url_for("modulo1.index"),
+        form_action=url_for("modulo4.bloquear"),
+        voltar_url=url_for("modulo4.index"),
     )
 
 
@@ -194,11 +193,11 @@ def bloquear():
 
     if not device_uids:
         flash("Nenhuma máquina selecionada.", "warning")
-        return redirect(url_for("modulo1.index"))
+        return redirect(url_for("modulo4.index"))
 
-    success, notice = freeze_devices("modulo1", device_uids, message, current_user.username)
+    success, notice = freeze_devices("modulo4", device_uids, message, current_user.username)
     flash(notice, "success" if success else "danger")
-    return redirect(url_for("modulo1.index"))
+    return redirect(url_for("modulo4.index"))
 
 
 @bp.route("/confirmar-desbloqueio", methods=["POST"])
@@ -206,7 +205,7 @@ def bloquear():
 def confirmar_desbloqueio():
     devices, emc_columns = _devices_from_form()
     if devices is None:
-        return redirect(url_for("modulo1.index"))
+        return redirect(url_for("modulo4.index"))
     filial_by_device, imobilizado_by_device = emc_columns
 
     return render_template(
@@ -216,8 +215,8 @@ def confirmar_desbloqueio():
         filial_by_device=filial_by_device,
         imobilizado_by_device=imobilizado_by_device,
         mostrar_mensagem=False,
-        form_action=url_for("modulo1.desbloquear"),
-        voltar_url=url_for("modulo1.index"),
+        form_action=url_for("modulo4.desbloquear"),
+        voltar_url=url_for("modulo4.index"),
     )
 
 
@@ -228,23 +227,23 @@ def desbloquear():
 
     if not device_uids:
         flash("Nenhuma máquina selecionada.", "warning")
-        return redirect(url_for("modulo1.index"))
+        return redirect(url_for("modulo4.index"))
 
-    success, notice = remove_freeze("modulo1", device_uids, current_user.username)
+    success, notice = remove_freeze("modulo4", device_uids, current_user.username)
     flash(notice, "success" if success else "danger")
-    return redirect(url_for("modulo1.index"))
+    return redirect(url_for("modulo4.index"))
 
 
 @bp.route("/exportar.csv")
 @login_required
 def exportar_csv():
-    devices = _nonconforming_devices()
+    devices = _windows10_devices()
     emc_info_by_serial = build_emc_info_by_serial()
 
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
     writer.writerow(
-        ["device_uid", "device_name", "serial_number", "esn", "current_username", "filial", "imobilizado"]
+        ["device_uid", "device_name", "serial_number", "esn", "current_username", "os_name", "filial", "imobilizado"]
     )
     for d in devices:
         info = get_emc_info_for_serial(d.serial_number, emc_info_by_serial)
@@ -255,6 +254,7 @@ def exportar_csv():
                 d.serial_number,
                 d.esn,
                 d.current_username,
+                d.os_name,
                 info.get("filial"),
                 info.get("imobilizado"),
             ]
@@ -263,5 +263,5 @@ def exportar_csv():
     return Response(
         buffer.getvalue(),
         mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=sam_modulo1_nomenclatura.csv"},
+        headers={"Content-Disposition": "attachment; filename=sami_modulo4_windows10.csv"},
     )

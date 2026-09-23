@@ -1,8 +1,8 @@
 from flask_login import login_required
 from flask import Blueprint, render_template
 
-from sam.models import AbsoluteCredential, ProtheusCredential, SyncState
-from sam.extensions import db
+from sami.models import AbsoluteCredential, ProtheusCredential, SyncState
+from sami.extensions import db
 
 bp = Blueprint("dashboard", __name__)
 

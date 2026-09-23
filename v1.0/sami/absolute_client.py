@@ -41,7 +41,7 @@ DEVICE_FIELDS = [
 
 def parse_absolute_datetime(value: str | None):
     """Converte um datetime ISO 8601 do Absolute (ex.: "2026-09-22T22:58:22.470Z")
-    para um datetime naive em UTC, no mesmo padrão usado no resto do SAM."""
+    para um datetime naive em UTC, no mesmo padrão usado no resto do SAMI."""
     if not value:
         return None
     try:
@@ -128,7 +128,7 @@ class AbsoluteClient:
         self._request("GET", "/v3/reporting/devices", query_params={"pageSize": "1", "select": "deviceUid"})
 
     def list_devices(self, page_size: int = 200, max_pages: int = 100) -> list[dict]:
-        """Retorna todos os dispositivos (paginado) com os campos usados pelo SAM."""
+        """Retorna todos os dispositivos (paginado) com os campos usados pelo SAMI."""
         devices: list[dict] = []
         next_page = None
 

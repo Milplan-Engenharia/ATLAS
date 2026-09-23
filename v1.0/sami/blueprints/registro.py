@@ -5,9 +5,9 @@ from datetime import datetime, timedelta
 from flask import Blueprint, Response, render_template, request
 from flask_login import login_required
 
-from sam.emc_lookup import build_emc_info_by_serial, get_emc_info_for_serial
-from sam.models import AuditLog, Device
-from sam.table_filters import apply_filters, read_filters_from_args
+from sami.emc_lookup import build_emc_info_by_serial, get_emc_info_for_serial
+from sami.models import AuditLog, Device
+from sami.table_filters import apply_filters, read_filters_from_args
 
 bp = Blueprint("registro", __name__, url_prefix="/registro")
 
@@ -35,7 +35,7 @@ FILTER_COLUMNS = [
 ]
 
 # Trava de segurança: o log cresce indefinidamente (sem rotina de retenção ainda —
-# ver README). Sem isso, uma instância antiga do SAM carregaria o histórico inteiro
+# ver README). Sem isso, uma instância antiga do SAMI carregaria o histórico inteiro
 # na memória a cada acesso à tela.
 MAX_ROWS = 5000
 
@@ -185,5 +185,5 @@ def exportar_csv():
     return Response(
         buffer.getvalue(),
         mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=sam_registro.csv"},
+        headers={"Content-Disposition": "attachment; filename=sami_registro.csv"},
     )

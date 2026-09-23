@@ -3,8 +3,8 @@ import os
 import click
 from flask import Flask
 
-from sam.config import Config, INSTANCE_DIR
-from sam.extensions import db, login_manager
+from sami.config import Config, INSTANCE_DIR
+from sami.extensions import db, login_manager
 
 
 def create_app(config_class=Config):
@@ -17,12 +17,12 @@ def create_app(config_class=Config):
     login_manager.init_app(app)
 
     with app.app_context():
-        from sam.db_migrations import run_light_migrations
+        from sami.db_migrations import run_light_migrations
 
         run_light_migrations()
 
-    from sam import auth
-    from sam.blueprints import dashboard, modulo1, modulo4, registro, settings
+    from sami import auth
+    from sami.blueprints import dashboard, modulo1, modulo4, registro, settings
 
     app.register_blueprint(auth.bp)
     app.register_blueprint(dashboard.bp)
@@ -42,14 +42,14 @@ def register_cli(app: Flask):
         """Cria as tabelas do banco local (SQLite)."""
         with app.app_context():
             db.create_all()
-        click.echo("Banco de dados inicializado em instance/sam.db")
+        click.echo("Banco de dados inicializado em instance/sami.db")
 
     @app.cli.command("create-user")
     @click.argument("username")
     @click.password_option()
     def create_user(username, password):
-        """Cria (ou redefine a senha de) um usuário do SAM."""
-        from sam.models import User
+        """Cria (ou redefine a senha de) um usuário do SAMI."""
+        from sami.models import User
 
         with app.app_context():
             user = User.query.filter_by(username=username).first()

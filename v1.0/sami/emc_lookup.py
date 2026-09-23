@@ -3,7 +3,7 @@
 Regra de negócio: a chave de conciliação é o número de série, considerando
 sempre apenas os últimos 8 dígitos do número de série informado pela EMC.
 """
-from sam.models import EmcContractBranch, EmcContractItem
+from sami.models import EmcContractBranch, EmcContractItem
 
 
 def normalize_serial_key(serial: str | None) -> str:

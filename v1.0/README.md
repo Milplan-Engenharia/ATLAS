@@ -1,10 +1,10 @@
-# SAM — Sistema de Auditoria de Máquinas (v1.0)
+# SAMI — Sistema de Auditoria de Máquinas e Infraestrutura (v1.0)
 
-Aplicação Flask + SQLite. Baseada em `Documentação/SAM_Especificacao.docx`.
+Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAMI.docx`.
 
 ## Status atual
 
-- [x] Login (usuário/senha próprios do SAM)
+- [x] Login (usuário/senha próprios do SAMI)
 - [x] Tela de configuração de credenciais (Absolute + Protheus + EMC, cifradas em repouso)
 - [x] Mapeamento de filial x número de contrato EMC (tela de Configurações)
 - [x] Cliente da API do Absolute v3 (autenticação JWS/HS256, listagem de dispositivos, freeze/remove-freeze)
@@ -23,7 +23,7 @@ Aplicação Flask + SQLite. Baseada em `Documentação/SAM_Especificacao.docx`.
       Módulo 1, trocando a coluna "Status do agente" por "S.O.", cruzando
       `operatingSystem.name` do Absolute; usa o mesmo cache/sync compartilhado
 - [x] Ação **Retirar bloqueio** (remove-freeze) em todos os módulos, com a mesma tela de
-      confirmação explícita e o mesmo log de auditoria do bloqueio — `sam/block_actions.py`
+      confirmação explícita e o mesmo log de auditoria do bloqueio — `sami/block_actions.py`
       centraliza freeze/remove-freeze + audit_log para não duplicar essa lógica por módulo
 - [x] Tela **Registro** — histórico consolidado de bloqueios/desbloqueios de todos os
       módulos, com os mesmos filtros de texto por coluna + filtro por período (data de/até)
@@ -39,7 +39,7 @@ Aplicação Flask + SQLite. Baseada em `Documentação/SAM_Especificacao.docx`.
 - [ ] Leitura da view do Protheus (pyodbc) — necessária para os módulos 2 e 3
 - [ ] Retenção/expurgo de logs (a tela de Registro já existe, mas ainda lista tudo — sem
       job de expurgo, `audit_log` cresce indefinidamente; hoje só há uma trava de leitura,
-      `MAX_ROWS = 5000`, em `sam/blueprints/registro.py`)
+      `MAX_ROWS = 5000`, em `sami/blueprints/registro.py`)
 
 ## Rodando localmente
 
@@ -77,31 +77,31 @@ automaticamente em `instance/secret.key` no primeiro uso. **Esse arquivo não po
 ser perdido nem versionado** — sem ele as credenciais salvas não podem ser
 decifradas (já está no `.gitignore`).
 
-## Módulo 1 — Nomenclatura
+## Módulo 1 — Computer Name
 
 Compara `deviceName` (Absolute) contra o padrão `EMC` + dígitos. Fluxo:
 
-1. **Atualizar dados**: chama `sam/data_sync.py::sync_all`, que busca todos os dispositivos
+1. **Atualizar dados**: chama `sami/data_sync.py::sync_all`, que busca todos os dispositivos
    no Absolute (paginado) e todos os itens de contrato na EMC, gravando cada um no seu
    cache local (`devices` / `emc_contract_items`) com o mesmo padrão de upsert. Limitado a
    1 atualização a cada 30 min (`Config.MIN_SYNC_INTERVAL_MINUTES`), conforme a especificação
    — o intervalo é controlado pelo `SyncState` do Absolute e vale para os dois em conjunto.
    Esse mesmo `sync_all` deve ser reaproveitado pelos Módulos 2 e 3.
 2. A lista mostra apenas as máquinas fora do padrão, com as colunas **Filial** e
-   **Patrimônio** calculadas em tempo de render por `sam/emc_lookup.py::build_emc_info_by_serial`:
+   **Patrimônio** calculadas em tempo de render por `sami/emc_lookup.py::build_emc_info_by_serial`:
    número de série do Absolute → (últimos 8 dígitos) → `serie` no cache da EMC →
    `imobilizado` (Patrimônio, direto) e `numeroContrato` → filial mapeada em Configurações.
 3. Selecionar máquinas → **Bloquear máquinas selecionadas** ou **Retirar bloqueio** (dois
    botões no mesmo formulário, via `formaction`) → tela de confirmação explícita
    compartilhada (`templates/confirmar_acao.html`, obrigatória, nunca pulada, já mostra
    Filial e Patrimônio) → chamada real a `POST /v3/actions/requests/freeze` ou
-   `POST /v3/actions/freeze/remove-freeze`, via `sam/block_actions.py`.
+   `POST /v3/actions/freeze/remove-freeze`, via `sami/block_actions.py`.
 4. Cada tentativa é gravada em `audit_log` (sucesso ou falha, freeze ou remove-freeze).
    Uma falha marca a máquina com o selo "Falha — repetir" na listagem, para nova
    tentativa manual (nunca automática).
 5. A listagem tem filtro de texto por coluna (nome, série, usuário, filial, patrimônio,
-   última ação), via querystring (`?f_device_name=...`), usando `sam/table_filters.py`
-   — o mesmo helper (e o mesmo `sam/block_actions.py`) já é reaproveitado pelo Módulo 4
+   última ação), via querystring (`?f_device_name=...`), usando `sami/table_filters.py`
+   — o mesmo helper (e o mesmo `sami/block_actions.py`) já é reaproveitado pelo Módulo 4
    e deve seguir sendo usado pelos Módulos 2 e 3.
 
 ## Módulo 4 — Windows 10
@@ -111,7 +111,7 @@ confirmação, audit log, filtros, CSV), mudando apenas o critério da lista e a
 "Status do agente" → "S.O.":
 
 - Lista dispositivos cujo `operatingSystem.name` (cache local `devices.os_name`) contém
-  "windows 10" — ver `sam/blueprints/modulo4.py::_is_windows10`.
+  "windows 10" — ver `sami/blueprints/modulo4.py::_is_windows10`.
 - Windows 10 e 11 compartilham a mesma numeração de kernel (`10.0.x`); confirmado com
   dados reais que o Absolute diferencia corretamente por nome (`operatingSystem.name`
   vem "Microsoft Windows 10 Pro" ou "...11 Pro"), sem precisar inferir pelo build.
@@ -122,7 +122,7 @@ confirmação, audit log, filtros, CSV), mudando apenas o critério da lista e a
 ## Tela Registro
 
 Histórico consolidado de todas as ações de bloqueio/desbloqueio já registradas em
-`audit_log`, de qualquer módulo (`sam/blueprints/registro.py`):
+`audit_log`, de qualquer módulo (`sami/blueprints/registro.py`):
 
 - Mesmas colunas/filtros de texto dos módulos (nome, série, usuário logado, filial,
   patrimônio), calculados a partir do **número de série gravado no próprio log** — não
@@ -140,25 +140,26 @@ Histórico consolidado de todas as ações de bloqueio/desbloqueio já registrad
 
 Botão que só exporta um CSV (sem tela própria) com as máquinas que existem no cache do
 Absolute mas **não têm nenhum item de contrato correspondente na EMC**
-(`sam/blueprints/settings.py::inconsistencias_contratuais_csv`):
+(`sami/blueprints/settings.py::inconsistencias_contratuais_csv`):
 
-- Cruzamento pelo número de série (últimos 8 dígitos, mesma regra — `sam/emc_lookup.py`):
+- Cruzamento pelo número de série (últimos 8 dígitos, mesma regra — `sami/emc_lookup.py`):
   para cada dispositivo do Absolute, verifica se a chave de série existe entre os itens
   de contrato da EMC já sincronizados; se não existir (ou o dispositivo não tiver número
   de série), a máquina entra no relatório.
 - Colunas: número de série, nome da máquina, último usuário logado
   (`currentUsername`) e data/hora do último login/sincronização do agente
   (`lastConnectedDateTimeUtc`, novo campo `devices.last_connected_at`, adicionado
-  via `sam/db_migrations.py` e preenchido a partir da próxima sincronização).
+  via `sami/db_migrations.py` e preenchido a partir da próxima sincronização).
 - Testado com dados reais: 20 de 866 dispositivos do Absolute sem contrato correspondente
   na EMC — bate exatamente com a diferença (861 sincronizados − 841 que batem por série)
   observada quando a integração com a EMC foi validada.
 
 ## Sobre a API do Absolute
 
-A documentação em `Documentação/API_Absolute.pdf` (362 páginas) é, na prática,
-um PDF com texto vetorizado sem camada de texto selecionável — não foi possível
-extrair via OCR local. A implementação em `sam/absolute_client.py` foi construída
+A documentação em PDF fornecida pela Absolute (362 páginas, não versionada no
+projeto — recebida fora da pasta `Documentação/`) é, na prática, um PDF com texto
+vetorizado sem camada de texto selecionável — não foi possível extrair via OCR
+local. A implementação em `sami/absolute_client.py` foi construída
 a partir da documentação pública idêntica em https://api.absolute.com/api-doc/doc.html
 (mesmo conteúdo do PDF) e do OpenAPI spec oficial baixado de lá. Pontos-chave:
 
@@ -166,7 +167,7 @@ a partir da documentação pública idêntica em https://api.absolute.com/api-do
   string JWS (JSON Web Signature) compacta — método, uri, query-string e payload
   reais ficam assinados dentro do JWS, não na URL/verbo HTTP real.
 - Autenticação simétrica: `alg=HS256`, `kid=token_id`, assinatura HMAC-SHA256 com
-  a secret key. Ver `sam/absolute_client.py::_build_jws`.
+  a secret key. Ver `sami/absolute_client.py::_build_jws`.
 - `GET /v3/reporting/devices` — paginado via `metadata.pagination.nextPage`.
 - `POST /v3/actions/requests/freeze` — cria um pedido de bloqueio (`OnDemand`).
 - `POST /v3/actions/freeze/remove-freeze` — desbloqueia.
@@ -178,7 +179,7 @@ Validado em produção com credenciais reais: 866 dispositivos sincronizados com
 
 **Bug real já encontrado e corrigido**: a resposta de sucesso do `remove-freeze` (HTTP 202)
 normalmente não traz `data.requestUid` no corpo, diferente do `freeze`. A primeira versão
-de `sam/block_actions.py` usava a presença de `requestUid` para decidir se a ação foi
+de `sami/block_actions.py` usava a presença de `requestUid` para decidir se a ação foi
 bem-sucedida — um desbloqueio real (confirmado no `audit_log` como `status="success"`)
 aparecia com a mensagem em vermelho (falha) na tela. Corrigido retornando um `bool` de
 sucesso explícito em vez de inferir pelo `requestUid`. Testado contra a API real: bloqueio
@@ -186,8 +187,9 @@ e desbloqueio de uma máquina real, confirmando a cor correta da mensagem nos do
 
 ## Sobre a API da EMC
 
-Documentação: `Documentação/API_Itens_Contrato.pdf` (fornecida pela EMC, 3 páginas,
-texto selecionável). Resumo:
+Documentação: PDF "API Itens Contrato" fornecido pela EMC (3 páginas, texto
+selecionável, não versionado no projeto — recebido fora da pasta `Documentação/`).
+Resumo:
 
 - `POST https://integracao.api.emc.com.br/v1/token?cnpj_cpf={cnpj}&chave_api={chave}`
   → `{"token", "validade"}`.
@@ -202,7 +204,7 @@ texto selecionável). Resumo:
   cache é sobrescrito a cada sync, então um item que sai do contrato também some do
   cache local — mas essa informação ainda não é exibida em nenhuma tela).
 - Chave de conciliação com o Absolute: **últimos 8 dígitos** do número de série,
-  sempre normalizados a partir do `serie` da EMC (`sam/emc_lookup.py::normalize_serial_key`).
+  sempre normalizados a partir do `serie` da EMC (`sami/emc_lookup.py::normalize_serial_key`).
   Se dois números de série completos diferentes tiverem os mesmos últimos 8 caracteres,
   a busca é ambígua — não observado nos dados reais até agora, mas vale ter em mente.
 
@@ -211,7 +213,7 @@ WAF (Sucuri) que bloqueia com `HTTP 403` (`Block ID: BNP005`, "Bad bot access at
 qualquer requisição cujo `User-Agent` identifique uma biblioteca HTTP automatizada — isso
 acontecia mesmo com credenciais válidas, antes de a EMC sequer avaliar CNPJ/chave. A causa
 só ficou clara inspecionando o corpo da resposta (era uma página HTML do Sucuri, não um JSON
-de erro da EMC). Corrigido em `sam/emc_client.py` enviando sempre um `User-Agent`/`Accept`
+de erro da EMC). Corrigido em `sami/emc_client.py` enviando sempre um `User-Agent`/`Accept`
 de navegador comum (`BROWSER_HEADERS`). Validado com credenciais reais após a correção:
 1.478 itens de contrato sincronizados, com 841 de 861 dispositivos do Absolute (97,7%)
 batendo pela chave de série — confirma que a regra dos últimos 8 dígitos está correta.
@@ -220,7 +222,7 @@ batendo pela chave de série — confirma que a regra dos últimos 8 dígitos es
 
 Sem Alembic por ora — `db.create_all()` cria tabelas novas mas não altera as existentes.
 Colunas novas em models já existentes (ex.: `devices.os_name`/`os_build` para o Módulo 4)
-entram em `sam/db_migrations.py::_COLUMNS` e são adicionadas via `ALTER TABLE` idempotente,
+entram em `sami/db_migrations.py::_COLUMNS` e são adicionadas via `ALTER TABLE` idempotente,
 rodado automaticamente a cada `create_app()`. Se a lista de migrações crescer muito, vale
 migrar para Alembic de verdade.
 
@@ -236,8 +238,8 @@ migrar para Alembic de verdade.
 3. Implementar a leitura da view do Protheus (`pyodbc`) e o cache/CSV combinado
    Absolute+Protheus (seção 7.1 da especificação) — pré-requisito dos Módulos 2 e 3.
 4. Módulo 2 (usuário logado x colaborador) e Módulo 3 (máquina sem registro) — reaproveitando
-   `sam/data_sync.py::sync_all`, `sam/emc_lookup.py`, `sam/table_filters.py` e
-   `sam/block_actions.py`.
+   `sami/data_sync.py::sync_all`, `sami/emc_lookup.py`, `sami/table_filters.py` e
+   `sami/block_actions.py`.
 5. Decidir se/como "máquina ainda contratada" (ausência no cache da EMC) vira critério
    de auditoria ou coluna nas listagens.
 6. Job/rotina de retenção de logs (seção 8: ex. 1 ano) — a tela Registro existe, mas

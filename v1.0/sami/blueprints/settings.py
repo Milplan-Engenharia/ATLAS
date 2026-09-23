@@ -5,12 +5,12 @@ from datetime import datetime
 from flask import Blueprint, Response, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
-from sam.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
-from sam.emc_client import EmcApiError, EmcClient
-from sam.emc_lookup import build_emc_info_by_serial, normalize_serial_key
-from sam.extensions import db
-from sam.models import AbsoluteCredential, Device, EmcContractBranch, EmcCredential, ProtheusCredential
-from sam.security import decrypt_secret, encrypt_secret
+from sami.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
+from sami.emc_client import EmcApiError, EmcClient
+from sami.emc_lookup import build_emc_info_by_serial, normalize_serial_key
+from sami.extensions import db
+from sami.models import AbsoluteCredential, Device, EmcContractBranch, EmcCredential, ProtheusCredential
+from sami.security import decrypt_secret, encrypt_secret
 
 bp = Blueprint("settings", __name__, url_prefix="/configuracoes")
 
@@ -129,7 +129,7 @@ def test_absolute():
 def inconsistencias_contratuais_csv():
     """Máquinas que existem no Absolute mas não têm item de contrato correspondente
     na EMC, cruzando pelo número de série (últimos 8 dígitos, mesma regra do
-    restante do SAM — ver `sam/emc_lookup.py`)."""
+    restante do SAMI — ver `sami/emc_lookup.py`)."""
     emc_info_by_serial = build_emc_info_by_serial()
     devices = Device.query.order_by(Device.device_name.asc()).all()
 
@@ -154,7 +154,7 @@ def inconsistencias_contratuais_csv():
     return Response(
         buffer.getvalue(),
         mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=sam_inconsistencias_contratuais.csv"},
+        headers={"Content-Disposition": "attachment; filename=sami_inconsistencias_contratuais.csv"},
     )
 
 

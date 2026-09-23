@@ -3,14 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}SAM{% endblock %} — Sistema de Auditoria de Máquinas</title>
+    <title>{% block title %}SAMI{% endblock %} — Sistema de Auditoria de Máquinas e Infraestrutura</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
     {% if current_user.is_authenticated %}
     <header class="topbar">
         <div class="topbar-inner">
-            <a class="brand" href="{{ url_for('dashboard.index') }}">SAM</a>
+            <a class="brand" href="{{ url_for('dashboard.index') }}">SAMI</a>
             <nav class="mainnav">
                 <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.endpoint == 'dashboard.index' }}">Início</a>
                 <div class="nav-dropdown">

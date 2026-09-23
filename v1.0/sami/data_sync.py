@@ -8,12 +8,12 @@ dados deve chamar `sync_all`, em vez de duplicar a lógica de sincronização.
 from dataclasses import dataclass
 from datetime import datetime
 
-from sam.absolute_client import AbsoluteApiError, AbsoluteClient, parse_absolute_datetime
-from sam.emc_client import EmcApiError, EmcClient
-from sam.emc_lookup import normalize_serial_key
-from sam.extensions import db
-from sam.models import AbsoluteCredential, Device, EmcContractItem, EmcCredential, SyncState
-from sam.security import decrypt_secret
+from sami.absolute_client import AbsoluteApiError, AbsoluteClient, parse_absolute_datetime
+from sami.emc_client import EmcApiError, EmcClient
+from sami.emc_lookup import normalize_serial_key
+from sami.extensions import db
+from sami.models import AbsoluteCredential, Device, EmcContractItem, EmcCredential, SyncState
+from sami.security import decrypt_secret
 
 
 @dataclass

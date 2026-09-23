@@ -8,10 +8,10 @@ não precise ser reimplementada em cada módulo.
 """
 from datetime import datetime
 
-from sam.absolute_client import AbsoluteApiError, AbsoluteClient
-from sam.extensions import db
-from sam.models import AbsoluteCredential, AuditLog, Device
-from sam.security import decrypt_secret
+from sami.absolute_client import AbsoluteApiError, AbsoluteClient
+from sami.extensions import db
+from sami.models import AbsoluteCredential, AuditLog, Device
+from sami.security import decrypt_secret
 
 
 def _get_absolute_client() -> AbsoluteClient | None:
@@ -47,14 +47,14 @@ def freeze_devices(module: str, device_uids: list[str], message: str, performed_
         return False, "Configure as credenciais do Absolute antes de bloquear máquinas."
 
     devices_by_uid = {d.device_uid: d for d in Device.query.filter(Device.device_uid.in_(device_uids)).all()}
-    request_title = f"SAM - {module} - {datetime.utcnow():%Y-%m-%d %H:%M:%S} UTC"
+    request_title = f"SAMI - {module} - {datetime.utcnow():%Y-%m-%d %H:%M:%S} UTC"
 
     try:
         result = client.freeze_devices(
             device_uids,
             request_title=request_title,
             message=message,
-            message_name=f"SAM - Bloqueio {module}",
+            message_name=f"SAMI - Bloqueio {module}",
         )
     except AbsoluteApiError as exc:
         _log_action(module, "freeze", device_uids, devices_by_uid, performed_by, status="failed", error_message=str(exc))

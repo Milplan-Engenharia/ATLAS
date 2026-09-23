@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "sam-dev",
+      "name": "sami-dev",
       "runtimeExecutable": "venv/Scripts/python.exe",
       "runtimeArgs": ["run.py"],
       "port": 5000

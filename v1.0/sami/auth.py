@@ -1,8 +1,8 @@
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 
-from sam.extensions import db, login_manager
-from sam.models import User
+from sami.extensions import db, login_manager
+from sami.models import User
 
 bp = Blueprint("auth", __name__)
 

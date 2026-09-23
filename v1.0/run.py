@@ -1,4 +1,4 @@
-from sam import create_app
+from sami import create_app
 
 app = create_app()
 

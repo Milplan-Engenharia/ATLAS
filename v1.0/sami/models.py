@@ -3,7 +3,7 @@ from datetime import datetime
 from flask_login import UserMixin
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from sam.extensions import db
+from sami.extensions import db
 
 
 class User(UserMixin, db.Model):
@@ -78,7 +78,7 @@ class EmcCredential(db.Model):
 
 
 class EmcContractBranch(db.Model):
-    """Mapeamento entre número de contrato EMC e a filial correspondente no SAM.
+    """Mapeamento entre número de contrato EMC e a filial correspondente no SAMI.
 
     A EMC identifica os equipamentos por número de contrato; a empresa usa sua
     própria nomenclatura de filiais, então o analista mantém esse de-para aqui.
