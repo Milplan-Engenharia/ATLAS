@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}Configurações{% endblock %}
+{% block content %}
+<h1>Configurações de credenciais</h1>
+<p class="subtitle">As credenciais ficam salvas de forma permanente (cifradas) e não precisam ser reconfiguradas a cada abertura do SAM.</p>
+
+<div class="card">
+    <h2 style="margin-top:0;">Absolute (API)</h2>
+    {% if absolute_cred.is_configured() %}
+        <p class="meta-text">
+            Configurado por {{ absolute_cred.updated_by or '—' }}
+            em {{ absolute_cred.updated_at.strftime('%d/%m/%Y %H:%M') if absolute_cred.updated_at else '—' }}.
+            {% if absolute_cred.expires_at %}
+                Token válido até <strong>{{ absolute_cred.expires_at.strftime('%d/%m/%Y') }}</strong>.
+            {% endif %}
+        </p>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('settings.save_absolute') }}">
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="region">Região / URL de login (Secure Endpoint Console)</label>
+                <select id="region" name="region">
+                    {% for key, info in regions.items() %}
+                        <option value="{{ key }}" {{ 'selected' if absolute_cred.region == key }}>{{ info.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-field">
+                <label for="expires_at">Validade do token</label>
+                <input type="date" id="expires_at" name="expires_at"
+                       value="{{ absolute_cred.expires_at.isoformat() if absolute_cred.expires_at else '' }}">
+                <small>Informativo — o Absolute permite tokens com validade de até 1 ano.</small>
+            </div>
+            <div class="form-field">
+                <label for="token_id">Token ID (Client ID)</label>
+                <input type="text" id="token_id" name="token_id" value="{{ absolute_cred.token_id }}" required>
+            </div>
+            <div class="form-field">
+                <label for="secret_key">Secret Key (Client Secret)</label>
+                <input type="password" id="secret_key" name="secret_key"
+                       placeholder="{{ '••••••••  (deixe em branco para manter a atual)' if absolute_cred.is_configured() else '' }}">
+                <small>Token gerado no Secure Endpoint Console com criptografia simétrica (HS256).</small>
+            </div>
+        </div>
+        <div class="btn-row">
+            <button type="submit" class="btn">Salvar credenciais do Absolute</button>
+        </div>
+    </form>
+
+    {% if absolute_cred.is_configured() %}
+        <div class="btn-row" style="margin-top:10px;">
+            <form method="post" action="{{ url_for('settings.test_absolute') }}">
+                <button type="submit" class="btn btn-secondary">Testar conexão</button>
+            </form>
+            <a href="{{ url_for('settings.inconsistencias_contratuais_csv') }}" class="btn btn-secondary">
+                Inconsistências contratuais
+            </a>
+        </div>
+        <p class="meta-text" style="margin-top:8px;">
+            "Inconsistências contratuais" exporta em CSV as máquinas que existem no Absolute
+            mas não têm item de contrato correspondente na EMC (cruzamento pelo número de série).
+        </p>
+    {% endif %}
+</div>
+
+<div class="card">
+    <h2 style="margin-top:0;">Protheus (SQL Server)</h2>
+    {% if protheus_cred.is_configured() %}
+        <p class="meta-text">
+            Configurado por {{ protheus_cred.updated_by or '—' }}
+            em {{ protheus_cred.updated_at.strftime('%d/%m/%Y %H:%M') if protheus_cred.updated_at else '—' }}.
+        </p>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('settings.save_protheus') }}">
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="server">Servidor</label>
+                <input type="text" id="server" name="server" value="{{ protheus_cred.server }}"
+                       placeholder="ex.: SQLPROTHEUS01\\PRD,1433" required>
+            </div>
+            <div class="form-field">
+                <label for="database">Banco de dados</label>
+                <input type="text" id="database" name="database" value="{{ protheus_cred.database }}">
+            </div>
+            <div class="form-field">
+                <label for="p_username">Usuário</label>
+                <input type="text" id="p_username" name="username" value="{{ protheus_cred.username }}" required>
+            </div>
+            <div class="form-field">
+                <label for="p_password">Senha</label>
+                <input type="password" id="p_password" name="password"
+                       placeholder="{{ '••••••••  (deixe em branco para manter a atual)' if protheus_cred.is_configured() else '' }}">
+            </div>
+        </div>
+        <div class="btn-row">
+            <button type="submit" class="btn">Salvar credenciais do Protheus</button>
+        </div>
+    </form>
+    <p class="meta-text" style="margin-top:12px;">
+        A leitura da view do Protheus será usada pelos Módulos 2 e 3 (em desenvolvimento).
+    </p>
+</div>
+
+<div class="card">
+    <h2 style="margin-top:0;">EMC (API de Itens de Contrato)</h2>
+    <p class="meta-text" style="margin-top:0;">
+        Fornecedor do Absolute. Usada para saber se a máquina ainda está contratada e a qual
+        filial ela pertence (via o mapeamento de número de contrato abaixo).
+    </p>
+    {% if emc_cred.is_configured() %}
+        <p class="meta-text">
+            Configurado por {{ emc_cred.updated_by or '—' }}
+            em {{ emc_cred.updated_at.strftime('%d/%m/%Y %H:%M') if emc_cred.updated_at else '—' }}.
+        </p>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('settings.save_emc') }}">
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="cnpj">CNPJ</label>
+                <input type="text" id="cnpj" name="cnpj" value="{{ emc_cred.cnpj }}"
+                       placeholder="00.000.000/0000-00" required>
+            </div>
+            <div class="form-field">
+                <label for="api_key">Chave API</label>
+                <input type="password" id="api_key" name="api_key"
+                       placeholder="{{ '••••••••  (deixe em branco para manter a atual)' if emc_cred.is_configured() else '' }}">
+            </div>
+        </div>
+        <div class="btn-row">
+            <button type="submit" class="btn">Salvar credenciais da EMC</button>
+        </div>
+    </form>
+
+    {% if emc_cred.is_configured() %}
+        <form method="post" action="{{ url_for('settings.test_emc') }}" style="margin-top:10px;">
+            <button type="submit" class="btn btn-secondary">Testar conexão</button>
+        </form>
+    {% endif %}
+</div>
+
+<div class="card">
+    <h2 style="margin-top:0;">Filiais x número de contrato (EMC)</h2>
+    <p class="meta-text" style="margin-top:0;">
+        A EMC identifica os equipamentos pelo número de contrato; informe aqui a qual filial
+        (na nomenclatura do SAM) cada número de contrato corresponde.
+    </p>
+
+    {% if branch_mappings %}
+    <table>
+        <thead>
+            <tr>
+                <th>Número de contrato</th>
+                <th>Filial</th>
+                <th style="width:90px;"></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for m in branch_mappings %}
+            <tr>
+                <td>{{ m.numero_contrato }}</td>
+                <td>{{ m.filial }}</td>
+                <td>
+                    <form method="post" action="{{ url_for('settings.delete_branch_mapping', mapping_id=m.id) }}">
+                        <button type="submit" class="btn btn-secondary" style="padding:4px 10px;font-size:0.8rem;">Remover</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+        <p class="meta-text">Nenhum mapeamento cadastrado ainda.</p>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('settings.add_branch_mapping') }}" style="margin-top:14px;">
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="numero_contrato">Número de contrato (EMC)</label>
+                <input type="text" id="numero_contrato" name="numero_contrato" required>
+            </div>
+            <div class="form-field">
+                <label for="filial">Filial</label>
+                <input type="text" id="filial" name="filial" placeholder="ex.: Rio de Janeiro" required>
+            </div>
+        </div>
+        <div class="btn-row">
+            <button type="submit" class="btn btn-secondary">Adicionar mapeamento</button>
+        </div>
+    </form>
+</div>
+{% endblock %}

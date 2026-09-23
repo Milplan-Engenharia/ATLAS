@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}SAM{% endblock %} — Sistema de Auditoria de Máquinas</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    {% if current_user.is_authenticated %}
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="{{ url_for('dashboard.index') }}">SAM</a>
+            <nav class="mainnav">
+                <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.endpoint == 'dashboard.index' }}">Início</a>
+                <div class="nav-dropdown">
+                    <button type="button" id="modulos-toggle"
+                            class="nav-dropdown-toggle {{ 'active' if request.endpoint and request.endpoint.startswith('modulo') }}">
+                        Módulos
+                    </button>
+                    <div class="nav-dropdown-menu" id="modulos-menu">
+                        <a href="{{ url_for('modulo1.index') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('modulo1.') }}">Módulo 1 — Computer Name</a>
+                        <span class="nav-dropdown-disabled">Módulo 2 — User Login <small>(em breve)</small></span>
+                        <span class="nav-dropdown-disabled">Módulo 3 — Active Register <small>(em breve)</small></span>
+                        <a href="{{ url_for('modulo4.index') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('modulo4.') }}">Módulo 4 — Windows 10</a>
+                    </div>
+                </div>
+                <a href="{{ url_for('registro.index') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('registro.') }}">Registro</a>
+                <a href="{{ url_for('settings.index') }}" class="{{ 'active' if request.endpoint == 'settings.index' }}">Configurações</a>
+            </nav>
+            <div class="topbar-user">
+                <span>{{ current_user.username }}</span>
+                <a href="{{ url_for('auth.change_password') }}">Alterar senha</a>
+                <a href="{{ url_for('auth.logout') }}">Sair</a>
+            </div>
+        </div>
+    </header>
+    {% endif %}
+
+    <main class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-stack">
+                    {% for category, message in messages %}
+                        <div class="flash flash-{{ category }}">{{ message }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+
+    {% if current_user.is_authenticated %}
+    <script src="{{ url_for('static', filename='js/nav.js') }}"></script>
+    {% endif %}
+</body>
+</html>

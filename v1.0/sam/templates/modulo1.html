@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Módulo 1 — Computer Name{% endblock %}
+{% block content %}
+<h1>Módulo 1 — Computer Name</h1>
+<p class="subtitle">Compara o nome da máquina no Absolute com o padrão esperado EMC + número de patrimônio.</p>
+
+{% if not absolute_configured %}
+    <div class="hint-box">
+        As credenciais do Absolute ainda não foram configuradas.
+        <a href="{{ url_for('settings.index') }}">Configure-as aqui</a> antes de atualizar os dados.
+    </div>
+{% endif %}
+
+<div class="meta-row">
+    <div class="meta-text">
+        {% if sync_state and sync_state.last_synced_at %}
+            Última atualização: {{ sync_state.last_synced_at.strftime('%d/%m/%Y %H:%M') }} UTC
+            por {{ sync_state.last_synced_by }} — {{ sync_state.device_count }} dispositivo(s) no cache.
+        {% else %}
+            Dados ainda não atualizados.
+        {% endif %}
+        {% if not can_sync and next_sync_at %}
+            <br>Próxima atualização disponível às {{ next_sync_at.strftime('%d/%m/%Y %H:%M') }} UTC
+            (intervalo mínimo de {{ min_sync_minutes }} min).
+        {% endif %}
+        {% if emc_sync_state and emc_sync_state.last_synced_at %}
+            <br>EMC (filiais): última atualização {{ emc_sync_state.last_synced_at.strftime('%d/%m/%Y %H:%M') }} UTC
+            — {{ emc_sync_state.device_count }} item(ns) de contrato no cache.
+        {% endif %}
+    </div>
+    <div class="btn-row" style="margin-top:0;">
+        <form method="post" action="{{ url_for('modulo1.sincronizar') }}">
+            <button type="submit" class="btn btn-secondary" {{ 'disabled' if not can_sync or not absolute_configured }}>
+                Atualizar dados
+            </button>
+        </form>
+        <a href="{{ url_for('modulo1.exportar_csv') }}" class="btn btn-secondary">Exportar CSV</a>
+    </div>
+</div>
+
+{% if total_count %}
+<form method="get" action="{{ url_for('modulo1.index') }}" class="card" style="margin-bottom:14px;">
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="f_device_name">Filtrar por nome da máquina</label>
+            <input type="text" id="f_device_name" name="f_device_name" value="{{ filters.device_name }}">
+        </div>
+        <div class="form-field">
+            <label for="f_serial_number">Filtrar por número de série</label>
+            <input type="text" id="f_serial_number" name="f_serial_number" value="{{ filters.serial_number }}">
+        </div>
+        <div class="form-field">
+            <label for="f_current_username">Filtrar por usuário logado</label>
+            <input type="text" id="f_current_username" name="f_current_username" value="{{ filters.current_username }}">
+        </div>
+        <div class="form-field">
+            <label for="f_filial">Filtrar por filial</label>
+            <input type="text" id="f_filial" name="f_filial" value="{{ filters.filial }}">
+        </div>
+        <div class="form-field">
+            <label for="f_imobilizado">Filtrar por patrimônio</label>
+            <input type="text" id="f_imobilizado" name="f_imobilizado" value="{{ filters.imobilizado }}">
+        </div>
+        <div class="form-field">
+            <label for="f_last_action">Filtrar por última ação</label>
+            <input type="text" id="f_last_action" name="f_last_action" value="{{ filters.last_action }}">
+        </div>
+    </div>
+    <div class="btn-row">
+        <button type="submit" class="btn btn-secondary">Filtrar</button>
+        <a href="{{ url_for('modulo1.index') }}" class="btn btn-secondary">Limpar filtros</a>
+    </div>
+</form>
+{% endif %}
+
+{% if devices %}
+<form method="post" id="modulo1-form">
+    <div class="card">
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:32px;"><input type="checkbox" id="select-all"></th>
+                    <th>Nome da máquina (Absolute)</th>
+                    <th>Número de série</th>
+                    <th>Usuário logado</th>
+                    <th>Filial</th>
+                    <th>Patrimônio</th>
+                    <th>Última ação</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for d in devices %}
+                <tr>
+                    <td><input type="checkbox" name="device_uids" value="{{ d.device_uid }}" class="row-check"></td>
+                    <td>{{ d.device_name or '(sem nome)' }}</td>
+                    <td>{{ d.serial_number or '—' }}</td>
+                    <td>{{ d.current_username or '—' }}</td>
+                    <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>
+                    <td>{{ imobilizado_by_device.get(d.device_uid) or '—' }}</td>
+                    <td>
+                        {% set audit = latest_audit.get(d.device_uid) %}
+                        {% if audit %}
+                            <span class="badge {{ 'badge-success' if audit.status == 'success' else 'badge-danger' }}"
+                                  title="{{ audit.error_message or '' }}">
+                                {{ last_action_by_device.get(d.device_uid) }}
+                            </span>
+                            <div class="meta-text" style="font-size:0.75rem;">{{ audit.created_at.strftime('%d/%m %H:%M') }}</div>
+                        {% else %}
+                            <span class="badge badge-muted">—</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="btn-row">
+        <button type="submit" formaction="{{ url_for('modulo1.confirmar_bloqueio') }}" class="btn btn-danger">
+            Bloquear máquinas selecionadas
+        </button>
+        <button type="submit" formaction="{{ url_for('modulo1.confirmar_desbloqueio') }}" class="btn btn-secondary">
+            Retirar bloqueio
+        </button>
+        <span class="meta-text">
+            {{ devices|length }} de {{ total_count }} máquina(s) fora do padrão de nomenclatura.
+        </span>
+    </div>
+</form>
+{% else %}
+<div class="card empty-state">
+    {% if not sync_state or not sync_state.last_synced_at %}
+        Atualize os dados para carregar a lista de máquinas do Absolute.
+    {% elif total_count %}
+        Nenhuma máquina encontrada com os filtros aplicados.
+    {% else %}
+        Nenhuma máquina fora do padrão de nomenclatura no momento.
+    {% endif %}
+</div>
+{% endif %}
+
+<script src="{{ url_for('static', filename='js/audit_listing.js') }}"></script>
+{% endblock %}

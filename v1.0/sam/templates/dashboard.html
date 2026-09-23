@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Início{% endblock %}
+{% block content %}
+<h1>Início</h1>
+<p class="subtitle">Visão geral do SAM — Sistema de Auditoria de Máquinas.</p>
+
+<div class="card">
+    <h2 style="margin-top:0;">Status das integrações</h2>
+    <table>
+        <tr>
+            <td style="width:220px;">Absolute (API)</td>
+            <td>
+                {% if absolute_configured %}
+                    <span class="status-pill status-ok">Configurado</span>
+                {% else %}
+                    <span class="status-pill status-missing">Não configurado</span>
+                {% endif %}
+            </td>
+        </tr>
+        <tr>
+            <td>Protheus (SQL Server)</td>
+            <td>
+                {% if protheus_configured %}
+                    <span class="status-pill status-ok">Configurado</span>
+                {% else %}
+                    <span class="status-pill status-missing">Não configurado</span>
+                {% endif %}
+            </td>
+        </tr>
+        <tr>
+            <td>Última atualização de dados (Absolute)</td>
+            <td>
+                {% if absolute_sync and absolute_sync.last_synced_at %}
+                    {{ absolute_sync.last_synced_at.strftime('%d/%m/%Y %H:%M') }} UTC
+                    — {{ absolute_sync.device_count }} dispositivo(s)
+                {% else %}
+                    <span class="meta-text">Ainda não sincronizado</span>
+                {% endif %}
+            </td>
+        </tr>
+    </table>
+    {% if not absolute_configured %}
+        <div class="btn-row"><a href="{{ url_for('settings.index') }}" class="btn">Configurar credenciais</a></div>
+    {% endif %}
+</div>
+
+<div class="card">
+    <h2 style="margin-top:0;">Módulos de auditoria</h2>
+    <table>
+        <tr>
+            <td style="width:320px;">Módulo 1 — Computer Name</td>
+            <td>Disponível</td>
+            <td style="text-align:right;"><a href="{{ url_for('modulo1.index') }}" class="btn btn-secondary">Abrir</a></td>
+        </tr>
+        <tr>
+            <td>Módulo 2 — User Login</td>
+            <td class="meta-text">Em desenvolvimento</td>
+            <td></td>
+        </tr>
+        <tr>
+            <td>Módulo 3 — Active Register</td>
+            <td class="meta-text">Em desenvolvimento</td>
+            <td></td>
+        </tr>
+        <tr>
+            <td>Módulo 4 — Windows 10</td>
+            <td>Disponível</td>
+            <td style="text-align:right;"><a href="{{ url_for('modulo4.index') }}" class="btn btn-secondary">Abrir</a></td>
+        </tr>
+    </table>
+</div>
+{% endblock %}

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sam-dev",
+      "runtimeExecutable": "v1.0/venv/Scripts/python.exe",
+      "runtimeArgs": ["v1.0/run.py"],
+      "port": 5000
+    }
+  ]
+}

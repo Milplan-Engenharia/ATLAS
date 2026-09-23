@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Confirmar {{ acao }}{% endblock %}
+{% block content %}
+<h1>Confirmar {{ acao }} de máquinas</h1>
+<p class="subtitle">
+    Regra inegociável do SAM: nenhuma máquina é bloqueada ou desbloqueada sem esta confirmação explícita.
+</p>
+
+<div class="card">
+    <h2 style="margin-top:0;">Máquinas selecionadas ({{ devices|length }})</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Nome da máquina</th>
+                <th>Número de série</th>
+                <th>Usuário logado</th>
+                <th>Filial</th>
+                <th>Patrimônio</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for d in devices %}
+            <tr>
+                <td>{{ d.device_name or '(sem nome)' }}</td>
+                <td>{{ d.serial_number or '—' }}</td>
+                <td>{{ d.current_username or '—' }}</td>
+                <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>
+                <td>{{ imobilizado_by_device.get(d.device_uid) or '—' }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<form method="post" action="{{ form_action }}">
+    {% for d in devices %}
+        <input type="hidden" name="device_uids" value="{{ d.device_uid }}">
+    {% endfor %}
+
+    {% if mostrar_mensagem %}
+    <div class="card">
+        <div class="form-field">
+            <label for="message">Mensagem exibida na tela da máquina bloqueada (opcional)</label>
+            <textarea id="message" name="message" rows="3">Equipamento bloqueado pela TI - Sistema de Auditoria de Máquinas (SAM). Entre em contato com o suporte de TI.</textarea>
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="btn-row">
+        <button type="submit" class="btn btn-danger">Confirmar {{ acao }} de {{ devices|length }} máquina(s)</button>
+        <a href="{{ voltar_url }}" class="btn btn-secondary">Cancelar</a>
+    </div>
+</form>
+{% endblock %}

@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Registro{% endblock %}
+{% block content %}
+<h1>Registro</h1>
+<p class="subtitle">
+    Histórico de bloqueios e desbloqueios realizados pelo SAM, em todos os módulos
+    (Documentação: seção 8 — log de auditoria).
+</p>
+
+<div class="meta-row">
+    <div class="meta-text">
+        {{ logs|length }} de {{ total_count }} registro(s) exibido(s)
+        {% if total_count >= max_rows %}
+            <br><span class="meta-text">Mostrando os {{ max_rows }} registros mais recentes. Use os filtros (ou o filtro por data) para refinar.</span>
+        {% endif %}
+    </div>
+    <div class="btn-row" style="margin-top:0;">
+        <a href="{{ url_for('registro.exportar_csv', **request.args) }}" class="btn btn-secondary">Exportar CSV</a>
+    </div>
+</div>
+
+<form method="get" action="{{ url_for('registro.index') }}" class="card" style="margin-bottom:14px;">
+    <div class="form-grid">
+        <div class="form-field">
+            <label for="f_device_name">Filtrar por nome da máquina</label>
+            <input type="text" id="f_device_name" name="f_device_name" value="{{ filters.device_name }}">
+        </div>
+        <div class="form-field">
+            <label for="f_serial_number">Filtrar por número de série</label>
+            <input type="text" id="f_serial_number" name="f_serial_number" value="{{ filters.serial_number }}">
+        </div>
+        <div class="form-field">
+            <label for="f_current_username">Filtrar por usuário logado</label>
+            <input type="text" id="f_current_username" name="f_current_username" value="{{ filters.current_username }}">
+        </div>
+        <div class="form-field">
+            <label for="f_filial">Filtrar por filial</label>
+            <input type="text" id="f_filial" name="f_filial" value="{{ filters.filial }}">
+        </div>
+        <div class="form-field">
+            <label for="f_imobilizado">Filtrar por patrimônio</label>
+            <input type="text" id="f_imobilizado" name="f_imobilizado" value="{{ filters.imobilizado }}">
+        </div>
+        <div class="form-field">
+            <label for="f_module">Filtrar por módulo</label>
+            <input type="text" id="f_module" name="f_module" value="{{ filters.module }}" placeholder="ex.: Computer Name">
+        </div>
+        <div class="form-field">
+            <label for="f_action">Filtrar por ação</label>
+            <input type="text" id="f_action" name="f_action" value="{{ filters.action }}" placeholder="Bloqueio ou Desbloqueio">
+        </div>
+        <div class="form-field">
+            <label for="f_status">Filtrar por status</label>
+            <input type="text" id="f_status" name="f_status" value="{{ filters.status }}" placeholder="Sucesso ou Falha">
+        </div>
+        <div class="form-field">
+            <label for="f_performed_by">Filtrar por analista</label>
+            <input type="text" id="f_performed_by" name="f_performed_by" value="{{ filters.performed_by }}">
+        </div>
+        <div class="form-field">
+            <label for="date_from">Data de</label>
+            <input type="date" id="date_from" name="date_from" value="{{ date_from }}">
+        </div>
+        <div class="form-field">
+            <label for="date_to">Data até</label>
+            <input type="date" id="date_to" name="date_to" value="{{ date_to }}">
+        </div>
+    </div>
+    <div class="btn-row">
+        <button type="submit" class="btn btn-secondary">Filtrar</button>
+        <a href="{{ url_for('registro.index') }}" class="btn btn-secondary">Limpar filtros</a>
+    </div>
+</form>
+
+{% if logs %}
+<div class="card">
+    <table>
+        <thead>
+            <tr>
+                <th>Data/Hora (UTC)</th>
+                <th>Módulo</th>
+                <th>Ação</th>
+                <th>Nome da máquina</th>
+                <th>Número de série</th>
+                <th>Usuário logado</th>
+                <th>Filial</th>
+                <th>Patrimônio</th>
+                <th>Analista</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for log in logs %}
+            <tr>
+                <td>{{ log.created_at.strftime('%d/%m/%Y %H:%M') }}</td>
+                <td>{{ module_labels.get(log.module, log.module) }}</td>
+                <td>{{ action_labels.get(log.action, log.action) }}</td>
+                <td>{{ log.device_name or '(sem nome)' }}</td>
+                <td>{{ log.serial_number or '—' }}</td>
+                <td>{{ username_by_log.get(log.id) or '—' }}</td>
+                <td>{{ filial_by_log.get(log.id) or '—' }}</td>
+                <td>{{ imobilizado_by_log.get(log.id) or '—' }}</td>
+                <td>{{ log.performed_by }}</td>
+                <td>
+                    <span class="badge {{ 'badge-success' if log.status == 'success' else 'badge-danger' }}"
+                          title="{{ log.error_message or '' }}{% if log.absolute_request_uid %} (Requisição Absolute: {{ log.absolute_request_uid }}){% endif %}">
+                        {{ status_labels.get(log.status, log.status) }}
+                    </span>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<div class="card empty-state">
+    {% if total_count %}
+        Nenhum registro encontrado com os filtros aplicados.
+    {% else %}
+        Nenhum bloqueio ou desbloqueio foi realizado pelo SAM ainda.
+    {% endif %}
+</div>
+{% endif %}
+{% endblock %}
