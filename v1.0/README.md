@@ -32,6 +32,10 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
 - [x] Botão **Inconsistências contratuais** em Configurações → Absolute: exporta CSV com as
       máquinas que existem no Absolute mas não têm item de contrato correspondente na EMC
       (mesmo cruzamento por número de série dos outros relatórios)
+- [x] Todas as listagens de máquinas (Módulo 1, Módulo 4, Inconsistências contratuais) só
+      mostram dispositivos com `agentStatus == "A"` (agente ativo) — `Device.active_query()`
+      em `sami/models.py`. A tela Registro **não** filtra por isso, de propósito: é um log
+      histórico, e um agente desativado depois da ação não deve apagar o registro dela.
 - [ ] Módulo 2 — User Login (usuário logado x colaborador, Protheus)
 - [ ] Módulo 3 — Active Register (máquina sem registro ativo, Protheus)
 - [ ] Usar "máquina ainda contratada" (presença/ausência no cache da EMC) como critério de
@@ -238,8 +242,9 @@ migrar para Alembic de verdade.
 3. Implementar a leitura da view do Protheus (`pyodbc`) e o cache/CSV combinado
    Absolute+Protheus (seção 7.1 da especificação) — pré-requisito dos Módulos 2 e 3.
 4. Módulo 2 (usuário logado x colaborador) e Módulo 3 (máquina sem registro) — reaproveitando
-   `sami/data_sync.py::sync_all`, `sami/emc_lookup.py`, `sami/table_filters.py` e
-   `sami/block_actions.py`.
+   `sami/data_sync.py::sync_all`, `sami/emc_lookup.py`, `sami/table_filters.py`,
+   `sami/block_actions.py` e `Device.active_query()` (para manter o filtro de agente ativo
+   consistente em todas as listagens).
 5. Decidir se/como "máquina ainda contratada" (ausência no cache da EMC) vira critério
    de auditoria ou coluna nas listagens.
 6. Job/rotina de retenção de logs (seção 8: ex. 1 ano) — a tela Registro existe, mas

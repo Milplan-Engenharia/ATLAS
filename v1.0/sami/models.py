@@ -129,6 +129,10 @@ class Device(db.Model):
 
     __tablename__ = "devices"
 
+    # agentStatus do Absolute: "A" = agente ativo, "D" = agente desativado
+    # (únicos dois valores observados nos dados reais).
+    AGENT_STATUS_ACTIVE = "A"
+
     device_uid = db.Column(db.String(64), primary_key=True)
     esn = db.Column(db.String(64), nullable=True, index=True)
     device_name = db.Column(db.String(255), nullable=True, index=True)
@@ -142,6 +146,12 @@ class Device(db.Model):
     # lastConnectedDateTimeUtc — última conexão/sincronização do agente com o Absolute.
     last_connected_at = db.Column(db.DateTime, nullable=True)
     last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    @classmethod
+    def active_query(cls):
+        """Query base para todas as telas de listagem do SAMI: só considera
+        máquinas com o agente ativo no Absolute (agentStatus == "A")."""
+        return cls.query.filter_by(agent_status=cls.AGENT_STATUS_ACTIVE)
 
 
 class AuditLog(db.Model):

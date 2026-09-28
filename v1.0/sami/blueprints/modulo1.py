@@ -49,7 +49,8 @@ def _is_nonconforming(device_name: str | None) -> bool:
 
 
 def _nonconforming_devices():
-    devices = Device.query.order_by(Device.device_name.asc()).all()
+    # Só considera máquinas com o agente ativo no Absolute (Device.active_query).
+    devices = Device.active_query().order_by(Device.device_name.asc()).all()
     return [d for d in devices if _is_nonconforming(d.device_name)]
 
 

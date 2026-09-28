@@ -129,9 +129,10 @@ def test_absolute():
 def inconsistencias_contratuais_csv():
     """Máquinas que existem no Absolute mas não têm item de contrato correspondente
     na EMC, cruzando pelo número de série (últimos 8 dígitos, mesma regra do
-    restante do SAMI — ver `sami/emc_lookup.py`)."""
+    restante do SAMI — ver `sami/emc_lookup.py`). Só considera máquinas com o
+    agente ativo no Absolute (Device.active_query)."""
     emc_info_by_serial = build_emc_info_by_serial()
-    devices = Device.query.order_by(Device.device_name.asc()).all()
+    devices = Device.active_query().order_by(Device.device_name.asc()).all()
 
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
