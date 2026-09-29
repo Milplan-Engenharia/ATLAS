@@ -11,6 +11,10 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
 - [x] Cliente da API "Itens Contrato" da EMC (token + listagem de itens contratados),
       sincronizado junto com o Absolute pelo botão "Atualizar dados" e cacheado localmente
       (`emc_contract_items`) do mesmo jeito que os dispositivos do Absolute
+- [x] **Bug corrigido**: `sync_absolute`/`sync_emc` faziam só upsert — uma máquina removida/
+      desenrolada do Absolute (ou item de contrato encerrado na EMC) nunca saía do cache
+      local, e continuava aparecendo nas telas do SAMI indefinidamente. Agora cada sync poda
+      do cache tudo que não veio na resposta mais recente (`sami/data_sync.py`).
 - [x] Colunas **Filial** e **Patrimônio** no Módulo 1 (helper pronto para os módulos 2/3):
       cruzam o número de série do Absolute com o cache da EMC (últimos 8 dígitos) —
       Filial via número de contrato → mapeamento em Configurações; Patrimônio direto do
@@ -87,9 +91,12 @@ Compara `deviceName` (Absolute) contra o padrão `EMC` + dígitos. Fluxo:
 
 1. **Atualizar dados**: chama `sami/data_sync.py::sync_all`, que busca todos os dispositivos
    no Absolute (paginado) e todos os itens de contrato na EMC, gravando cada um no seu
-   cache local (`devices` / `emc_contract_items`) com o mesmo padrão de upsert. Limitado a
-   1 atualização a cada 30 min (`Config.MIN_SYNC_INTERVAL_MINUTES`), conforme a especificação
-   — o intervalo é controlado pelo `SyncState` do Absolute e vale para os dois em conjunto.
+   cache local (`devices` / `emc_contract_items`) com o mesmo padrão de upsert — e removendo
+   do cache tudo que não veio na resposta mais recente (máquina desenrolada, contrato
+   encerrado etc.), para não deixar dado morto aparecendo nas telas. A mensagem de sucesso
+   mostra quantos registros foram removidos, quando houver. Limitado a 1 atualização a cada
+   30 min (`Config.MIN_SYNC_INTERVAL_MINUTES`), conforme a especificação — o intervalo é
+   controlado pelo `SyncState` do Absolute e vale para os dois em conjunto.
    Esse mesmo `sync_all` deve ser reaproveitado pelos Módulos 2 e 3.
 2. A lista mostra apenas as máquinas fora do padrão, com as colunas **Filial** e
    **Patrimônio** calculadas em tempo de render por `sami/emc_lookup.py::build_emc_info_by_serial`:

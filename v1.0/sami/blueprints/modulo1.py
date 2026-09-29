@@ -145,13 +145,15 @@ def sincronizar():
     if result.absolute_error:
         flash(f"Absolute: {result.absolute_error}", "danger")
     else:
-        flash(f"Absolute: {result.absolute_count} dispositivo(s) atualizados.", "success")
+        suffix = f" ({result.absolute_removed} removido(s) do cache)" if result.absolute_removed else ""
+        flash(f"Absolute: {result.absolute_count} dispositivo(s) atualizados.{suffix}", "success")
 
     if result.emc_error:
         category = "warning" if "não configuradas" in result.emc_error else "danger"
         flash(f"EMC: {result.emc_error}", category)
     else:
-        flash(f"EMC: {result.emc_count} item(ns) de contrato atualizados.", "success")
+        suffix = f" ({result.emc_removed} removido(s) do cache)" if result.emc_removed else ""
+        flash(f"EMC: {result.emc_count} item(ns) de contrato atualizados.{suffix}", "success")
 
     return redirect(url_for("modulo1.index"))
 
