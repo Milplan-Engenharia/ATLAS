@@ -2,6 +2,11 @@
 
 Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAMI.docx`.
 
+> **Retomando este projeto numa conversa nova?** Leia primeiro
+> [`../CONTEXTO_PROJETO.md`](../CONTEXTO_PROJETO.md) — histórico completo do que foi construído,
+> decisões tomadas, bugs reais já encontrados/corrigidos (não redescobrir) e pendências
+> conhecidas. Este README aqui é a referência técnica granular; aquele é o contexto/narrativa.
+
 ## Status atual
 
 - [x] Login (usuário/senha próprios do SAMI)
