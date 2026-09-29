@@ -87,7 +87,9 @@ decifradas (já está no `.gitignore`).
 
 ## Módulo 1 — Computer Name
 
-Compara `deviceName` (Absolute) contra o padrão `EMC` + dígitos. Fluxo:
+Compara `deviceName` (Absolute) contra o padrão `EMC` + dígitos, com ou sem hífen
+(`NAME_PATTERN = ^EMC-?\d+$` em `sami/blueprints/modulo1.py` — "EMC81577" e "EMC-81577"
+são ambos conformes). Fluxo:
 
 1. **Atualizar dados**: chama `sami/data_sync.py::sync_all`, que busca todos os dispositivos
    no Absolute (paginado) e todos os itens de contrato na EMC, gravando cada um no seu

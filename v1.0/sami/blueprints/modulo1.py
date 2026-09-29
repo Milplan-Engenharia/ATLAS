@@ -15,8 +15,9 @@ from sami.table_filters import apply_filters, read_filters_from_args
 
 bp = Blueprint("modulo1", __name__, url_prefix="/modulo1")
 
-# Documentação: seção 4.1 — padrão esperado é EMC + número de patrimônio (só dígitos).
-NAME_PATTERN = re.compile(r"^EMC\d+$")
+# Documentação: seção 4.1 — padrão esperado é EMC + número de patrimônio, com ou sem
+# hífen entre os dois (ex.: "EMC81577" e "EMC-81577" são ambos considerados conformes).
+NAME_PATTERN = re.compile(r"^EMC-?\d+$")
 
 # Colunas filtráveis por texto na listagem (mesmo padrão a repetir nos módulos 2 e 3).
 FILTER_COLUMNS = [
