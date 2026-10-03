@@ -1,0 +1,448 @@
+# SAMI — Implantação em servidor dedicado
+
+Passo a passo para tirar o SAMI do notebook do analista e colocá-lo num servidor Windows da
+rede interna, acessível pelo navegador por qualquer pessoa da TI autorizada
+(`http://sami.<dominio>:8080` ou, com o passo 13, `https://sami.<dominio>`).
+
+```
+ Navegador (rede interna)
+        │  HTTP 8080  (ou HTTPS 443 via IIS, passo 13)
+        ▼
+ ┌─────────────── Servidor Windows ───────────────┐
+ │ Serviço "SAMI" (NSSM) → venv\python serve.py    │
+ │   Waitress (1 processo, N threads) → Flask      │
+ │   instance\sami.db + instance\secret.key        │
+ │ Tarefa agendada → scripts\despachos_notebooks.py │
+ │ Pasta dos mapas (SharePoint sincronizado/UNC)   │
+ └──────────────────────┬──────────────────────────┘
+                        │ HTTPS de saída
+          api.absolute.com · integracao.api.emc.com.br
+```
+
+> **Por que Waitress e não `run.py`?** `run.py` sobe o servidor de desenvolvimento do Flask
+> (debug ligado, auto-reload, uma requisição por vez) — nunca expor isso na rede. `serve.py`
+> usa o Waitress em **um único processo** com várias threads. Não trocar por um servidor com
+> vários processos/workers: o login é amarrado a um `BOOT_ID` gerado por processo
+> (`sami/auth.py`), e vários processos derrubariam as sessões uns dos outros.
+
+---
+
+## Instalação automática (recomendado)
+
+A pasta `installer\` automatiza os passos 4 a 16 abaixo. Os passos manuais continuam valendo
+como referência do que o instalador faz e para diagnóstico. Continuam **manuais**: Python
+(passo 3), conta de serviço no AD (passo 2), DNS (passo 12) e HTTPS/IIS (passo 13).
+
+**Na máquina de desenvolvimento — gerar o pacote**
+
+1. Fazer commit do estado atual (a versão do pacote leva o hash do commit).
+2. Baixar o NSSM 2.24 (https://nssm.cc/download) e copiar `win64\nssm.exe` para
+   `v1.2\installer\tools\nssm.exe` (fora do git).
+3. Gerar o zip (inclui as dependências em `installer\wheels`, para o servidor instalar sem
+   acesso ao PyPI):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\build_package.ps1
+```
+
+Resultado: `v1.2\dist\SAMI-<data>-<commit>.zip`.
+
+**No servidor — instalar**
+
+1. Instalar o Python 3.14 para todos os usuários (passo 3).
+2. Extrair o zip numa pasta temporária (ex. `C:\Temp\SAMI-...`) — não em `C:\SAMI`.
+3. PowerShell como administrador, na pasta extraída:
+
+```powershell
+.\installer\install.ps1 -ServiceAccount MILPLAN\svc-sami -MapasDir "\\fileserver\GAT\MAPA EQUIPAMENTOS SUP" -AllowFrom 10.0.10.0/24 -ImportInstance D:\migracao\instance
+```
+
+(ou dar dois cliques em `installer\Instalar.bat` para instalar com os valores padrão).
+
+O instalador: copia o código para `C:\SAMI`; cria o venv e instala as dependências; cria o
+`.env` com uma `SAMI_FLASK_SECRET_KEY` nova; importa `sami.db` + `secret.key` (se
+`-ImportInstance`); cria o usuário `admin` se o banco não tiver nenhum (pede a senha);
+registra o serviço `SAMI` no NSSM (início automático, reinício em caso de queda, log rotativo
+em `logs\servico.log`); concede "Fazer logon como serviço" à conta; restringe as permissões
+de `C:\SAMI`; cria a regra de firewall e as tarefas "SAMI - Despachos notebooks" (de hora em
+hora) e "SAMI - Backup" (diário, 02:00, em `C:\SAMI\backups`, 30 cópias); inicia o serviço e
+confere se `/login` responde.
+
+Principais parâmetros (lista completa: `Get-Help .\installer\install.ps1 -Full`):
+
+| Parâmetro | Padrão | Uso |
+|---|---|---|
+| `-InstallDir` | `C:\SAMI` | Pasta de instalação (nunca OneDrive/SharePoint) |
+| `-ServiceAccount` | conta virtual `NT SERVICE\SAMI` | Conta de domínio do serviço e das tarefas; a senha é pedida numa janela |
+| `-Port` / `-BindHost` | `8080` / `0.0.0.0` | Gravados no `.env`; `-BindHost 127.0.0.1` quando houver IIS na frente |
+| `-MapasDir` | — | Pasta dos mapas do Módulo 5 (caminho UNC — passo 10) |
+| `-AllowFrom` | qualquer origem (perfil Domínio) | Sub-redes liberadas no firewall |
+| `-ImportInstance` | — | Pasta com `sami.db` e `secret.key` da instalação atual (passo 6A) |
+| `-DespachosIntervalHours` | `1` | Intervalo da tarefa dos mapas; `0` não cria |
+| `-BackupDir` | `C:\SAMI\backups` | Destino do backup diário (ex. `\\fileserver\backup\SAMI`) |
+
+Sem `-ServiceAccount`, o serviço roda com a conta virtual `NT SERVICE\SAMI` e as tarefas como
+SYSTEM; o acesso a compartilhamentos (mapas, backup em rede) é feito como a conta do
+computador (`MILPLAN\<SERVIDOR>$`), que precisa ser liberada nesses compartilhamentos.
+
+**Atualizar para uma nova versão**: gerar um pacote novo, extrair no servidor e rodar o mesmo
+`install.ps1` (sem parâmetros, ou só com o que mudar). Ele para o serviço, faz backup do banco
+em `C:\SAMI\backups`, copia o código, reinstala as dependências e reinicia — `.env`,
+`instance\`, conta do serviço e tarefas existentes são mantidos. Avisar a equipe: reiniciar
+derruba as sessões.
+
+**Desinstalar**: `C:\SAMI\installer\uninstall.ps1` remove serviço, tarefas e regra de firewall
+e mantém os arquivos; `-RemoveFiles` apaga também `C:\SAMI` (pede confirmação).
+
+---
+
+## 1. Pré-requisitos
+
+| Item | Recomendação |
+|---|---|
+| Sistema | Windows Server 2019/2022 (ou Windows 10/11 Pro sempre ligado), no domínio |
+| Hardware | 2 vCPU, 4 GB RAM, 20 GB livres — o SAMI é leve (SQLite, poucos usuários) |
+| Python | **3.14** (mesma versão usada no desenvolvimento) — instalador oficial python.org |
+| Rede de saída | HTTPS (443) liberado para `api.absolute.com` (ou o host da região configurada) e `integracao.api.emc.com.br` |
+| Rede de entrada | Porta 8080 (ou 443 com IIS) liberada a partir das sub-redes da TI |
+| DNS | Um nome amigável apontando para o servidor, ex.: `sami.milplan.local` |
+| Conta de serviço | Usuário de domínio dedicado, ex.: `MILPLAN\svc-sami` (ver passo 2) |
+| Acesso | Administrador local no servidor para a instalação |
+
+## 2. Conta de serviço
+
+Criar (com o time de AD) um usuário dedicado, ex. `svc-sami`, senha forte sem expiração
+(ou gMSA, se a infraestrutura permitir). É ele que:
+
+- roda o serviço do SAMI e a tarefa agendada dos mapas;
+- tem acesso de leitura à pasta dos **mapas de movimentação** (Módulo 5 — passo 10);
+- é dono da pasta `C:\SAMI` (banco, chave de criptografia, logs).
+
+Conceder a ele **"Fazer logon como serviço"** e **"Fazer logon como trabalho em lotes"**
+(`secpol.msc` → Políticas Locais → Atribuição de Direitos de Usuário), ou via GPO.
+
+## 3. Instalar o Python
+
+1. Baixar o instalador **Python 3.14 (64-bit)** em https://www.python.org/downloads/windows/.
+2. Executar como administrador: marcar **"Install for all users"** e **"Add python.exe to PATH"**
+   (instalação em `C:\Program Files\Python314\`). Instalação por usuário não serve — a conta
+   de serviço não enxergaria o Python instalado no perfil de outra pessoa.
+3. Conferir num PowerShell novo:
+
+```powershell
+python --version
+```
+
+## 4. Copiar o código para o servidor
+
+**Não** hospedar o SAMI numa pasta do OneDrive/SharePoint no servidor (sincronização
+disputando o `sami.db` corrompe o banco). Usar uma pasta local, ex. `C:\SAMI`.
+
+Antes de copiar, fazer commit do estado atual no git da máquina de desenvolvimento, para
+saber exatamente qual versão foi implantada.
+
+Da máquina de desenvolvimento, copiar a pasta `v1.2` **sem** `venv`, `instance`, `exports`,
+`logs` e `__pycache__` (o banco e a chave vão separados, no passo 6):
+
+```powershell
+robocopy "C:\Users\<voce>\OneDrive - MILPLAN ENGENHARIA S.A\CET - 08 - TI\SAMI\v1.2" "\\<SERVIDOR>\C$\SAMI" /E /XD venv instance exports logs __pycache__ /XF *.pyc .env
+```
+
+Resultado esperado no servidor: `C:\SAMI\run.py`, `C:\SAMI\serve.py`, `C:\SAMI\requirements.txt`,
+`C:\SAMI\sami\...`, `C:\SAMI\scripts\...`.
+
+## 5. Ambiente virtual e dependências
+
+No servidor, PowerShell como administrador:
+
+```powershell
+cd C:\SAMI
+python -m venv venv
+.\venv\Scripts\python -m pip install --upgrade pip
+.\venv\Scripts\pip install -r requirements.txt
+```
+
+(Se o servidor não tiver acesso ao PyPI, baixar os pacotes na máquina de desenvolvimento com
+`pip download -r requirements.txt -d pacotes`, copiar a pasta e instalar com
+`pip install --no-index --find-links pacotes -r requirements.txt`.)
+
+## 6. Banco de dados e chave de criptografia
+
+Escolher **uma** das opções:
+
+### Opção A — Migrar a instalação atual (recomendado)
+
+Mantém usuários, credenciais do Absolute/EMC/Protheus, mapeamento de filiais, caches e todo o
+histórico de bloqueios (`audit_log`).
+
+1. Na máquina atual, **parar** o SAMI (fechar o `run.py`) e não rodar o script dos mapas
+   durante a cópia.
+2. Copiar **juntos** os dois arquivos de `v1.2\instance\` para `C:\SAMI\instance\`:
+   - `sami.db` — o banco;
+   - `secret.key` — a chave que cifra as credenciais salvas no banco.
+     **Sem ela, as credenciais do banco ficam ilegíveis** (teria que recadastrar tudo em
+     Configurações). Transferir por caminho seguro (nunca por e-mail/chat).
+3. (Opcional) copiar `exports\despachos_notebooks.csv` se o Power BI já depende dele.
+
+### Opção B — Instalação limpa
+
+```powershell
+cd C:\SAMI
+.\venv\Scripts\python -m flask --app run.py init-db
+.\venv\Scripts\python -m flask --app run.py create-user admin
+```
+
+Depois, no navegador, cadastrar em **Configurações** as credenciais do Absolute, EMC e
+Protheus e o mapeamento Filial × contrato, e clicar em **Atualizar dados** na tela Início.
+
+## 7. Arquivo de configuração `.env`
+
+Criar `C:\SAMI\.env` (lido automaticamente pelo servidor web, pelo script agendado e pelos
+comandos `flask` — `sami/config.py`):
+
+```ini
+# Obrigatória em produção: assina o cookie de sessão. Gerar uma nova (comando abaixo),
+# nunca reaproveitar o valor de desenvolvimento.
+SAMI_FLASK_SECRET_KEY=<cole aqui o valor gerado>
+
+# Rede
+SAMI_HOST=0.0.0.0
+SAMI_PORT=8080
+SAMI_THREADS=8
+
+# Minutos sem uso até pedir login de novo
+SAMI_SESSION_IDLE_MINUTES=30
+
+# Módulo 5 — pasta dos mapas de movimentação (ver passo 10) e data mínima dos mapas
+SAMI_MAPAS_DIR=C:\Users\svc-sami\MILPLAN ENGENHARIA S.A\FIN - TI - Documentos\Documentacao\Registros GAT\MAPA EQUIPAMENTOS SUP
+SAMI_MAPAS_DESDE=2026-01-01
+```
+
+Gerar a `SAMI_FLASK_SECRET_KEY`:
+
+```powershell
+C:\SAMI\venv\Scripts\python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+## 8. Permissões da pasta
+
+O `.env` e `instance\` contêm segredos: só administradores e a conta de serviço devem ler.
+
+```powershell
+icacls C:\SAMI /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "MILPLAN\svc-sami:(OI)(CI)M"
+```
+
+(`*S-1-5-32-544` = Administradores e `*S-1-5-18` = SYSTEM — por SID porque o nome do grupo
+muda com o idioma do Windows.)
+
+## 9. Teste manual
+
+```powershell
+cd C:\SAMI
+.\venv\Scripts\python serve.py
+```
+
+Deve aparecer `SAMI em http://0.0.0.0:8080 (8 threads)`. No próprio servidor, abrir
+http://localhost:8080, fazer login e navegar pela tela Início e por um módulo. Encerrar com
+`Ctrl+C`.
+
+## 10. Mapas de movimentação (Módulo 5)
+
+O Módulo 5 e o script agendado leem as planilhas `.xls` de `SAMI_MAPAS_DIR`, e usam a **data
+de modificação do arquivo** como data do despacho. No servidor há dois caminhos:
+
+**Opção A — OneDrive sincronizado no perfil da conta de serviço**
+
+1. Entrar no servidor (RDP) **como `svc-sami`**, abrir o OneDrive e sincronizar a biblioteca
+   *FIN - TI - Documentos* (botão "Sincronizar" no SharePoint).
+2. Na pasta `MAPA EQUIPAMENTOS SUP`: botão direito → **"Sempre manter neste dispositivo"**.
+   Isto é obrigatório: o serviço roda sem ninguém logado, o OneDrive não está aberto, e
+   arquivos "somente online" não podem ser lidos.
+3. Atenção: o OneDrive só sincroniza enquanto `svc-sami` tem uma sessão aberta. Se a sessão
+   for encerrada, os mapas param de atualizar. Por isso a opção B é preferível.
+
+**Opção B — Compartilhamento de rede (preferível)**
+
+Pedir para a pasta dos mapas estar disponível num compartilhamento (ex.:
+`\\fileserver\GAT\MAPA EQUIPAMENTOS SUP`) com leitura para `svc-sami`, e apontar
+`SAMI_MAPAS_DIR` para esse caminho UNC (não usar letra de unidade mapeada — serviços não as
+enxergam). Se a pasta for alimentada por cópia, usar uma cópia que preserve a data de
+modificação (ex.: `robocopy`, que preserva por padrão) — senão todos os itens "mudam de dia"
+no calendário.
+
+## 11. Rodar o SAMI como serviço do Windows (NSSM)
+
+O NSSM transforma o `serve.py` num serviço que inicia com o Windows e é reiniciado se cair.
+
+1. Baixar o NSSM em https://nssm.cc/download (versão 2.24, 64-bit), extrair `nssm.exe` para
+   `C:\Tools\nssm\`.
+2. PowerShell como administrador:
+
+```powershell
+$nssm = "C:\Tools\nssm\nssm.exe"
+& $nssm install SAMI "C:\SAMI\venv\Scripts\python.exe" "C:\SAMI\serve.py"
+& $nssm set SAMI AppDirectory "C:\SAMI"
+& $nssm set SAMI DisplayName "SAMI - Auditoria de Máquinas"
+& $nssm set SAMI Start SERVICE_AUTO_START
+& $nssm set SAMI ObjectName "MILPLAN\svc-sami" "<senha da conta de serviço>"
+& $nssm set SAMI AppEnvironmentExtra "PYTHONIOENCODING=utf-8"
+& $nssm set SAMI AppStdout "C:\SAMI\logs\servico.log"
+& $nssm set SAMI AppStderr "C:\SAMI\logs\servico.log"
+& $nssm set SAMI AppRotateFiles 1
+& $nssm set SAMI AppRotateBytes 5242880
+New-Item -ItemType Directory -Force C:\SAMI\logs
+Start-Service SAMI
+Get-Service SAMI
+```
+
+(Para não digitar a senha no terminal, pular a linha `ObjectName` e definir a conta em
+`services.msc` → SAMI → Logon.)
+
+Comandos do dia a dia:
+
+```powershell
+Restart-Service SAMI
+```
+
+> Reiniciar o serviço **derruba a sessão de todos os usuários** (comportamento intencional do
+> SAMI) — avisar a equipe antes.
+
+## 12. Firewall e DNS
+
+Liberar a porta só para a rede da TI (ajustar as sub-redes):
+
+```powershell
+New-NetFirewallRule -DisplayName "SAMI (8080)" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Domain -RemoteAddress 10.0.10.0/24
+```
+
+Pedir ao responsável pelo DNS um registro `sami.milplan.local` (A ou CNAME) para o servidor.
+A partir daí, qualquer pessoa autorizada acessa **http://sami.milplan.local:8080**.
+
+## 13. (Recomendado) HTTPS com IIS na frente
+
+Sem HTTPS, a senha do login e o cookie de sessão trafegam em texto claro na rede interna. Para
+publicar em `https://sami.milplan.local`:
+
+1. Instalar o IIS com os módulos **URL Rewrite** e **Application Request Routing (ARR)**;
+   em ARR → *Server Proxy Settings*, marcar **Enable proxy**.
+2. Obter um certificado da CA interna para `sami.milplan.local` e criar um site no IIS com
+   binding HTTPS 443 usando esse certificado.
+3. No site, regra de URL Rewrite de *proxy reverso* para `http://127.0.0.1:8080`.
+4. Preservar o cabeçalho Host (para os redirecionamentos do SAMI apontarem para o endereço
+   público), em PowerShell de administrador:
+
+```powershell
+& "$env:windir\system32\inetsrv\appcmd.exe" set config -section:system.webServer/proxy /preserveHostHeader:"True" /commit:apphost
+```
+
+5. No `.env`, trocar `SAMI_HOST=127.0.0.1` (o Waitress passa a aceitar só o IIS), reiniciar o
+   serviço, liberar 443 no firewall e remover a regra da 8080.
+
+## 14. Tarefa agendada dos mapas (Power BI)
+
+Se o `scripts\despachos_notebooks.py` hoje roda agendado na máquina do analista, **mover para
+o servidor** (e desativar a tarefa antiga — as duas gravariam em bancos diferentes).
+
+```powershell
+schtasks /Create /TN "SAMI - Despachos notebooks" /SC HOURLY /MO 1 /RU "MILPLAN\svc-sami" /RP * /TR "\"C:\SAMI\venv\Scripts\pythonw.exe\" \"C:\SAMI\scripts\despachos_notebooks.py\""
+```
+
+(`/RP *` pede a senha. Ajustar a frequência conforme necessário.) Acompanhar pelo log
+`C:\SAMI\logs\despachos_notebooks.log`.
+
+O CSV sai em `C:\SAMI\exports\despachos_notebooks.csv`. Para o Power BI ler de outra
+máquina, compartilhar apenas a pasta `exports` em modo leitura
+(ex. `\\<SERVIDOR>\SAMI-exports`) e trocar a origem do relatório para esse caminho — nunca
+compartilhar `C:\SAMI` inteiro (contém `instance\` e `.env`).
+
+## 15. Usuários
+
+Cada pessoa deve ter **o próprio usuário** — é o nome do usuário que aparece como "Analista"
+no log de bloqueios (tela Registro). Criar/redefinir senha no servidor:
+
+```powershell
+cd C:\SAMI
+.\venv\Scripts\python -m flask --app run.py create-user fulano.silva
+```
+
+O comando pede a senha duas vezes; repassar a senha inicial à pessoa por canal seguro.
+Depois do primeiro administrador, o mais prático é cadastrar os demais pela tela **Usuários**
+do próprio SAMI. Só quem tem o checkbox **Administrador** marcado acessa Usuários e
+Configurações. Para criar (ou recuperar) um administrador pela linha de comando, acrescentar
+`--admin` ao comando acima.
+
+## 16. Backup
+
+Arquivos que precisam de backup: `instance\sami.db`, `instance\secret.key` e `.env`.
+O banco pode ser copiado com o SAMI rodando usando o backup nativo do SQLite. O pacote já traz
+`scripts\backup.ps1` (parâmetros `-Destino` e `-Manter`, log em `logs\backup.log`); a versão
+mínima equivalente é:
+
+```powershell
+$dest = "\\fileserver\backup\SAMI"   # ajustar
+$stamp = Get-Date -Format "yyyyMMdd-HHmm"
+New-Item -ItemType Directory -Force $dest | Out-Null
+& "C:\SAMI\venv\Scripts\python.exe" -c "import sqlite3,sys; s=sqlite3.connect(r'C:\SAMI\instance\sami.db'); d=sqlite3.connect(sys.argv[1]); s.backup(d); d.close(); s.close()" "$dest\sami-$stamp.db"
+Get-ChildItem $dest -Filter "sami-*.db" | Sort-Object LastWriteTime -Descending | Select-Object -Skip 30 | Remove-Item
+```
+
+Agendar diariamente com a conta de serviço:
+
+```powershell
+schtasks /Create /TN "SAMI - Backup" /SC DAILY /ST 02:00 /RU "MILPLAN\svc-sami" /RP * /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\SAMI\scripts\backup.ps1"
+```
+
+Guardar `secret.key` e `.env` **uma vez**, num cofre de senhas ou local restrito, separado
+dos backups do banco (quem tem o banco + a chave consegue decifrar as credenciais).
+
+## 17. Atualizar para uma nova versão
+
+```powershell
+Stop-Service SAMI
+# backup antes de atualizar (script do passo 16)
+powershell -File C:\SAMI\scripts\backup.ps1
+# copiar a nova versão do código (mesmo robocopy do passo 4, da máquina de desenvolvimento)
+cd C:\SAMI
+.\venv\Scripts\pip install -r requirements.txt
+Start-Service SAMI
+```
+
+Tabelas e colunas novas são criadas automaticamente ao iniciar (`db.create_all()` +
+`sami/db_migrations.py`). O robocopy do passo 4 não toca em `instance\`, `.env`, `logs\` nem
+`exports\`.
+
+## 18. Desativar a instância antiga
+
+Depois de validar o servidor:
+
+- parar de usar o `run.py` na máquina de desenvolvimento para operação (usar só para
+  desenvolver, com uma cópia do banco — nunca apontar duas instâncias para bloqueios reais);
+- desativar a tarefa agendada antiga dos mapas (passo 14);
+- apagar a cópia de trabalho de `instance\sami.db`/`secret.key` da máquina pessoal, se não
+  for mais necessária para desenvolvimento.
+
+## 19. Checklist de validação
+
+- [ ] `Get-Service SAMI` → *Running*; após reiniciar o servidor, sobe sozinho
+- [ ] De outra máquina da TI, `http://sami.milplan.local:8080` (ou `https://...`) abre o login
+- [ ] Login com um usuário individual funciona; após 30 min parado, pede login de novo
+- [ ] Configurações → **Testar conexão** do Absolute e da EMC com sucesso (confirma saída
+      para a internet e que o `secret.key` correto foi copiado)
+- [ ] Início → **Atualizar dados** conclui; contadores batem com o painel do Absolute
+- [ ] Módulo 5 mostra os despachos do mês; **Reimportar mapas** lê as planilhas
+- [ ] Tela Registro mostra o histórico migrado
+- [ ] Tarefa "SAMI - Despachos notebooks" executa com código 0 (ver log) e o Power BI lê o CSV
+- [ ] Backup gerou um arquivo em `\\fileserver\backup\SAMI`
+
+## 20. Problemas comuns
+
+| Sintoma | Causa provável / solução |
+|---|---|
+| Serviço inicia e para em seguida | Ver `C:\SAMI\logs\servico.log`. Comum: dependência faltando (refazer passo 5) ou porta em uso (`netstat -ano \| findstr 8080`) |
+| Outras máquinas não abrem a página | Firewall (passo 12), `SAMI_HOST=127.0.0.1` sem IIS na frente, ou DNS ainda não criado |
+| "Testar conexão" falha com erro de decifrar / credenciais vazias | `secret.key` não é o mesmo par do `sami.db` — copiar o arquivo certo ou recadastrar as credenciais |
+| EMC responde 403 | Proxy/firewall de saída bloqueando, ou WAF da EMC (ver README, "Sobre a API da EMC") |
+| Todos são deslogados de repente | O serviço reiniciou (queda ou `Restart-Service`) — comportamento esperado |
+| Módulo 5 vazio / "pasta não encontrada" | `SAMI_MAPAS_DIR` errado, sem permissão para `svc-sami`, ou arquivos "somente online" do OneDrive (passo 10) |
+| `database is locked` | Algo abrindo o `sami.db` por fora (antivírus, OneDrive, visualizador de SQLite) — excluir `C:\SAMI\instance` da varredura em tempo real e não sincronizar a pasta |
+| Login sempre volta para a tela de login | `SAMI_FLASK_SECRET_KEY` mudando, ou mais de um processo servindo o SAMI — usar só o serviço do passo 11 |

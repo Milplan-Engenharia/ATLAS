@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <title>{% block title %}SAMI{% endblock %} — Sistema de Auditoria de Máquinas e Infraestrutura</title>
+    {% set A = 'adminlte/' %}
+    <script src="{{ url_for('static', filename=A ~ 'js/theme-init.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename=A ~ 'vendor/source-sans-3/source-sans-3.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename=A ~ 'vendor/overlayscrollbars/overlayscrollbars.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename=A ~ 'vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename=A ~ 'css/adminlte.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename=A ~ 'css/sami.css') }}">
+</head>
+
+{# Ícones (Bootstrap Icons) das categorias e módulos de sami/catalog.py. #}
+{% set category_icons = {'pc_lock': 'bi-laptop', 'rede': 'bi-diagram-3', 'telefonia': 'bi-phone'} %}
+{% set module_icons = {'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge', 'modulo3': 'bi-journal-check',
+                       'modulo4': 'bi-windows', 'modulo5': 'bi-truck'} %}
+{% set current_blueprint = request.blueprint or '' %}
+
+{% from "_ui.html" import flash_messages %}
+
+{% if current_user.is_authenticated %}
+<body class="layout-fixed sidebar-expand-lg bg-body-tertiary">
+<div class="app-wrapper">
+
+    <nav class="app-header navbar navbar-expand bg-body">
+        <div class="container-fluid">
+            <ul class="navbar-nav">
+                <li class="nav-item">
+                    <a class="nav-link" data-lte-toggle="sidebar" href="#" role="button" aria-label="Recolher menu">
+                        <i class="bi bi-list"></i>
+                    </a>
+                </li>
+                <li class="nav-item d-flex align-items-center me-2">
+                    <a href="{{ url_for('dashboard.index') }}" class="header-logo" title="Milplan Engenharia — Início">
+                        <img src="{{ url_for('static', filename=A ~ 'img/milplan-logo.png') }}" alt="Milplan Engenharia" class="logo-light">
+                        <img src="{{ url_for('static', filename=A ~ 'img/milplan-logo-dark.png') }}" alt="Milplan Engenharia" class="logo-dark">
+                    </a>
+                </li>
+            </ul>
+
+            <ul class="navbar-nav ms-auto">
+                <li class="nav-item">
+                    <a class="nav-link" href="#" data-lte-toggle="fullscreen" aria-label="Tela cheia">
+                        <i data-lte-icon="maximize" class="bi bi-arrows-fullscreen"></i>
+                        <i data-lte-icon="minimize" class="bi bi-fullscreen-exit d-none"></i>
+                    </a>
+                </li>
+                <li class="nav-item dropdown">
+                    <a class="nav-link" href="#" id="bd-theme" aria-label="Tema" data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="bi bi-sun-fill" data-lte-theme-icon="light"></i>
+                        <i class="bi bi-moon-fill d-none" data-lte-theme-icon="dark"></i>
+                        <i class="bi bi-circle-half d-none" data-lte-theme-icon="auto"></i>
+                    </a>
+                    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="bd-theme" style="--bs-dropdown-min-width: 9rem">
+                        <li><button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="light" aria-pressed="false">
+                            <i class="bi bi-sun-fill me-2"></i>Claro<i class="bi bi-check-lg ms-auto d-none"></i></button></li>
+                        <li><button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="dark" aria-pressed="false">
+                            <i class="bi bi-moon-fill me-2"></i>Escuro<i class="bi bi-check-lg ms-auto d-none"></i></button></li>
+                        <li><button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="auto" aria-pressed="true">
+                            <i class="bi bi-circle-half me-2"></i>Automático<i class="bi bi-check-lg ms-auto d-none"></i></button></li>
+                    </ul>
+                </li>
+                <li class="nav-item dropdown user-menu">
+                    <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="bi bi-person-circle me-1"></i>
+                        <span class="d-none d-md-inline">{{ current_user.full_name or current_user.username }}</span>
+                    </a>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li class="dropdown-header">
+                            {{ current_user.username }}
+                            {% if current_user.is_admin %}<span class="badge text-bg-primary ms-1">Administrador</span>{% endif %}
+                        </li>
+                        <li><a class="dropdown-item" href="{{ url_for('auth.change_password') }}"><i class="bi bi-key me-2"></i>Alterar senha</a></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><a class="dropdown-item" href="{{ url_for('auth.logout') }}"><i class="bi bi-box-arrow-right me-2"></i>Sair</a></li>
+                    </ul>
+                </li>
+            </ul>
+        </div>
+    </nav>
+
+    <aside class="app-sidebar bg-body-secondary shadow" data-bs-theme="dark">
+        <div class="sidebar-brand">
+            <a href="{{ url_for('dashboard.index') }}" class="brand-link">
+                <span class="brand-mark">S</span>
+                <span class="brand-text fw-semibold">SAMI</span>
+            </a>
+        </div>
+        <div class="sidebar-wrapper">
+            <nav class="mt-2" aria-label="Menu principal">
+                {# Categorias e módulos vêm de sami/catalog.py (TOOL_CATEGORIES). #}
+                <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" data-accordion="false" id="navigation">
+                    <li class="nav-item">
+                        <a href="{{ url_for('dashboard.index') }}" class="nav-link {{ 'active' if request.endpoint == 'dashboard.index' }}">
+                            <i class="nav-icon bi bi-speedometer2"></i><p>Início</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-header">FERRAMENTAS</li>
+                    {% for category in tool_categories %}
+                        {% set open = category.modules|selectattr('id', 'equalto', current_blueprint)|list %}
+                        <li class="nav-item {{ 'menu-open' if open }}">
+                            <a href="#" class="nav-link {{ 'active' if open }}">
+                                <i class="nav-icon bi {{ category_icons.get(category.id, 'bi-folder') }}"></i>
+                                <p>
+                                    {{ category.label }}
+                                    {% if category.available %}
+                                        <i class="nav-arrow bi bi-chevron-right"></i>
+                                    {% else %}
+                                        <span class="nav-badge badge text-bg-secondary me-3">em breve</span>
+                                    {% endif %}
+                                </p>
+                            </a>
+                            {% if category.modules %}
+                            <ul class="nav nav-treeview">
+                                {% for module in category.modules %}
+                                <li class="nav-item">
+                                    {% if module.available %}
+                                        <a href="{{ url_for(module.endpoint) }}" class="nav-link {{ 'active' if current_blueprint == module.id }}">
+                                            <i class="nav-icon bi {{ module_icons.get(module.id, 'bi-circle') }}"></i>
+                                            <p>{{ module.label }}</p>
+                                        </a>
+                                    {% else %}
+                                        <span class="nav-link opacity-50" title="{{ module.description }}">
+                                            <i class="nav-icon bi {{ module_icons.get(module.id, 'bi-circle') }}"></i>
+                                            <p>{{ module.label }} <small>(em breve)</small></p>
+                                        </span>
+                                    {% endif %}
+                                </li>
+                                {% endfor %}
+                            </ul>
+                            {% endif %}
+                        </li>
+                    {% endfor %}
+
+                    <li class="nav-header">AUDITORIA</li>
+                    <li class="nav-item">
+                        <a href="{{ url_for('registro.index') }}" class="nav-link {{ 'active' if current_blueprint == 'registro' }}">
+                            <i class="nav-icon bi bi-clock-history"></i><p>Registro</p>
+                        </a>
+                    </li>
+
+                    {% if current_user.is_admin %}
+                    <li class="nav-header">ADMINISTRAÇÃO</li>
+                    <li class="nav-item">
+                        <a href="{{ url_for('usuarios.index') }}" class="nav-link {{ 'active' if current_blueprint == 'usuarios' }}">
+                            <i class="nav-icon bi bi-people"></i><p>Usuários</p>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a href="{{ url_for('settings.index') }}" class="nav-link {{ 'active' if current_blueprint == 'settings' }}">
+                            <i class="nav-icon bi bi-gear"></i><p>Configurações</p>
+                        </a>
+                    </li>
+                    {% endif %}
+                </ul>
+            </nav>
+        </div>
+    </aside>
+
+    <main class="app-main">
+        <div class="app-content-header">
+            <div class="container-fluid">
+                <div class="row align-items-center g-2">
+                    <div class="col">
+                        <h1 class="mb-0 fs-3">{% block page_title %}{{ self.title() }}{% endblock %}</h1>
+                        {% block page_subtitle %}{% endblock %}
+                    </div>
+                    <div class="col-auto">{% block page_actions %}{% endblock %}</div>
+                </div>
+            </div>
+        </div>
+        <div class="app-content">
+            <div class="container-fluid">
+                {{ flash_messages() }}
+                {% block content %}{% endblock %}
+            </div>
+        </div>
+    </main>
+
+    <footer class="app-footer small">
+        <div class="float-end d-none d-sm-inline">Milplan Engenharia — TI</div>
+        <strong>SAMI</strong> — Sistema de Auditoria de Máquinas e Infraestrutura
+    </footer>
+</div>
+{% else %}
+<body class="login-page bg-body-secondary">
+    {% block anonymous %}{% endblock %}
+{% endif %}
+
+    <script src="{{ url_for('static', filename=A ~ 'vendor/overlayscrollbars/overlayscrollbars.browser.es6.min.js') }}"></script>
+    <script src="{{ url_for('static', filename=A ~ 'vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
+    <script src="{{ url_for('static', filename=A ~ 'js/adminlte.min.js') }}"></script>
+    <script src="{{ url_for('static', filename=A ~ 'js/sami.js') }}"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,49 @@
+from datetime import datetime, timedelta
+
+from flask_login import login_required
+from flask import Blueprint, current_app, redirect, render_template, url_for
+
+from sami.models import AbsoluteCredential, AuditLog, EmcCredential, ProtheusCredential, SyncState
+from sami.extensions import db
+from sami.sync_ui import flash_sync_wait, run_sync_all, run_sync_despachos, sync_blocked_until
+
+bp = Blueprint("dashboard", __name__)
+
+
+@bp.route("/")
+@login_required
+def index():
+    absolute_cred = db.session.get(AbsoluteCredential, 1)
+    protheus_cred = db.session.get(ProtheusCredential, 1)
+    emc_cred = db.session.get(EmcCredential, 1)
+    sync_states = {s.source: s for s in SyncState.query.all()}
+
+    return render_template(
+        "dashboard.html",
+        absolute_configured=bool(absolute_cred and absolute_cred.is_configured()),
+        protheus_configured=bool(protheus_cred and protheus_cred.is_configured()),
+        emc_configured=bool(emc_cred and emc_cred.is_configured()),
+        absolute_sync=sync_states.get("absolute"),
+        emc_sync=sync_states.get("emc"),
+        despachos_sync=sync_states.get("despachos"),
+        next_sync_at=sync_blocked_until(),
+        min_sync_minutes=current_app.config["MIN_SYNC_INTERVAL_MINUTES"],
+        # Card "Operações nos últimos 30 dias": linhas do log de auditoria (uma por máquina
+        # por ação). created_at é gravado em UTC, então o corte também é em UTC.
+        operacoes_30_dias=AuditLog.query.filter(AuditLog.created_at >= datetime.utcnow() - timedelta(days=30)).count(),
+    )
+
+
+@bp.route("/sincronizar", methods=["POST"])
+@login_required
+def sincronizar():
+    """Mesmo "Atualizar dados" dos módulos, de uma vez para todas as integrações:
+    Absolute + EMC (intervalo mínimo compartilhado) + mapas de movimentação."""
+    blocked_until = sync_blocked_until()
+    if blocked_until:
+        flash_sync_wait(blocked_until)
+        return redirect(url_for("dashboard.index"))
+
+    run_sync_all()
+    run_sync_despachos()
+    return redirect(url_for("dashboard.index"))

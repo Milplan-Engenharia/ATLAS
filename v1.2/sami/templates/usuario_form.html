@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Novo usuário' if is_new else 'Editar usuário' }}{% endblock %}
+{% block content %}
+{% set self_edit = not is_new and user.id == current_user.id %}
+<form method="post" autocomplete="off" class="card card-primary card-outline" style="max-width:820px;">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-person-vcard me-1"></i>Dados do usuário</h3>
+        {% if not is_new and user.updated_at %}
+            <div class="card-tools small text-secondary">Última alteração por {{ user.updated_by or '—' }} em {{ user.updated_at|brt or '—' }}</div>
+        {% endif %}
+    </div>
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label for="first_name" class="form-label">Nome</label>
+                <input type="text" class="form-control" id="first_name" name="first_name" maxlength="80"
+                       value="{{ user.first_name or '' }}" required {{ 'autofocus' if is_new }}>
+            </div>
+            <div class="col-md-6">
+                <label for="last_name" class="form-label">Sobrenome</label>
+                <input type="text" class="form-control" id="last_name" name="last_name" maxlength="120"
+                       value="{{ user.last_name or '' }}" required>
+            </div>
+            <div class="col-md-6">
+                <label for="email" class="form-label">E-mail</label>
+                <input type="email" class="form-control" id="email" name="email" maxlength="255"
+                       value="{{ user.email or '' }}" required>
+            </div>
+            <div class="col-md-6">
+                <label for="username" class="form-label">Login</label>
+                {% if is_new %}
+                    <input type="text" class="form-control" id="username" name="username" maxlength="80"
+                           pattern="[A-Za-z0-9._\-]{3,80}" value="{{ user.username or '' }}" required>
+                    <div class="form-text">Letras, números, ponto, hífen ou sublinhado. Não pode ser alterado depois.</div>
+                {% else %}
+                    <input type="text" class="form-control" id="username" value="{{ user.username }}" disabled>
+                    <div class="form-text">O login não pode ser alterado (é a referência no log de auditoria).</div>
+                {% endif %}
+            </div>
+            <div class="col-md-6">
+                <label for="password" class="form-label">{{ 'Senha' if is_new else 'Nova senha' }}</label>
+                <input type="password" class="form-control" id="password" name="password" minlength="8" autocomplete="new-password"
+                       {% if is_new %}required{% else %}placeholder="(deixe em branco para manter a atual)"{% endif %}>
+                <div class="form-text">Mínimo de 8 caracteres.</div>
+            </div>
+            <div class="col-md-6">
+                <label for="confirm_password" class="form-label">Confirmar senha</label>
+                <input type="password" class="form-control" id="confirm_password" name="confirm_password" minlength="8"
+                       autocomplete="new-password" {{ 'required' if is_new }}>
+            </div>
+        </div>
+
+        <hr>
+
+        <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" role="switch" id="active" name="active"
+                   {{ 'checked' if user.active }} {{ 'disabled' if self_edit }}>
+            <label class="form-check-label" for="active">Usuário ativo</label>
+            {% if self_edit %}
+                {# Checkbox desabilitado não é enviado: mantém o próprio usuário ativo. #}
+                <input type="hidden" name="active" value="on">
+                <div class="form-text">Você não pode desativar o seu próprio usuário.</div>
+            {% endif %}
+        </div>
+        <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" role="switch" id="is_admin" name="is_admin"
+                   {{ 'checked' if user.is_admin }} {{ 'disabled' if self_edit }}>
+            <label class="form-check-label" for="is_admin">Administrador</label>
+            {% if self_edit %}
+                {# Checkbox desabilitado não é enviado: mantém o próprio perfil de administrador. #}
+                <input type="hidden" name="is_admin" value="on">
+                <div class="form-text">Você não pode remover o seu próprio perfil de administrador.</div>
+            {% else %}
+                <div class="form-text">Administradores acessam também Usuários e Configurações.</div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="card-footer d-flex gap-2">
+        <button type="submit" class="btn btn-primary">{{ 'Cadastrar' if is_new else 'Salvar' }}</button>
+        <a href="{{ url_for('usuarios.index') }}" class="btn btn-outline-secondary">Cancelar</a>
+    </div>
+</form>
+{% endblock %}

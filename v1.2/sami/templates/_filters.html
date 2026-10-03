@@ -1,0 +1,33 @@
+{# Macros de filtro (mesmos nomes de campo do SAMI atual — ver sami/table_filters.py). #}
+
+{% macro text_filter(name, label, value, placeholder='') %}
+<div class="col-12 col-sm-6 col-lg-4 col-xxl-3">
+    <label for="f_{{ name }}" class="form-label small mb-1">{{ label }}</label>
+    <input type="text" class="form-control form-control-sm" id="f_{{ name }}" name="f_{{ name }}"
+           value="{{ value }}" placeholder="{{ placeholder }}">
+</div>
+{% endmacro %}
+
+{# Filtro por opções: dropdown com caixas de marcar. Nenhuma marcada = sem filtro. #}
+{% macro choice_filter(name, label, options, selected) %}
+<div class="col-12 col-sm-6 col-lg-4 col-xxl-3">
+    <span class="form-label small mb-1 d-block">{{ label }}</span>
+    <div class="dropdown choice-filter" data-choice-filter>
+        <button type="button" class="form-select form-select-sm dropdown-toggle-split"
+                data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+            {%- if selected -%}{{ selected|length }} selecionado(s){%- else -%}Todos{%- endif -%}
+        </button>
+        <div class="dropdown-menu p-2">
+            {% for value, text in options %}
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="f_{{ name }}_{{ loop.index }}"
+                       name="f_{{ name }}" value="{{ value }}" {{ 'checked' if value in selected }}>
+                <label class="form-check-label small" for="f_{{ name }}_{{ loop.index }}">{{ text }}</label>
+            </div>
+            {% else %}
+            <span class="small text-secondary">Nenhuma opção disponível.</span>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endmacro %}

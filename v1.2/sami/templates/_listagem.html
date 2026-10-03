@@ -1,0 +1,76 @@
+{# Partes comuns das listagens de máquinas dos módulos (1, 4 e 5).
+   Importar "with context": usam as variáveis passadas pela view (filial_by_device etc.). #}
+{% from "_ui.html" import last_action %}
+
+{# Linha de "última atualização" do Absolute/EMC. #}
+{% macro sync_info() %}
+    <div class="small text-secondary">
+        {% if sync_state and sync_state.last_synced_at %}
+            <i class="bi bi-cloud-check me-1"></i>Absolute: {{ sync_state.last_synced_at|brt }} por {{ sync_state.last_synced_by }}
+            — {{ absolute_device_counts().active }} dispositivo(s) com agente ativo
+        {% else %}
+            <i class="bi bi-cloud-slash me-1"></i>Absolute: dados ainda não atualizados
+        {% endif %}
+        {% if emc_sync_state and emc_sync_state.last_synced_at %}
+            <span class="mx-1">·</span>EMC: {{ emc_sync_state.last_synced_at|brt }} — {{ emc_sync_state.device_count }} item(ns) de contrato
+        {% endif %}
+        {% if next_sync_at %}
+            <span class="mx-1">·</span><i class="bi bi-hourglass-split"></i> próxima atualização às {{ next_sync_at|brt }}
+            (mín. {{ min_sync_minutes }} min)
+        {% endif %}
+    </div>
+{% endmacro %}
+
+{# Tabela de máquinas com seleção + barra de bloqueio/desbloqueio.
+   show_os: coluna S.O. (Módulo 4); mapa_by_device: dica "Mapa: ..." na linha (Módulo 5). #}
+{% macro device_table(module, form_id, summary, show_os=False, mapa_by_device=None, hidden={}) %}
+<form method="post" id="{{ form_id }}">
+    {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <div class="card mb-0">
+        <div class="card-header">
+            <h3 class="card-title fw-semibold">Máquinas</h3>
+            <div class="card-tools small text-secondary">{{ summary }}</div>
+        </div>
+        <div class="card-body p-0 table-scroll">
+            <table class="table table-hover table-striped table-sm align-middle mb-0 table-sami">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3" style="width:36px;"><input class="form-check-input" type="checkbox" id="select-all" aria-label="Selecionar todas"></th>
+                        <th>Nome da máquina (Absolute)</th>
+                        <th>Número de série</th>
+                        <th>Usuário logado</th>
+                        {% if show_os %}<th>S.O.</th>{% endif %}
+                        <th>Filial</th>
+                        <th>Patrimônio</th>
+                        <th>Última ação</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for d in devices %}
+                    <tr {% if mapa_by_device %}title="Mapa: {{ mapa_by_device.get(d.device_uid) }}"{% endif %}>
+                        <td class="ps-3"><input class="form-check-input row-check" type="checkbox" name="device_uids" value="{{ d.device_uid }}"
+                                                aria-label="Selecionar {{ d.device_name }}"></td>
+                        <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
+                        <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
+                        <td>{{ d.current_username or '—' }}</td>
+                        {% if show_os %}<td class="small">{{ d.os_name or '—' }}</td>{% endif %}
+                        <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>
+                        <td>{{ imobilizado_by_device.get(d.device_uid) or '—' }}</td>
+                        <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
+            <button type="submit" formaction="{{ url_for(module ~ '.confirmar_bloqueio') }}" class="btn btn-danger btn-sm">
+                <i class="bi bi-lock-fill me-1"></i>Bloquear selecionadas (<span data-selected-count>0</span>)
+            </button>
+            <button type="submit" formaction="{{ url_for(module ~ '.confirmar_desbloqueio') }}" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-unlock me-1"></i>Retirar bloqueio
+            </button>
+            <span class="small text-secondary ms-auto">Bloqueio e desbloqueio sempre passam por uma tela de confirmação.</span>
+        </div>
+    </div>
+</form>
+{% endmacro %}

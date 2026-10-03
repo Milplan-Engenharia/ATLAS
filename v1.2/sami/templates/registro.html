@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import filter_card, empty_state %}
+{% block title %}Registro{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Histórico de bloqueios e desbloqueios realizados pelo SAMI, em todos os módulos (log de auditoria).</p>
+{% endblock %}
+{% block page_actions %}
+{# querystring inteira: filtros de opção repetem o parâmetro (f_status=a&f_status=b). #}
+<a href="{{ url_for('registro.exportar_csv') }}{% if request.query_string %}?{{ request.query_string.decode() }}{% endif %}"
+   class="btn btn-export btn-sm"><i class="bi bi-filetype-csv me-1"></i>Exportar CSV</a>
+{% endblock %}
+
+{% block content %}
+{% call filter_card(url_for('registro.index'), url_for('registro.index'), filters,
+                    extra_active=[date_from, date_to]|select|list|length) %}
+    {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
+    {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
+    {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
+    {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
+    {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+    {{ choice_filter('module', 'Módulo', filter_options.module, filters.module) }}
+    {{ choice_filter('action', 'Ação', filter_options.action, filters.action) }}
+    {{ choice_filter('status', 'Status', filter_options.status, filters.status) }}
+    {{ choice_filter('performed_by', 'Analista', filter_options.performed_by, filters.performed_by) }}
+    <div class="col-6 col-lg-2">
+        <label for="date_from" class="form-label small mb-1">Data de</label>
+        <input type="date" class="form-control form-control-sm" id="date_from" name="date_from" value="{{ date_from }}">
+    </div>
+    <div class="col-6 col-lg-2">
+        <label for="date_to" class="form-label small mb-1">Data até</label>
+        <input type="date" class="form-control form-control-sm" id="date_to" name="date_to" value="{{ date_to }}">
+    </div>
+{% endcall %}
+
+{% if logs %}
+<div class="card">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Registros</h3>
+        <div class="card-tools small text-secondary">
+            {{ logs|length }} de {{ total_count }} registro(s)
+            {% if total_count >= max_rows %} — mostrando os {{ max_rows }} mais recentes; use os filtros para refinar{% endif %}
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-striped table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Data/Hora (Brasília)</th>
+                    <th>Módulo</th>
+                    <th>Ação</th>
+                    <th>Nome da máquina</th>
+                    <th>Número de série</th>
+                    <th>Usuário logado</th>
+                    <th>Filial</th>
+                    <th>Patrimônio</th>
+                    <th>Analista</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for log in logs %}
+                <tr>
+                    <td class="ps-3 text-nowrap">{{ log.created_at|brt }}</td>
+                    <td class="small">{{ module_labels.get(log.module, log.module) }}</td>
+                    <td>
+                        {% if log.action == 'freeze' %}<i class="bi bi-lock-fill text-danger me-1"></i>{% else %}<i class="bi bi-unlock text-success me-1"></i>{% endif %}
+                        {{ action_labels.get(log.action, log.action) }}
+                    </td>
+                    <td class="fw-semibold">{{ log.device_name or '(sem nome)' }}</td>
+                    <td><code class="text-body">{{ log.serial_number or '—' }}</code></td>
+                    <td>{{ username_by_log.get(log.id) or '—' }}</td>
+                    <td>{{ filial_by_log.get(log.id) or '—' }}</td>
+                    <td>{{ imobilizado_by_log.get(log.id) or '—' }}</td>
+                    <td>{{ log.performed_by }}</td>
+                    <td>
+                        <span class="badge {{ 'text-bg-success' if log.status == 'success' else 'text-bg-danger' }}"
+                              title="{{ log.error_message or '' }}{% if log.absolute_request_uid %} (Requisição Absolute: {{ log.absolute_request_uid }}){% endif %}">
+                            {{ status_labels.get(log.status, log.status) }}
+                        </span>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% elif total_count %}
+    {{ empty_state('bi-search', 'Nenhum registro encontrado com os filtros aplicados.') }}
+{% else %}
+    {{ empty_state('bi-journal', 'Nenhum bloqueio ou desbloqueio foi realizado pelo SAMI ainda.') }}
+{% endif %}
+{% endblock %}
