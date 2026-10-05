@@ -59,6 +59,12 @@ TOOL_CATEGORIES: tuple[ToolCategory, ...] = (
                 "modulo5.index",
                 "Máquinas recém-enviadas às filiais, bloqueadas até a TI liberar.",
             ),
+            ToolModule(
+                "modulo6",
+                "Módulo 6 — Softwares",
+                "modulo6.index",
+                "Softwares instalados x blacklist/whitelist definidas pela TI.",
+            ),
         ),
     ),
     ToolCategory(id="rede", label="Rede", description="Ferramentas de infraestrutura de rede."),

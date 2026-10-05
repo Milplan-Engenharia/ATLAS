@@ -1,4 +1,4 @@
-{# Partes comuns das listagens de máquinas dos módulos (1, 4 e 5).
+{# Partes comuns das listagens de máquinas dos módulos (1, 4, 5 e 6).
    Importar "with context": usam as variáveis passadas pela view (filial_by_device etc.). #}
 {% from "_ui.html" import last_action %}
 
@@ -22,8 +22,9 @@
 {% endmacro %}
 
 {# Tabela de máquinas com seleção + barra de bloqueio/desbloqueio.
-   show_os: coluna S.O. (Módulo 4); mapa_by_device: dica "Mapa: ..." na linha (Módulo 5). #}
-{% macro device_table(module, form_id, summary, show_os=False, mapa_by_device=None, hidden={}) %}
+   show_os: coluna S.O. (Módulo 4); mapa_by_device: dica "Mapa: ..." na linha (Módulo 5);
+   software_summaries: coluna "Software(s) em blacklist" (Módulo 6). #}
+{% macro device_table(module, form_id, summary, show_os=False, mapa_by_device=None, software_summaries=None, hidden={}) %}
 <form method="post" id="{{ form_id }}">
     {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
     <div class="card mb-0">
@@ -42,6 +43,7 @@
                         {% if show_os %}<th>S.O.</th>{% endif %}
                         <th>Filial</th>
                         <th>Patrimônio</th>
+                        {% if software_summaries %}<th>Software(s) em blacklist</th>{% endif %}
                         <th>Última ação</th>
                     </tr>
                 </thead>
@@ -56,6 +58,14 @@
                         {% if show_os %}<td class="small">{{ d.os_name or '—' }}</td>{% endif %}
                         <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>
                         <td>{{ imobilizado_by_device.get(d.device_uid) or '—' }}</td>
+                        {% if software_summaries %}
+                        <td>
+                            {% for name, version, rule in software_summaries[d.device_uid].blacklisted %}
+                                <span class="badge text-bg-danger text-wrap text-start fw-normal mb-1"
+                                      title="Regra da blacklist: {{ rule }}">{{ name }}{% if version %} <span class="opacity-75">{{ version }}</span>{% endif %}</span>
+                            {% endfor %}
+                        </td>
+                        {% endif %}
                         <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
                     </tr>
                     {% endfor %}

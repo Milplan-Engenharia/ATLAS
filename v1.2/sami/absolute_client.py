@@ -38,6 +38,21 @@ DEVICE_FIELDS = [
     "lastConnectedDateTimeUtc",
 ]
 
+# Campos de GET /v3/reporting/applications (softwares instalados por dispositivo — Módulo 6).
+APPLICATION_FIELDS = [
+    "deviceAppId",
+    "deviceUid",
+    "appId",
+    "appName",
+    "appOriginalName",
+    "appPublisher",
+    "appVersion",
+    "installPath",
+    "installDateTimeUtc",
+    "firstDetectDateTimeUtc",
+    "lastScanDateTimeUtc",
+]
+
 
 def parse_absolute_datetime(value: str | None):
     """Converte um datetime ISO 8601 do Absolute (ex.: "2026-09-22T22:58:22.470Z")
@@ -145,6 +160,26 @@ class AbsoluteClient:
                 break
 
         return devices
+
+    def list_applications(self, page_size: int = 10000, max_pages: int = 500) -> list[dict]:
+        """Softwares instalados em todos os dispositivos (uma linha por dispositivo x
+        aplicativo), paginado como list_devices. 10000 é o pageSize máximo da API."""
+        applications: list[dict] = []
+        next_page = None
+
+        for _ in range(max_pages):
+            params = {"pageSize": str(page_size), "select": ",".join(APPLICATION_FIELDS)}
+            if next_page:
+                params["nextPage"] = next_page
+
+            result = self._request("GET", "/v3/reporting/applications", query_params=params)
+            applications.extend(result.get("data", []))
+
+            next_page = (result.get("metadata") or {}).get("pagination", {}).get("nextPage")
+            if not next_page:
+                break
+
+        return applications
 
     def freeze_devices(self, device_uids: list[str], request_title: str, message: str = "", message_name: str = ""):
         payload = {

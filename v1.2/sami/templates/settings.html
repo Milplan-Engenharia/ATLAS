@@ -82,6 +82,77 @@
                 <form method="post" action="{{ url_for('settings.test_absolute') }}" id="test-absolute"></form>
             {% endif %}
         </div>
+
+        {# ---------------- Softwares (Módulo 6) ---------------- #}
+        <h5 class="fw-semibold mt-4 mb-2" id="softwares"><i class="bi bi-app-indicator me-1"></i>Softwares</h5>
+        <p class="small text-secondary">
+            Regras do Módulo 6 (inventário de softwares do Absolute). O nome informado é procurado
+            <strong>dentro</strong> do nome do software instalado, sem diferenciar maiúsculas — "utorrent" pega
+            "uTorrent 3.6" e "uTorrent Web". Se um software casar com as duas listas, a blacklist prevalece.
+        </p>
+        <datalist id="known-software">
+            {% for name in known_software %}<option value="{{ name }}">{% endfor %}
+        </datalist>
+        {% macro software_list(list_type, rules, title, color, icon, help) %}
+        <div class="col-12 col-xl-6">
+            <div class="card card-outline card-{{ color }} h-100 mb-0">
+                <div class="card-header">
+                    <h3 class="card-title fw-semibold"><i class="bi {{ icon }} me-1"></i>{{ title }}</h3>
+                    <div class="card-tools"><span class="badge text-bg-{{ color }}">{{ rules|length }}</span></div>
+                </div>
+                <div class="card-body pb-2">
+                    <p class="small text-secondary mb-2">{{ help }}</p>
+                    <form method="post" action="{{ url_for('settings.add_software_rule') }}">
+                        <input type="hidden" name="list_type" value="{{ list_type }}">
+                        <label for="sw-{{ list_type }}" class="form-label small mb-1">Nome do software</label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" class="form-control" id="sw-{{ list_type }}" name="name" maxlength="255"
+                                   list="known-software" autocomplete="off" placeholder="ex.: uTorrent" required>
+                            <button type="submit" class="btn btn-{{ color }}"><i class="bi bi-plus-lg me-1"></i>Adicionar</button>
+                        </div>
+                    </form>
+                </div>
+                <div class="card-body p-0 table-scroll" style="max-height: 360px;">
+                    {% if rules %}
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light"><tr><th class="ps-3">Software</th><th>Instalados que casam</th><th>Adicionado</th><th></th></tr></thead>
+                        <tbody>
+                            {% for r in rules %}
+                            {% set matches = matches_by_rule.get(r.id, []) %}
+                            <tr>
+                                <td class="ps-3 fw-semibold">{{ r.name }}</td>
+                                <td>
+                                    {% if matches %}
+                                        <span class="badge text-bg-light border" title="{{ matches[:15]|join('
+') }}{{ '
+…' if matches|length > 15 }}">{{ matches|length }} nome(s)</span>
+                                    {% else %}
+                                        <span class="small text-secondary">nenhum</span>
+                                    {% endif %}
+                                </td>
+                                <td class="small text-secondary">{{ r.created_by or '—' }}<br>{{ r.created_at|brt('%d/%m/%Y') }}</td>
+                                <td class="text-end pe-3">
+                                    <form method="post" action="{{ url_for('settings.delete_software_rule', rule_id=r.id) }}">
+                                        <button type="submit" class="btn btn-outline-danger btn-sm" title="Remover"><i class="bi bi-trash"></i></button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                        <p class="text-secondary px-3 pb-3 mb-0 small">Nenhum software cadastrado.</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endmacro %}
+        <div class="row g-3">
+            {{ software_list('blacklist', blacklist, 'Blacklist', 'danger', 'bi-slash-circle',
+                             'Softwares que não deveriam estar instalados. Máquinas com eles aparecem como inconformidade no Módulo 6.') }}
+            {{ software_list('whitelist', whitelist, 'Whitelist', 'success', 'bi-check-circle',
+                             'Softwares que não precisam ser exibidos na lista do Módulo 6 (ex.: pacotes padrão da imagem).') }}
+        </div>
     </div>
 
     {# ---------------- EMC ---------------- #}
@@ -230,6 +301,14 @@ document.addEventListener("DOMContentLoaded", function () {
         var btn = saved && document.querySelector('[data-bs-target="' + saved + '"]');
         if (btn) bootstrap.Tab.getOrCreateInstance(btn).show();
     } catch (e) {}
+    // Link com âncora (ex.: Módulo 6 -> #softwares): abre a aba que contém a seção.
+    var anchor = window.location.hash && document.getElementById(window.location.hash.slice(1));
+    var pane = anchor && anchor.closest(".tab-pane");
+    if (pane) {
+        var paneBtn = document.querySelector('[data-bs-target="#' + pane.id + '"]');
+        if (paneBtn) bootstrap.Tab.getOrCreateInstance(paneBtn).show();
+        setTimeout(function () { anchor.scrollIntoView(); }, 200);
+    }
     document.querySelectorAll('[data-bs-toggle="tab"]').forEach(function (btn) {
         btn.addEventListener("shown.bs.tab", function () {
             try { sessionStorage.setItem(KEY, btn.dataset.bsTarget); } catch (e) {}

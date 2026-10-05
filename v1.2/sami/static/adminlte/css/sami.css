@@ -68,3 +68,10 @@ body { font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Robot
 /* Módulo 5: calendário recolhido → lista de máquinas ocupa a largura toda. */
 .m5-layout.calendar-hidden .m5-calendar-col { display: none; }
 .m5-layout.calendar-hidden .m5-list-col { flex: 0 0 auto; width: 100%; }
+
+/* Módulo 6 (visão "todos"): máquina expansível para ver os softwares instalados. */
+.m6-device-row { cursor: pointer; }
+.m6-device-row .m6-chevron { display: inline-block; transition: transform .15s ease-in-out; }
+.m6-device-row[aria-expanded="true"] .m6-chevron { transform: rotate(90deg); }
+.m6-detail { border-left: 3px solid var(--bs-primary); }
+.m6-software-table { font-size: .85rem; --bs-table-bg: transparent; }

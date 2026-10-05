@@ -10,7 +10,16 @@ from sami.auth import require_admin
 from sami.emc_client import EmcApiError, EmcClient
 from sami.emc_lookup import build_emc_info_by_serial, normalize_serial_key
 from sami.extensions import db
-from sami.models import AbsoluteCredential, Device, EmcContractBranch, EmcCredential, ProtheusCredential
+from sami.models import (
+    AbsoluteCredential,
+    Device,
+    EmcContractBranch,
+    EmcCredential,
+    InstalledSoftware,
+    ProtheusCredential,
+    SoftwareRule,
+)
+from sami.software_rules import normalize_name
 from sami.security import decrypt_secret, encrypt_secret
 from sami.timezone import format_brasilia
 
@@ -53,6 +62,16 @@ def index():
     protheus_cred = _get_protheus_credential()
     emc_cred = _get_emc_credential()
     branch_mappings = EmcContractBranch.query.order_by(EmcContractBranch.filial.asc()).all()
+    software_rules = SoftwareRule.query.order_by(db.func.lower(SoftwareRule.name).asc()).all()
+    # Nomes distintos do inventário (cache do Módulo 6): sugestões ao digitar e, por
+    # regra, quais softwares instalados ela pega — para o analista ver se ficou ampla demais.
+    known_software = [
+        name for (name,) in db.session.query(InstalledSoftware.app_name).distinct().order_by(InstalledSoftware.app_name)
+    ]
+    normalized_known = [(normalize_name(name), name) for name in known_software]
+    matches_by_rule = {
+        rule.id: [name for norm, name in normalized_known if normalize_name(rule.name) in norm] for rule in software_rules
+    }
     return render_template(
         "settings.html",
         absolute_cred=absolute_cred,
@@ -60,6 +79,10 @@ def index():
         emc_cred=emc_cred,
         branch_mappings=branch_mappings,
         regions=REGIONS,
+        blacklist=[r for r in software_rules if r.list_type == SoftwareRule.BLACKLIST],
+        whitelist=[r for r in software_rules if r.list_type == SoftwareRule.WHITELIST],
+        known_software=known_software,
+        matches_by_rule=matches_by_rule,
     )
 
 
@@ -161,6 +184,54 @@ def inconsistencias_contratuais_csv():
         mimetype="text/csv",
         headers={"Content-Disposition": "attachment; filename=sami_inconsistencias_contratuais.csv"},
     )
+
+
+SOFTWARE_LIST_LABELS = {SoftwareRule.BLACKLIST: "blacklist", SoftwareRule.WHITELIST: "whitelist"}
+
+
+@bp.route("/absolute/softwares", methods=["POST"])
+@login_required
+def add_software_rule():
+    """Adiciona um software à blacklist ou à whitelist do Módulo 6."""
+    list_type = request.form.get("list_type", "")
+    name = " ".join(request.form.get("name", "").split())
+
+    if list_type not in SoftwareRule.LIST_TYPES:
+        flash("Lista de softwares inválida.", "danger")
+        return redirect(url_for("settings.index"))
+    if not name:
+        flash("Informe o nome do software.", "danger")
+        return redirect(url_for("settings.index"))
+    if len(name) > 255:
+        flash("Nome do software muito longo (máximo de 255 caracteres).", "danger")
+        return redirect(url_for("settings.index"))
+
+    # Mesma comparação do Módulo 6 (sem diferenciar maiúsculas/espaços): evita duplicar
+    # a regra e evita o mesmo nome nas duas listas, o que só confundiria a leitura.
+    for rule in SoftwareRule.query.all():
+        if normalize_name(rule.name) == normalize_name(name):
+            label = SOFTWARE_LIST_LABELS[rule.list_type]
+            if rule.list_type == list_type:
+                flash(f"\"{rule.name}\" já está na {label}.", "warning")
+            else:
+                flash(f"\"{rule.name}\" já está na {label}. Remova de lá antes de adicionar aqui.", "warning")
+            return redirect(url_for("settings.index"))
+
+    db.session.add(SoftwareRule(list_type=list_type, name=name, created_by=current_user.username))
+    db.session.commit()
+    flash(f"\"{name}\" adicionado à {SOFTWARE_LIST_LABELS[list_type]}.", "success")
+    return redirect(url_for("settings.index"))
+
+
+@bp.route("/absolute/softwares/<int:rule_id>/excluir", methods=["POST"])
+@login_required
+def delete_software_rule(rule_id):
+    rule = db.session.get(SoftwareRule, rule_id)
+    if rule:
+        db.session.delete(rule)
+        db.session.commit()
+        flash(f"\"{rule.name}\" removido da {SOFTWARE_LIST_LABELS.get(rule.list_type, rule.list_type)}.", "success")
+    return redirect(url_for("settings.index"))
 
 
 @bp.route("/protheus", methods=["POST"])

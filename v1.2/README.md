@@ -46,7 +46,7 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
       módulos, com os mesmos filtros de texto por coluna + filtro por período (data de/até)
       e exportação CSV
 - [x] Menu lateral (AdminLTE): Início · **Ferramentas** (por categoria: **Bloqueio** com os
-      Módulos 1–5, **Rede** e **Telefonia** marcadas "em breve") · Registro · Usuários ·
+      Módulos 1–6, **Rede** e **Telefonia** marcadas "em breve") · Registro · Usuários ·
       Configurações. Categorias/módulos definidos num lugar só: `sami/catalog.py`
       (usado pelo menu, pela tela Início e pelos rótulos da tela Registro)
 - [x] Tela Início: categorias de ferramentas recolhíveis (estado lembrado no navegador) e
@@ -73,6 +73,8 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
       mostram dispositivos com `agentStatus == "A"` (agente ativo) — `Device.active_query()`
       em `sami/models.py`. A tela Registro **não** filtra por isso, de propósito: é um log
       histórico, e um agente desativado depois da ação não deve apagar o registro dela.
+- [x] Módulo 6 — Softwares: inventário de softwares do Absolute x blacklist/whitelist
+      (Configurações → Absolute → Softwares); chave "apenas inconformidades" x todas as máquinas
 - [ ] Módulo 2 — User Login (usuário logado x colaborador, Protheus)
 - [ ] Módulo 3 — Active Register (máquina sem registro ativo, Protheus)
 - [ ] Usar "máquina ainda contratada" (presença/ausência no cache da EMC) como critério de
@@ -259,6 +261,35 @@ liberar. Fonte: os mapas de movimentação de equipamento da logística (planilh
   "sem máquina com agente ativo no Absolute"). Exportação CSV do dia inclui os dois grupos.
 - **Atenção**: a data do despacho é a data de modificação do arquivo — se alguém editar um
   mapa antigo, os itens dele "mudam de dia" no calendário.
+
+## Módulo 6 — Softwares
+
+Objetivo: acompanhar os softwares instalados em cada máquina e apontar os que não
+deveriam estar instalados.
+
+- **Dados** — tabela `installed_software` (`InstalledSoftware`), cache de
+  `GET /v3/reporting/applications` do Absolute (`AbsoluteClient.list_applications`), uma
+  linha por dispositivo x aplicativo. `sami/data_sync.py::sync_softwares` segue o padrão
+  dos outros caches: upsert pela chave da API (`deviceAppId`) + poda do que não veio mais
+  (nunca apaga se a resposta vier vazia). Volume medido em 05/10/2026: ~60 mil instalações
+  em 837 máquinas, ~60 s só de API (páginas de 10.000 levam 7–15 s; por isso o cliente usa
+  timeout de 120 s nessa consulta). O token do Absolute precisa ter permissão de leitura de
+  softwares (Software reporting).
+- **Atualização** — botão **Atualizar dados** do Módulo 6 e da tela Início (mesmo intervalo
+  mínimo de 30 min). Os Módulos 1, 4 e 5 **não** atualizam softwares, para não ficarem
+  ~1 min mais lentos.
+- **Regras** — tabela `software_rules` (`SoftwareRule`), editada em Configurações →
+  Absolute → Softwares (só administradores). O nome cadastrado é procurado *dentro* do nome
+  do software, sem diferenciar maiúsculas (`sami/software_rules.py`). **Blacklist**: não
+  deveria estar instalado → inconformidade. **Whitelist**: não é exibido no módulo. Se casar
+  com as duas, a blacklist prevalece. A tela mostra, por regra, quantos nomes de software do
+  inventário ela pega (para conferir se a regra ficou ampla demais).
+- **Tela** — chave **Exibir apenas inconformidades** (padrão ligada): máquinas com software
+  em blacklist, com a mesma seleção, confirmação e `audit_log` (`module="modulo6"`) dos
+  outros módulos de bloqueio. Desligada: todas as máquinas (agente ativo), cada uma
+  expansível ao clicar — a lista de softwares é carregada sob demanda
+  (`/modulo6/dispositivo/<uid>`), blacklist primeiro e em vermelho. Exportar CSV segue a
+  visão e os filtros atuais (uma linha por máquina x software).
 
 ## Script: notebooks despachados (mapas de movimentação x EMC)
 

@@ -14,7 +14,15 @@ from sami.emc_client import EmcApiError, EmcClient
 from sami.emc_lookup import normalize_serial_key
 from sami.extensions import db
 from sami.mapas_movimentacao import normalize_patrimonio, read_all_maps
-from sami.models import AbsoluteCredential, DispatchItem, Device, EmcContractItem, EmcCredential, SyncState
+from sami.models import (
+    AbsoluteCredential,
+    DispatchItem,
+    Device,
+    EmcContractItem,
+    EmcCredential,
+    InstalledSoftware,
+    SyncState,
+)
 from sami.security import decrypt_secret
 
 
@@ -154,6 +162,94 @@ def sync_emc(performed_by: str) -> tuple[int | None, int, str | None]:
     state.device_count = len(seen_series)
 
     return len(seen_series), removed, None
+
+
+@dataclass
+class SoftwaresResult:
+    count: int | None = None  # instalações (dispositivo x software) gravadas
+    removed: int = 0
+    error: str | None = None
+
+
+def _clip(value, size: int) -> str | None:
+    if value in (None, ""):
+        return None
+    return str(value)[:size]
+
+
+def sync_softwares(performed_by: str) -> SoftwaresResult:
+    """Softwares instalados por dispositivo (Absolute) — Módulo 6.
+
+    Mesma lógica de cache de sync_absolute: upsert por `deviceAppId` + poda do que a API
+    não retornou mais (desinstalado, dispositivo removido etc.), com a mesma salvaguarda
+    de não apagar nada quando a resposta vem vazia. O volume (dispositivos x softwares)
+    é bem maior que o dos dispositivos, então o upsert é feito em lote (bulk_*_mappings).
+    Não faz commit — quem chama decide (igual a sync_absolute/sync_emc).
+    """
+    result = SoftwaresResult()
+    cred = db.session.get(AbsoluteCredential, 1)
+    if not cred or not cred.is_configured():
+        result.error = "credenciais não configuradas."
+        return result
+
+    try:
+        secret_key = decrypt_secret(cred.secret_key_encrypted)
+        # Páginas de 10000 linhas levam 7-15 s no Absolute (medido com ~60 mil instalações):
+        # timeout maior que o padrão de 30 s para uma página lenta não derrubar o sync.
+        client = AbsoluteClient(cred.token_id, secret_key, cred.region, timeout=120)
+        applications = client.list_applications()
+    except AbsoluteApiError as exc:
+        result.error = str(exc)
+        return result
+    except Exception as exc:
+        result.error = f"erro inesperado: {exc}"
+        return result
+
+    now = datetime.utcnow()
+    rows: dict[str, dict] = {}
+    for item in applications:
+        device_uid = item.get("deviceUid")
+        app_name = item.get("appName") or item.get("appOriginalName")
+        if not device_uid or not app_name:
+            continue
+        # deviceAppId é a chave da própria API; o fallback só existe por segurança.
+        key = item.get("deviceAppId") or f"{device_uid}|{item.get('appId') or app_name}|{item.get('appVersion') or ''}"
+        key = str(key)[:128]
+        rows[key] = {
+            "device_app_id": key,
+            "device_uid": device_uid,
+            "app_id": _clip(item.get("appId"), 128),
+            "app_name": str(app_name).strip()[:500],
+            "app_publisher": _clip(item.get("appPublisher"), 255),
+            "app_version": _clip(item.get("appVersion"), 100),
+            "install_path": _clip(item.get("installPath"), 1000),
+            "installed_at": parse_absolute_datetime(item.get("installDateTimeUtc")),
+            "first_detected_at": parse_absolute_datetime(item.get("firstDetectDateTimeUtc")),
+            "last_scan_at": parse_absolute_datetime(item.get("lastScanDateTimeUtc")),
+            "last_synced_at": now,
+        }
+
+    existing = {key for (key,) in db.session.query(InstalledSoftware.device_app_id)}
+    db.session.bulk_update_mappings(InstalledSoftware, [r for k, r in rows.items() if k in existing])
+    db.session.bulk_insert_mappings(InstalledSoftware, [r for k, r in rows.items() if k not in existing])
+
+    # Poda só se a resposta trouxe algo (mesma salvaguarda de sync_absolute).
+    if rows:
+        stale = list(existing - rows.keys())
+        # Em blocos: o SQLite limita a quantidade de parâmetros por comando.
+        for start in range(0, len(stale), 500):
+            chunk = stale[start : start + 500]
+            result.removed += InstalledSoftware.query.filter(InstalledSoftware.device_app_id.in_(chunk)).delete(
+                synchronize_session=False
+            )
+
+    state = _get_or_create_sync_state("softwares")
+    state.last_synced_at = now
+    state.last_synced_by = performed_by
+    state.device_count = len(rows)
+
+    result.count = len(rows)
+    return result
 
 
 @dataclass

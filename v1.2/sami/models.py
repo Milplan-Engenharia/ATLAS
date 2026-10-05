@@ -139,7 +139,7 @@ class SyncState(db.Model):
     __tablename__ = "sync_state"
 
     id = db.Column(db.Integer, primary_key=True)
-    source = db.Column(db.String(20), unique=True, nullable=False)  # "absolute" | "emc" | "despachos" | "protheus"
+    source = db.Column(db.String(20), unique=True, nullable=False)  # "absolute" | "emc" | "despachos" | "softwares" | "protheus"
     last_synced_at = db.Column(db.DateTime, nullable=True)
     last_synced_by = db.Column(db.String(80), nullable=True)
     device_count = db.Column(db.Integer, default=0)
@@ -218,6 +218,52 @@ class DispatchItem(db.Model):
     last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class InstalledSoftware(db.Model):
+    """Cache local dos softwares instalados por dispositivo, retornados pelo Absolute
+    (GET /v3/reporting/applications) — Módulo 6.
+
+    Mesma lógica de cache dos dispositivos: upsert por chave estável da fonte
+    (`deviceAppId`, uma linha por dispositivo x aplicativo) + poda do que não veio mais
+    (`data_sync.sync_softwares`).
+    """
+
+    __tablename__ = "installed_software"
+
+    device_app_id = db.Column(db.String(128), primary_key=True)
+    device_uid = db.Column(db.String(64), nullable=False, index=True)
+    app_id = db.Column(db.String(128), nullable=True)
+    app_name = db.Column(db.String(500), nullable=False, index=True)
+    app_publisher = db.Column(db.String(255), nullable=True)
+    app_version = db.Column(db.String(100), nullable=True)
+    install_path = db.Column(db.String(1000), nullable=True)
+    installed_at = db.Column(db.DateTime, nullable=True)  # installDateTimeUtc
+    first_detected_at = db.Column(db.DateTime, nullable=True)  # firstDetectDateTimeUtc
+    last_scan_at = db.Column(db.DateTime, nullable=True)  # lastScanDateTimeUtc
+    last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class SoftwareRule(db.Model):
+    """Blacklist/whitelist de softwares (Configurações > Absolute > Softwares) — Módulo 6.
+
+    `name` é procurado dentro do nome do software instalado, sem diferenciar maiúsculas
+    (`sami/software_rules.py`). Blacklist: não deveria estar instalado (inconformidade).
+    Whitelist: não precisa ser exibido no Módulo 6.
+    """
+
+    __tablename__ = "software_rules"
+    __table_args__ = (db.UniqueConstraint("list_type", "name", name="uq_software_rules_list_name"),)
+
+    BLACKLIST = "blacklist"
+    WHITELIST = "whitelist"
+    LIST_TYPES = (BLACKLIST, WHITELIST)
+
+    id = db.Column(db.Integer, primary_key=True)
+    list_type = db.Column(db.String(20), nullable=False, index=True)
+    name = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
 class AuditLog(db.Model):
     """Log de auditoria de bloqueio/desbloqueio (Documentação: seção 8)."""
 
@@ -225,7 +271,7 @@ class AuditLog(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
-    module = db.Column(db.String(20), nullable=False)  # "modulo1" ... "modulo5" (ver sami/catalog.py)
+    module = db.Column(db.String(20), nullable=False)  # "modulo1" ... "modulo6" (ver sami/catalog.py)
     action = db.Column(db.String(20), nullable=False)  # "freeze" | "remove-freeze"
     device_uid = db.Column(db.String(64), nullable=False, index=True)
     device_name = db.Column(db.String(255), nullable=True)

@@ -1,0 +1,39 @@
+{# Softwares de uma máquina — fragmento carregado na linha expandida do Módulo 6 (visão "todos"). #}
+{% if items %}
+<table class="table table-sm table-borderless align-middle mb-1 m6-software-table">
+    <thead>
+        <tr class="small text-secondary">
+            <th>Software</th>
+            <th>Editor</th>
+            <th>Versão</th>
+            <th>Instalado em</th>
+            <th>Situação</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for row, result in items %}
+        <tr class="{{ 'table-danger' if result.status == 'blacklist' }}">
+            <td class="fw-semibold">{{ row.app_name }}</td>
+            <td>{{ row.app_publisher or '—' }}</td>
+            <td><code class="text-body">{{ row.app_version or '—' }}</code></td>
+            <td class="small">{{ row.installed_at|brt('%d/%m/%Y') or '—' }}</td>
+            <td>
+                {% if result.status == 'blacklist' %}
+                    <span class="badge text-bg-danger" title="Regra da blacklist: {{ result.rule }}"><i class="bi bi-shield-exclamation me-1"></i>Blacklist</span>
+                {% else %}
+                    <span class="text-secondary">—</span>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p class="small text-secondary mb-1">
+    {{ 'Todos os softwares desta máquina estão na whitelist.' if hidden else 'O Absolute ainda não reportou softwares desta máquina.' }}
+</p>
+{% endif %}
+<div class="small text-secondary">
+    {{ items|length }} software(s) exibido(s){% if hidden %} · {{ hidden }} escondido(s) pela whitelist{% endif %}
+    {% if device.current_username %} · usuário logado: {{ device.current_username }}{% endif %}
+</div>
