@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_filters.html" import text_filter, choice_filter %}
-{% from "_ui.html" import filter_card, empty_state %}
+{% from "_ui.html" import filter_card, empty_state, registro_tabs %}
 {% block title %}Registro{% endblock %}
 {% block page_subtitle %}
 <p class="text-secondary mb-0 small">Histórico de bloqueios e desbloqueios realizados pelo SAMI, em todos os módulos (log de auditoria).</p>
@@ -12,6 +12,7 @@
 {% endblock %}
 
 {% block content %}
+{{ registro_tabs('bloqueios') }}
 {% call filter_card(url_for('registro.index'), url_for('registro.index'), filters,
                     extra_active=[date_from, date_to]|select|list|length) %}
     {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}

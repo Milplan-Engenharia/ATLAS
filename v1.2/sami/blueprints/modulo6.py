@@ -12,13 +12,16 @@ Duas visões, alternadas por uma chave na tela (`?visao=`):
   mesma seleção + bloqueio/desbloqueio confirmado e audit_log dos outros módulos;
 - "todos": todas as máquinas, expansíveis para ver os softwares instalados (a lista de
   cada máquina é carregada sob demanda, em `/dispositivo/<uid>`, para a página não
-  carregar o inventário inteiro de uma vez).
+  carregar o inventário inteiro de uma vez). Administradores marcam ali softwares para a
+  blacklist/whitelist; "Confirmar" leva a uma tela de confirmação (`/softwares/confirmar`)
+  antes de gravar (`/softwares/aplicar`), com log em Registro > Listas de softwares.
 
 Mesmas regras de listagem do resto do SAMI: só máquinas com agente ativo no Absolute;
 Filial/Patrimônio pela EMC.
 """
 import csv
 import io
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -34,8 +37,17 @@ from sami.block_actions import (
 )
 from sami.emc_lookup import branch_names, build_emc_columns_by_device
 from sami.extensions import db
-from sami.models import AbsoluteCredential, Device, InstalledSoftware, SoftwareRule, SyncState
-from sami.software_rules import STATUS_BLACKLIST, STATUS_WHITELIST, SoftwareClassifier
+from sami.models import AbsoluteCredential, Device, InstalledSoftware, SoftwareRule, SoftwareRuleLog, SyncState
+from sami.software_rules import (
+    LIST_LABELS,
+    STATUS_BLACKLIST,
+    STATUS_WHITELIST,
+    SoftwareClassifier,
+    add_rule,
+    clean_rule_name,
+    normalize_name,
+    rule_conflict,
+)
 from sami.sync_ui import flash_sync_wait, run_sync_all, run_sync_softwares, sync_blocked_until
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 from sami.timezone import format_brasilia
@@ -241,6 +253,126 @@ def dispositivo(device_uid):
         abort(404)
     items, hidden = _device_softwares(device_uid, SoftwareClassifier())
     return render_template("_modulo6_softwares.html", device=device, items=items, hidden=hidden)
+
+
+def _marked_from_form() -> list[tuple[str, str]]:
+    """[(lista, nome)] marcados no formulário, sem repetição. Nome marcado nas duas listas
+    fica só na blacklist (a tela não deixa, mas o servidor não confia nisso)."""
+    marked: dict[str, tuple[str, str]] = {}
+    for list_type in (STATUS_BLACKLIST, STATUS_WHITELIST):
+        for raw in request.form.getlist(list_type):
+            name = clean_rule_name(raw)
+            if name:
+                marked.setdefault(normalize_name(name), (list_type, name))
+    return list(marked.values())
+
+
+def _inventory_matches(names: list[str]) -> dict[str, tuple[int, list[str]]]:
+    """nome da regra -> (máquinas com agente ativo afetadas, nomes de software do
+    inventário que a regra pega) — a regra é "contém", então pode pegar mais de um."""
+    active = {uid for (uid,) in db.session.query(Device.device_uid).filter_by(agent_status=Device.AGENT_STATUS_ACTIVE)}
+    devices_by_app: dict[str, set[str]] = defaultdict(set)
+    for device_uid, app_name in db.session.query(InstalledSoftware.device_uid, InstalledSoftware.app_name):
+        if device_uid in active:
+            devices_by_app[app_name].add(device_uid)
+    normalized = [(normalize_name(app), app, uids) for app, uids in devices_by_app.items()]
+
+    result = {}
+    for name in names:
+        needle = normalize_name(name)
+        devices, apps = set(), []
+        for norm, app, uids in normalized:
+            if needle in norm:
+                devices |= uids
+                apps.append(app)
+        result[name] = (len(devices), sorted(apps, key=str.lower))
+    return result
+
+
+def _require_admin_redirect():
+    """As listas são editáveis só por administradores (como em Configurações)."""
+    if not current_user.is_admin:
+        flash("Só administradores do SAMI podem alterar a blacklist/whitelist.", "danger")
+        return redirect(url_for("modulo6.index", visao=VISAO_TODOS))
+    return None
+
+
+@bp.route("/softwares/confirmar", methods=["POST"])
+@login_required
+def confirmar_softwares():
+    """Tela de confirmação das marcações de blacklist/whitelist feitas na visão "todos"."""
+    denied = _require_admin_redirect()
+    if denied:
+        return denied
+
+    marked = _marked_from_form()
+    if not marked:
+        flash("Marque ao menos um software para a blacklist ou a whitelist.", "warning")
+        return redirect(url_for("modulo6.index", visao=VISAO_TODOS))
+
+    rules = SoftwareRule.query.all()
+    classifier = SoftwareClassifier(rules)
+    matches = _inventory_matches([name for _list_type, name in marked])
+    items = {STATUS_BLACKLIST: [], STATUS_WHITELIST: []}
+    for list_type, name in sorted(marked, key=lambda m: m[1].lower()):
+        machines, apps = matches[name]
+        current = classifier.classify(name)
+        note = None
+        if list_type == STATUS_WHITELIST and current.status == STATUS_BLACKLIST:
+            note = f"Continuará como inconformidade: casa com a regra \"{current.rule}\" da blacklist, que prevalece"
+        elif list_type == STATUS_WHITELIST and current.status == STATUS_WHITELIST:
+            note = f"Já fica oculto pela regra \"{current.rule}\" da whitelist"
+        elif list_type == STATUS_BLACKLIST and current.status == STATUS_WHITELIST:
+            note = f"Hoje está oculto pela regra \"{current.rule}\" da whitelist; a blacklist prevalece"
+        items[list_type].append(
+            {
+                "name": name,
+                "problem": rule_conflict(list_type, name, rules),
+                "note": note,
+                "machines": machines,
+                "apps": apps,
+            }
+        )
+
+    return render_template(
+        "modulo6_confirmar_softwares.html",
+        blacklist_items=items[STATUS_BLACKLIST],
+        whitelist_items=items[STATUS_WHITELIST],
+        valid_count=sum(1 for group in items.values() for item in group if not item["problem"]),
+    )
+
+
+@bp.route("/softwares/aplicar", methods=["POST"])
+@login_required
+def aplicar_softwares():
+    denied = _require_admin_redirect()
+    if denied:
+        return denied
+
+    rules = SoftwareRule.query.all()
+    added = {STATUS_BLACKLIST: [], STATUS_WHITELIST: []}
+    skipped = []
+    for list_type, name in _marked_from_form():
+        # Revalida: alguém pode ter mudado as listas entre a confirmação e o envio.
+        problem = rule_conflict(list_type, name, rules)
+        if problem:
+            skipped.append(f"\"{name}\" ({problem})")
+            continue
+        rules.append(add_rule(list_type, name, current_user.username, SoftwareRuleLog.ORIGIN_MODULO6))
+        added[list_type].append(name)
+    db.session.commit()
+
+    if not any(added.values()):
+        flash("Nenhum software foi adicionado às listas.", "warning")
+    else:
+        parts = [f"{len(names)} na {LIST_LABELS[list_type]}" for list_type, names in added.items() if names]
+        flash(
+            f"Softwares adicionados: {' e '.join(parts)}. Alteração registrada em Registro > Listas de softwares.",
+            "success",
+        )
+    if skipped:
+        flash("Não adicionados: " + "; ".join(skipped[:10]) + (" e outros." if len(skipped) > 10 else "."), "warning")
+    return redirect(url_for("modulo6.index", visao=VISAO_TODOS))
 
 
 @bp.route("/sincronizar", methods=["POST"])

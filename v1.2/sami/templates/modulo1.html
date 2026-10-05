@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_filters.html" import text_filter, choice_filter %}
-{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state with context %}
+{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state, visao_switch with context %}
 {% from "_listagem.html" import sync_info, device_table with context %}
 {% block title %}Módulo 1 — Computer Name{% endblock %}
 {% block page_subtitle %}
@@ -9,11 +9,15 @@
 {% block page_actions %}
 <div class="d-flex gap-2">
     <form method="post" action="{{ url_for('modulo1.sincronizar') }}">
+        <input type="hidden" name="visao" value="{{ visao }}">
         <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if not can_sync or not absolute_configured }}>
             <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
         </button>
     </form>
-    <a href="{{ url_for('modulo1.exportar_csv') }}" class="btn btn-export btn-sm"><i class="bi bi-filetype-csv me-1"></i>Exportar CSV</a>
+    <a href="{{ url_for('modulo1.exportar_csv', **visao_hidden) }}" class="btn btn-export btn-sm"
+       title="{{ 'Máquinas fora do padrão' if visao == 'inconformidades' else 'Todas as máquinas, com a situação' }}">
+        <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
+    </a>
 </div>
 {% endblock %}
 
@@ -21,32 +25,42 @@
 {{ absolute_hint(absolute_configured) }}
 
 <div class="row g-3 mb-3">
-    <div class="col-12 col-md-4">{{ info_box('bi-exclamation-diamond', 'danger', 'Fora do padrão de nomenclatura', total_count or 0) }}</div>
+    <div class="col-12 col-md-4">{{ info_box('bi-exclamation-diamond', 'danger', 'Fora do padrão de nomenclatura', nonconforming_count or 0) }}</div>
     <div class="col-12 col-md-4">{{ info_box('bi-funnel', 'secondary', 'Exibidas com os filtros atuais', devices|length) }}</div>
     <div class="col-12 col-md-4">{{ info_box('bi-laptop', 'primary', 'Agentes ativos no Absolute',
                                              absolute_device_counts().active if sync_state and sync_state.last_synced_at else '—') }}</div>
 </div>
 
-<div class="mb-3">{{ sync_info() }}</div>
+<div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
+    {{ sync_info() }}
+    {{ visao_switch(visao, switch_url_inconformidades, switch_url_todos,
+                    'Máquinas fora do padrão de nomenclatura.', 'Todas as máquinas com agente ativo, com a situação de cada uma.') }}
+</div>
 
 {% if total_count %}
-    {% call filter_card(url_for('modulo1.index'), url_for('modulo1.index'), filters) %}
+    {% call filter_card(url_for('modulo1.index'), url_for('modulo1.index', **visao_hidden), filters, hidden=visao_hidden) %}
         {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
         {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
         {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
         {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
         {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+        {% if visao == 'todos' %}
+            {{ choice_filter('situacao', 'Situação', filter_options.situacao, filters.situacao) }}
+        {% endif %}
         {{ choice_filter('last_action', 'Última ação', filter_options.last_action, filters.last_action) }}
     {% endcall %}
 {% endif %}
 
 {% if devices %}
     {{ device_table('modulo1', 'modulo1-form',
-                    devices|length ~ ' de ' ~ total_count ~ ' máquina(s) fora do padrão') }}
+                    devices|length ~ ' de ' ~ total_count ~ (' máquina(s) fora do padrão' if visao == 'inconformidades' else ' máquina(s)'),
+                    situacao_by_device=situacao_by_device if visao == 'todos' else None, hidden=visao_hidden) }}
 {% elif not sync_state or not sync_state.last_synced_at %}
     {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar a lista de máquinas do Absolute.') }}
 {% elif total_count %}
     {{ empty_state('bi-search', 'Nenhuma máquina encontrada com os filtros aplicados.') }}
+{% elif visao == 'todos' %}
+    {{ empty_state('bi-laptop', 'Nenhuma máquina com agente ativo no Absolute.') }}
 {% else %}
     {{ empty_state('bi-check2-circle', 'Nenhuma máquina fora do padrão de nomenclatura no momento.') }}
 {% endif %}

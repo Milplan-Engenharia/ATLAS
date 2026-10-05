@@ -290,6 +290,16 @@ deveriam estar instalados.
   expansível ao clicar — a lista de softwares é carregada sob demanda
   (`/modulo6/dispositivo/<uid>`), blacklist primeiro e em vermelho. Exportar CSV segue a
   visão e os filtros atuais (uma linha por máquina x software).
+- **Marcar softwares (administradores)** — na linha expandida, cada software tem os botões
+  **Blacklist**/**Whitelist**. As marcações valem pelo nome (marcado em uma máquina, aparece
+  marcado em todas) e ficam guardadas na aba do navegador (`sessionStorage`) até confirmar
+  ou limpar. **Confirmar** abre `/modulo6/softwares/confirmar`: o que vai para cada lista,
+  quantas máquinas cada regra afeta, conflitos (já está em alguma lista) e avisos (ex.:
+  whitelist que não esconde nada porque a blacklist prevalece). Só depois de confirmar é
+  gravado (`/modulo6/softwares/aplicar`, que revalida tudo).
+- **Log** — tabela `software_rule_log` (`SoftwareRuleLog`): toda inclusão/remoção nas
+  listas, pelo Módulo 6 ou por Configurações. Tela **Registro → aba "Listas de softwares"**
+  (`/registro/softwares`), com filtros e CSV próprios, separada do log de bloqueios.
 
 ## Script: notebooks despachados (mapas de movimentação x EMC)
 

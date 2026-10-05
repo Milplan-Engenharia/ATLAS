@@ -81,6 +81,38 @@ document.addEventListener("DOMContentLoaded", function () {
     refresh();
 });
 
+// Chave "Exibir apenas inconformidades" (_ui.html::visao_switch): troca de visão.
+document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-visao-switch]").forEach(function (sw) {
+        sw.addEventListener("change", function () {
+            window.location.href = sw.checked ? sw.dataset.urlOn : sw.dataset.urlOff;
+        });
+    });
+});
+
+// Módulo 5: lista de datas por filial — clicar no dia expande os patrimônios.
+document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll(".m5-day-row").forEach(function (row) {
+        function toggle() {
+            var detail = document.getElementById(row.getAttribute("aria-controls"));
+            var open = row.getAttribute("aria-expanded") !== "true";
+            row.setAttribute("aria-expanded", open ? "true" : "false");
+            row.classList.toggle("table-active", open);
+            detail.classList.toggle("d-none", !open);
+        }
+        row.addEventListener("click", function (e) {
+            if (e.target.closest("a")) return; // link "Abrir no calendário"
+            toggle();
+        });
+        row.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggle();
+            }
+        });
+    });
+});
+
 // Módulo 5: recolher/mostrar o calendário para a lista de máquinas usar a largura toda.
 // O estado fica só neste navegador.
 document.addEventListener("DOMContentLoaded", function () {

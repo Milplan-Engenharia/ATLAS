@@ -1,4 +1,6 @@
-{# Softwares de uma máquina — fragmento carregado na linha expandida do Módulo 6 (visão "todos"). #}
+{# Softwares de uma máquina — fragmento carregado na linha expandida do Módulo 6 (visão "todos").
+   Administradores marcam softwares para a blacklist/whitelist (botões .m6-mark; estado e
+   barra "Confirmar" em modulo6.html). #}
 {% if items %}
 <table class="table table-sm table-borderless align-middle mb-1 m6-software-table">
     <thead>
@@ -8,6 +10,7 @@
             <th>Versão</th>
             <th>Instalado em</th>
             <th>Situação</th>
+            {% if current_user.is_admin %}<th class="text-end">Marcar para</th>{% endif %}
         </tr>
     </thead>
     <tbody>
@@ -24,6 +27,26 @@
                     <span class="text-secondary">—</span>
                 {% endif %}
             </td>
+            {% if current_user.is_admin %}
+            <td class="text-end text-nowrap">
+                {% if result.status != 'blacklist' %}
+                <div class="btn-group btn-group-sm" role="group" aria-label="Marcar {{ row.app_name }}">
+                    <button type="button" class="btn btn-outline-danger m6-mark" data-list="blacklist"
+                            data-software="{{ row.app_name }}" aria-pressed="false"
+                            title="Marcar para a blacklist (não deveria estar instalado)">
+                        <i class="bi bi-slash-circle me-1"></i>Blacklist
+                    </button>
+                    <button type="button" class="btn btn-outline-success m6-mark" data-list="whitelist"
+                            data-software="{{ row.app_name }}" aria-pressed="false"
+                            title="Marcar para a whitelist (não precisa ser exibido)">
+                        <i class="bi bi-check-circle me-1"></i>Whitelist
+                    </button>
+                </div>
+                {% else %}
+                <span class="small text-secondary" title="Já casa com uma regra da blacklist">já na blacklist</span>
+                {% endif %}
+            </td>
+            {% endif %}
         </tr>
         {% endfor %}
     </tbody>

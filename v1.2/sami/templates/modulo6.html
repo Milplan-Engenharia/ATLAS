@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_filters.html" import text_filter, choice_filter %}
-{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state with context %}
+{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state, visao_switch with context %}
 {% from "_listagem.html" import sync_info, device_table with context %}
 {% block title %}Módulo 6 — Softwares{% endblock %}
 {% block page_subtitle %}
@@ -54,15 +54,8 @@
         </div>
     </div>
     {# Chave de visão: só inconformidades (padrão) x todos os softwares. #}
-    <div class="form-check form-switch fs-6 mb-0">
-        <input class="form-check-input" type="checkbox" role="switch" id="m6-visao"
-               {{ 'checked' if visao == 'inconformidades' }}
-               data-url-on="{{ switch_url_inconformidades }}" data-url-off="{{ switch_url_todos }}">
-        <label class="form-check-label fw-semibold" for="m6-visao">Exibir apenas inconformidades</label>
-        <div class="small text-secondary">
-            {{ 'Máquinas com software em blacklist.' if visao == 'inconformidades' else 'Todas as máquinas — clique em uma para ver os softwares.' }}
-        </div>
-    </div>
+    {{ visao_switch(visao, switch_url_inconformidades, switch_url_todos,
+                    'Máquinas com software em blacklist.', 'Todas as máquinas — clique em uma para ver os softwares.') }}
 </div>
 
 {% if total_count %}
@@ -162,18 +155,91 @@
 {% else %}
     {{ empty_state('bi-laptop', 'Nenhuma máquina com agente ativo no Absolute.') }}
 {% endif %}
+
+{% if visao == 'todos' and current_user.is_admin %}
+{# Softwares marcados para blacklist/whitelist (botões .m6-mark das linhas expandidas).
+   Nada é gravado aqui: "Confirmar" abre a tela de confirmação com as alterações. #}
+<form method="post" action="{{ url_for('modulo6.confirmar_softwares') }}" id="m6-marcas-form"
+      class="card shadow position-fixed bottom-0 end-0 m-3 mb-5 d-none m6-marcas-bar" aria-live="polite">
+    <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
+        <span class="small">
+            <i class="bi bi-bookmark-check me-1"></i>Marcados:
+            <span class="badge text-bg-danger" data-count="blacklist">0</span> blacklist
+            <span class="badge text-bg-success ms-1" data-count="whitelist">0</span> whitelist
+        </span>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="m6-marcas-limpar">Limpar</button>
+        <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-check2-square me-1"></i>Confirmar</button>
+        <div data-inputs class="d-none"></div>
+    </div>
+</form>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
 <script>
 document.addEventListener("DOMContentLoaded", function () {
-    // Chave "Exibir apenas inconformidades": troca de visão mantendo os filtros comuns.
-    var sw = document.getElementById("m6-visao");
-    if (sw) {
-        sw.addEventListener("change", function () {
-            window.location.href = sw.checked ? sw.dataset.urlOn : sw.dataset.urlOff;
+    // Marcações de blacklist/whitelist (só administradores). Valem por nome de software
+    // (o mesmo software marcado em uma máquina aparece marcado em todas) e ficam guardadas
+    // nesta aba até confirmar ou limpar — sobrevivem a filtros e recarregamentos.
+    var KEY = "sami.m6Marcas";
+    var marks = {};
+    try { marks = JSON.parse(sessionStorage.getItem(KEY) || "{}") || {}; } catch (e) { marks = {}; }
+    var bar = document.getElementById("m6-marcas-form");
+
+    function save() {
+        try { sessionStorage.setItem(KEY, JSON.stringify(marks)); } catch (e) {}
+    }
+
+    function applyMarks(root) {
+        (root || document).querySelectorAll(".m6-mark").forEach(function (btn) {
+            var on = marks[btn.dataset.software] === btn.dataset.list;
+            var color = btn.dataset.list === "blacklist" ? "danger" : "success";
+            btn.classList.toggle("btn-" + color, on);
+            btn.classList.toggle("btn-outline-" + color, !on);
+            btn.setAttribute("aria-pressed", on ? "true" : "false");
         });
     }
+
+    function refreshBar() {
+        if (!bar) return;
+        var names = Object.keys(marks);
+        var counts = { blacklist: 0, whitelist: 0 };
+        var inputs = bar.querySelector("[data-inputs]");
+        inputs.innerHTML = "";
+        names.forEach(function (name) {
+            counts[marks[name]] += 1;
+            var input = document.createElement("input");
+            input.type = "hidden";
+            input.name = marks[name];
+            input.value = name;
+            inputs.appendChild(input);
+        });
+        bar.querySelector('[data-count="blacklist"]').textContent = counts.blacklist;
+        bar.querySelector('[data-count="whitelist"]').textContent = counts.whitelist;
+        bar.classList.toggle("d-none", names.length === 0);
+    }
+
+    document.addEventListener("click", function (e) {
+        var btn = e.target.closest(".m6-mark");
+        if (!btn) return;
+        var name = btn.dataset.software;
+        // Clicar de novo desmarca; clicar na outra lista troca a marcação.
+        if (marks[name] === btn.dataset.list) delete marks[name];
+        else marks[name] = btn.dataset.list;
+        save();
+        applyMarks();
+        refreshBar();
+    });
+    var clearBtn = document.getElementById("m6-marcas-limpar");
+    if (clearBtn) {
+        clearBtn.addEventListener("click", function () {
+            marks = {};
+            save();
+            applyMarks();
+            refreshBar();
+        });
+    }
+    refreshBar();
 
     // Visão "todos": clicar na máquina expande a lista de softwares (carregada uma vez).
     function toggle(row) {
@@ -191,7 +257,10 @@ document.addEventListener("DOMContentLoaded", function () {
                 if (!r.ok) throw new Error("HTTP " + r.status);
                 return r.text();
             })
-            .then(function (html) { box.innerHTML = html; })
+            .then(function (html) {
+                box.innerHTML = html;
+                applyMarks(box);
+            })
             .catch(function () {
                 box.dataset.loaded = "0";
                 box.innerHTML = '<span class="small text-danger">Não foi possível carregar os softwares. Clique novamente para tentar de novo (a sessão pode ter expirado).</span>';

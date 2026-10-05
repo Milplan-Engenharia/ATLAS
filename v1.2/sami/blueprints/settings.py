@@ -18,8 +18,9 @@ from sami.models import (
     InstalledSoftware,
     ProtheusCredential,
     SoftwareRule,
+    SoftwareRuleLog,
 )
-from sami.software_rules import normalize_name
+from sami.software_rules import LIST_LABELS, add_rule, clean_rule_name, normalize_name, remove_rule, rule_conflict
 from sami.security import decrypt_secret, encrypt_secret
 from sami.timezone import format_brasilia
 
@@ -70,7 +71,8 @@ def index():
     ]
     normalized_known = [(normalize_name(name), name) for name in known_software]
     matches_by_rule = {
-        rule.id: [name for norm, name in normalized_known if normalize_name(rule.name) in norm] for rule in software_rules
+        rule.id: [name for norm, name in normalized_known if normalize_name(rule.name) in norm]
+        for rule in software_rules
     }
     return render_template(
         "settings.html",
@@ -186,40 +188,21 @@ def inconsistencias_contratuais_csv():
     )
 
 
-SOFTWARE_LIST_LABELS = {SoftwareRule.BLACKLIST: "blacklist", SoftwareRule.WHITELIST: "whitelist"}
-
-
 @bp.route("/absolute/softwares", methods=["POST"])
 @login_required
 def add_software_rule():
-    """Adiciona um software à blacklist ou à whitelist do Módulo 6."""
+    """Adiciona um software à blacklist ou à whitelist do Módulo 6 (com log no Registro)."""
     list_type = request.form.get("list_type", "")
-    name = " ".join(request.form.get("name", "").split())
+    name = clean_rule_name(request.form.get("name"))
 
-    if list_type not in SoftwareRule.LIST_TYPES:
-        flash("Lista de softwares inválida.", "danger")
-        return redirect(url_for("settings.index"))
-    if not name:
-        flash("Informe o nome do software.", "danger")
-        return redirect(url_for("settings.index"))
-    if len(name) > 255:
-        flash("Nome do software muito longo (máximo de 255 caracteres).", "danger")
+    problem = rule_conflict(list_type, name, SoftwareRule.query.all())
+    if problem:
+        flash(f"\"{name}\" não adicionado: {problem}." if name else "Informe o nome do software.", "warning")
         return redirect(url_for("settings.index"))
 
-    # Mesma comparação do Módulo 6 (sem diferenciar maiúsculas/espaços): evita duplicar
-    # a regra e evita o mesmo nome nas duas listas, o que só confundiria a leitura.
-    for rule in SoftwareRule.query.all():
-        if normalize_name(rule.name) == normalize_name(name):
-            label = SOFTWARE_LIST_LABELS[rule.list_type]
-            if rule.list_type == list_type:
-                flash(f"\"{rule.name}\" já está na {label}.", "warning")
-            else:
-                flash(f"\"{rule.name}\" já está na {label}. Remova de lá antes de adicionar aqui.", "warning")
-            return redirect(url_for("settings.index"))
-
-    db.session.add(SoftwareRule(list_type=list_type, name=name, created_by=current_user.username))
+    add_rule(list_type, name, current_user.username, SoftwareRuleLog.ORIGIN_SETTINGS)
     db.session.commit()
-    flash(f"\"{name}\" adicionado à {SOFTWARE_LIST_LABELS[list_type]}.", "success")
+    flash(f"\"{name}\" adicionado à {LIST_LABELS[list_type]}.", "success")
     return redirect(url_for("settings.index"))
 
 
@@ -228,9 +211,10 @@ def add_software_rule():
 def delete_software_rule(rule_id):
     rule = db.session.get(SoftwareRule, rule_id)
     if rule:
-        db.session.delete(rule)
+        name, label = rule.name, LIST_LABELS.get(rule.list_type, rule.list_type)
+        remove_rule(rule, current_user.username, SoftwareRuleLog.ORIGIN_SETTINGS)
         db.session.commit()
-        flash(f"\"{rule.name}\" removido da {SOFTWARE_LIST_LABELS.get(rule.list_type, rule.list_type)}.", "success")
+        flash(f"\"{name}\" removido da {label}.", "success")
     return redirect(url_for("settings.index"))
 
 

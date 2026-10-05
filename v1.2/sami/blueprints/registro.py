@@ -7,7 +7,7 @@ from flask_login import login_required
 
 from sami.catalog import MODULE_LABELS
 from sami.emc_lookup import branch_names, build_emc_info_by_serial, get_emc_info_for_serial
-from sami.models import AuditLog, Device, User
+from sami.models import AuditLog, Device, SoftwareRule, SoftwareRuleLog, User
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 from sami.timezone import brasilia_day_start_utc, format_brasilia
 
@@ -210,4 +210,85 @@ def exportar_csv():
         buffer.getvalue(),
         mimetype="text/csv",
         headers={"Content-Disposition": "attachment; filename=sami_registro.csv"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Listas de softwares (Módulo 6): log separado, em /registro/softwares.
+# ---------------------------------------------------------------------------
+
+SOFTWARE_ACTION_LABELS = {SoftwareRuleLog.ACTION_ADD: "Adicionado", SoftwareRuleLog.ACTION_REMOVE: "Removido"}
+SOFTWARE_LIST_LABELS = {SoftwareRule.BLACKLIST: "Blacklist", SoftwareRule.WHITELIST: "Whitelist"}
+SOFTWARE_ORIGIN_LABELS = {
+    SoftwareRuleLog.ORIGIN_MODULO6: MODULE_LABELS.get("modulo6", "Módulo 6"),
+    SoftwareRuleLog.ORIGIN_SETTINGS: "Configurações",
+}
+SOFTWARE_FILTER_COLUMNS = ["name", "list_type", "action", "origin", "performed_by"]
+SOFTWARE_CHOICE_COLUMNS = ("list_type", "action", "origin", "performed_by")
+
+
+def _filtered_software_logs():
+    logs = SoftwareRuleLog.query.order_by(SoftwareRuleLog.created_at.desc()).limit(MAX_ROWS).all()
+    total_count = len(logs)
+
+    filters = read_filters_from_args(SOFTWARE_FILTER_COLUMNS, SOFTWARE_CHOICE_COLUMNS)
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+    filter_options = {
+        "list_type": choice_options(SOFTWARE_LIST_LABELS, SOFTWARE_LIST_LABELS),
+        "action": choice_options(SOFTWARE_ACTION_LABELS, SOFTWARE_ACTION_LABELS),
+        "origin": choice_options(SOFTWARE_ORIGIN_LABELS, SOFTWARE_ORIGIN_LABELS),
+        "performed_by": choice_options(
+            [*(u.username for u in User.query.all()), *(log.performed_by for log in logs)]
+        ),
+    }
+    getters = {col: (lambda log, col=col: getattr(log, col)) for col in SOFTWARE_FILTER_COLUMNS}
+    logs = apply_filters(logs, filters, getters)
+    logs = _apply_date_filters(logs, date_from, date_to)
+    return logs, total_count, filters, date_from, date_to, filter_options
+
+
+@bp.route("/softwares")
+@login_required
+def softwares():
+    logs, total_count, filters, date_from, date_to, filter_options = _filtered_software_logs()
+    return render_template(
+        "registro_softwares.html",
+        logs=logs,
+        total_count=total_count,
+        filters=filters,
+        filter_options=filter_options,
+        date_from=date_from,
+        date_to=date_to,
+        action_labels=SOFTWARE_ACTION_LABELS,
+        list_labels=SOFTWARE_LIST_LABELS,
+        origin_labels=SOFTWARE_ORIGIN_LABELS,
+        max_rows=MAX_ROWS,
+    )
+
+
+@bp.route("/softwares/exportar.csv")
+@login_required
+def exportar_softwares_csv():
+    logs, *_ = _filtered_software_logs()
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";")
+    writer.writerow(["data_hora_brasilia", "acao", "lista", "software", "origem", "performed_by"])
+    for log in logs:
+        writer.writerow(
+            [
+                format_brasilia(log.created_at, "%Y-%m-%d %H:%M:%S"),
+                SOFTWARE_ACTION_LABELS.get(log.action, log.action),
+                SOFTWARE_LIST_LABELS.get(log.list_type, log.list_type),
+                log.name,
+                SOFTWARE_ORIGIN_LABELS.get(log.origin, log.origin),
+                log.performed_by,
+            ]
+        )
+
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=sami_registro_listas_softwares.csv"},
     )

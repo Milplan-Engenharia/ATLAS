@@ -139,7 +139,8 @@ class SyncState(db.Model):
     __tablename__ = "sync_state"
 
     id = db.Column(db.Integer, primary_key=True)
-    source = db.Column(db.String(20), unique=True, nullable=False)  # "absolute" | "emc" | "despachos" | "softwares" | "protheus"
+    # "absolute" | "emc" | "despachos" | "softwares" | "protheus"
+    source = db.Column(db.String(20), unique=True, nullable=False)
     last_synced_at = db.Column(db.DateTime, nullable=True)
     last_synced_by = db.Column(db.String(80), nullable=True)
     device_count = db.Column(db.Integer, default=0)
@@ -262,6 +263,27 @@ class SoftwareRule(db.Model):
     name = db.Column(db.String(255), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     created_by = db.Column(db.String(80), nullable=True)
+
+
+class SoftwareRuleLog(db.Model):
+    """Log de alterações da blacklist/whitelist de softwares (tela Registro > Listas de
+    softwares). Separado do AuditLog, que é por máquina; aqui o alvo é o nome do software.
+    Grava o nome como texto (a regra pode ser removida depois)."""
+
+    __tablename__ = "software_rule_log"
+
+    ACTION_ADD = "add"
+    ACTION_REMOVE = "remove"
+    ORIGIN_MODULO6 = "modulo6"
+    ORIGIN_SETTINGS = "configuracoes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    action = db.Column(db.String(10), nullable=False)  # "add" | "remove"
+    list_type = db.Column(db.String(20), nullable=False)  # SoftwareRule.BLACKLIST | WHITELIST
+    name = db.Column(db.String(255), nullable=False)
+    origin = db.Column(db.String(20), nullable=False)  # "modulo6" | "configuracoes"
+    performed_by = db.Column(db.String(80), nullable=False)
 
 
 class AuditLog(db.Model):

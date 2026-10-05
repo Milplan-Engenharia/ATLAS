@@ -9,20 +9,20 @@
 {% block page_actions %}
 <div class="d-flex flex-wrap gap-2">
     <form method="post" action="{{ url_for('modulo5.sincronizar') }}">
-        {% if selected %}<input type="hidden" name="data" value="{{ selected.isoformat() }}">{% endif %}
+        {% for name, value in form_hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
         <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if next_sync_at or not absolute_configured }}
                 title="Absolute + EMC + mapas de movimentação">
             <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
         </button>
     </form>
     <form method="post" action="{{ url_for('modulo5.reimportar_mapas') }}">
-        {% if selected %}<input type="hidden" name="data" value="{{ selected.isoformat() }}">{% endif %}
+        {% for name, value in form_hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
         <button type="submit" class="btn btn-export btn-sm" title="Relê só as planilhas dos mapas (sem consultar Absolute/EMC)">
             <i class="bi bi-file-earmark-spreadsheet me-1"></i>Reimportar mapas
         </button>
     </form>
     {% if selected %}
-        <a href="{{ url_for('modulo5.exportar_csv', data=selected.isoformat()) }}" class="btn btn-export btn-sm">
+        <a href="{{ url_for('modulo5.exportar_csv', **form_hidden) }}" class="btn btn-export btn-sm">
             <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
         </a>
     {% endif %}
@@ -44,17 +44,65 @@
     </div>
 </div>
 
+{# Busca de envio — antes de escolher o dia no calendário. #}
+<form method="get" action="{{ url_for('modulo5.index') }}" class="card card-outline card-primary mb-3">
+    <div class="card-header">
+        <h3 class="card-title"><i class="bi bi-search me-1"></i>Localizar envio
+            {% if busca.active %}<span class="badge text-bg-primary ms-1">{{ busca_args|length }} filtro(s) ativo(s)</span>{% endif %}
+        </h3>
+    </div>
+    <div class="card-body">
+        <div class="row g-3 align-items-end">
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label for="b_patrimonio" class="form-label small mb-1">Patrimônio</label>
+                <input type="text" class="form-control form-control-sm" id="b_patrimonio" name="b_patrimonio"
+                       value="{{ busca.patrimonio }}" placeholder="ex.: 81577">
+            </div>
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label for="b_serie" class="form-label small mb-1">Número de série</label>
+                <input type="text" class="form-control form-control-sm" id="b_serie" name="b_serie"
+                       value="{{ busca.serie }}" placeholder="completo ou parte">
+            </div>
+            <div class="col-12 col-sm-6 col-lg-3">
+                <label for="b_filial" class="form-label small mb-1">Filial</label>
+                <select class="form-select form-select-sm" id="b_filial" name="b_filial">
+                    <option value="">Todas</option>
+                    {% for name in filial_options %}
+                        <option value="{{ name }}" {{ 'selected' if name == busca.filial }}>{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-12 col-sm-6 col-lg-3 d-flex gap-2">
+                <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search me-1"></i>Buscar</button>
+                {% if busca.active %}
+                    <a href="{{ url_for('modulo5.index') }}" class="btn btn-outline-secondary btn-sm">Limpar busca</a>
+                {% endif %}
+            </div>
+        </div>
+        {% if busca.active %}
+            <div class="small mt-2 {{ 'text-secondary' if matched_count else 'text-danger' }}">
+                {% if matched_count %}
+                    <i class="bi bi-info-circle me-1"></i>{{ matched_count }} patrimônio(s) encontrado(s) em {{ matched_days }} dia(s) de envio.
+                    O calendário mostra só esses envios{% if busca.by_item %} e abre no dia do envio{% endif %}.
+                {% else %}
+                    <i class="bi bi-exclamation-circle me-1"></i>Nenhum envio encontrado com essa busca.
+                {% endif %}
+            </div>
+        {% endif %}
+    </div>
+</form>
+
 <div class="row g-3 m5-layout" id="m5-layout">
     <div class="col-12 col-xl-4 m5-calendar-col">
         <div class="card card-outline card-primary">
             <div class="card-header d-flex align-items-center">
-                <a href="{{ url_for('modulo5.index', mes=cal.prev, data=selected.isoformat() if selected else None) }}"
+                <a href="{{ url_for('modulo5.index', mes=cal.prev, data=selected.isoformat() if selected else None, **busca_args) }}"
                    class="btn btn-tool" aria-label="Mês anterior"><i class="bi bi-chevron-left"></i></a>
                 <div class="flex-grow-1 text-center">
                     <h3 class="card-title float-none fw-semibold text-capitalize">{{ cal.title }}</h3>
-                    <div class="small text-secondary">{{ cal.month_total }} patrimônio(s) despachado(s) no mês</div>
+                    <div class="small text-secondary">{{ cal.month_total }} patrimônio(s) despachado(s) no mês{{ ' (busca)' if busca.active }}</div>
                 </div>
-                <a href="{{ url_for('modulo5.index', mes=cal.next, data=selected.isoformat() if selected else None) }}"
+                <a href="{{ url_for('modulo5.index', mes=cal.next, data=selected.isoformat() if selected else None, **busca_args) }}"
                    class="btn btn-tool" aria-label="Próximo mês"><i class="bi bi-chevron-right"></i></a>
                 <button type="button" class="btn btn-tool ms-1" data-calendar-toggle title="Recolher calendário"
                         aria-label="Recolher calendário"><i class="bi bi-chevron-bar-left"></i></button>
@@ -75,7 +123,7 @@
                                 ] %}
                                 <td class="{{ classes|join(' ')|trim }}">
                                     {% if count %}
-                                        <a href="{{ url_for('modulo5.index', data=day.isoformat()) }}"
+                                        <a href="{{ url_for('modulo5.index', data=day.isoformat(), **busca_args) }}"
                                            title="{{ count }} patrimônio(s) despachado(s) em {{ day.strftime('%d/%m/%Y') }}">
                                             <span class="cal-day">{{ day.day }}</span>
                                             <span class="cal-count badge {{ 'text-bg-light' if selected and day == selected else 'text-bg-primary' }}">{{ count }}</span>
@@ -103,18 +151,86 @@
             <i class="bi bi-calendar3 me-1"></i>Mostrar calendário
             {% if selected %}<span class="text-secondary ms-1">({{ cal.title }})</span>{% endif %}
         </button>
+
+        {# Busca por filial: dias de envio + quantidade; clicar no dia expande os patrimônios. #}
+        {% if filial_days is not none %}
+        <div class="card card-outline card-info mb-3">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-building me-1"></i>Envios para {{ busca.filial }}</h3>
+                <div class="card-tools small text-secondary">{{ filial_days|length }} dia(s) · {{ matched_count }} patrimônio(s)</div>
+            </div>
+            <div class="card-body p-0 table-scroll">
+                {% if filial_days %}
+                <table class="table table-hover table-sm align-middle mb-0 table-sami">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-3" style="width:36px;"><span class="visually-hidden">Expandir</span></th>
+                            <th>Data do envio</th>
+                            <th class="text-end">Itens enviados</th>
+                            <th class="text-end pe-3"><span class="visually-hidden">Ações</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for entry in filial_days %}
+                        <tr class="m5-day-row {{ 'table-primary' if selected and entry.day == selected }}" tabindex="0"
+                            aria-expanded="false" aria-controls="m5-day-{{ loop.index }}">
+                            <td class="ps-3"><i class="bi bi-chevron-right m5-chevron"></i></td>
+                            <td class="fw-semibold">{{ entry.day.strftime('%d/%m/%Y') }}</td>
+                            <td class="text-end">{{ entry['items']|length }}</td>
+                            <td class="text-end pe-3">
+                                <a href="{{ url_for('modulo5.index', data=entry.day.isoformat(), **busca_args) }}"
+                                   class="btn btn-outline-primary btn-sm py-0" title="Abrir o dia para bloquear/desbloquear">
+                                    <i class="bi bi-calendar-event me-1"></i>Abrir dia
+                                </a>
+                            </td>
+                        </tr>
+                        <tr class="d-none" id="m5-day-{{ loop.index }}">
+                            <td colspan="4" class="p-0">
+                                <div class="m6-detail bg-body-tertiary px-3 py-2">
+                                    <table class="table table-sm table-borderless align-middle mb-0 m6-software-table">
+                                        <thead>
+                                            <tr><th>Patrimônio</th><th>Número de série (EMC)</th><th>Descrição no mapa</th><th>Máquina no Absolute</th><th>Mapa</th></tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for item, device in entry['items'] %}
+                                            <tr>
+                                                <td class="fw-semibold">{{ item.patrimonio }}</td>
+                                                <td><code class="text-body">{{ item.numero_serie or '—' }}</code></td>
+                                                <td>{{ item.descricao or '—' }}</td>
+                                                <td>{{ device.device_name if device else '—' }}</td>
+                                                <td class="small text-secondary">{{ item.arquivo }}</td>
+                                            </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}
+                    <p class="small text-secondary px-3 py-3 mb-0">Nenhum envio encontrado para esta filial.</p>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+
         {% if not selected %}
-            {% if despachos_state and despachos_state.last_synced_at %}
+            {% if filial_days is not none %}
+                {# a lista acima já orienta a escolha do dia #}
+            {% elif despachos_state and despachos_state.last_synced_at %}
                 {{ empty_state('bi-calendar-check', 'Escolha um dia com despachos no calendário para ver as máquinas enviadas.') }}
             {% else %}
                 {{ empty_state('bi-file-earmark-arrow-down', 'Clique em "Reimportar mapas" (ou "Atualizar dados") para carregar os despachos das planilhas de movimentação.') }}
             {% endif %}
         {% else %}
-            <h2 class="fs-5 mb-3"><i class="bi bi-calendar-event me-1"></i>Despachos de {{ selected.strftime('%d/%m/%Y') }}</h2>
+            <h2 class="fs-5 mb-3"><i class="bi bi-calendar-event me-1"></i>Despachos de {{ selected.strftime('%d/%m/%Y') }}
+                {% if busca.active %}<span class="badge text-bg-primary fs-6 fw-normal ms-1">só itens da busca</span>{% endif %}</h2>
 
             {% if total_count %}
-                {% call filter_card(url_for('modulo5.index'), url_for('modulo5.index', data=selected.isoformat()), filters,
-                                    hidden={'data': selected.isoformat()}) %}
+                {% call filter_card(url_for('modulo5.index'), url_for('modulo5.index', **form_hidden), filters,
+                                    hidden=form_hidden) %}
                     {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
                     {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
                     {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
@@ -127,7 +243,7 @@
             {% if devices %}
                 {{ device_table('modulo5', 'modulo5-form',
                                 devices|length ~ ' de ' ~ total_count ~ ' máquina(s) despachada(s)',
-                                mapa_by_device=mapa_by_device, hidden={'data': selected.isoformat()}) }}
+                                mapa_by_device=mapa_by_device, hidden=form_hidden) }}
             {% elif not sync_state or not sync_state.last_synced_at %}
                 {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar a lista de máquinas do Absolute.') }}
             {% elif total_count %}

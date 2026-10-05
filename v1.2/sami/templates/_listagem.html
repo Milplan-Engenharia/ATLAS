@@ -23,8 +23,10 @@
 
 {# Tabela de máquinas com seleção + barra de bloqueio/desbloqueio.
    show_os: coluna S.O. (Módulo 4); mapa_by_device: dica "Mapa: ..." na linha (Módulo 5);
-   software_summaries: coluna "Software(s) em blacklist" (Módulo 6). #}
-{% macro device_table(module, form_id, summary, show_os=False, mapa_by_device=None, software_summaries=None, hidden={}) %}
+   software_summaries: coluna "Software(s) em blacklist" (Módulo 6);
+   situacao_by_device: coluna "Situação" da visão "todos" (Módulos 1 e 4). #}
+{% macro device_table(module, form_id, summary, show_os=False, mapa_by_device=None, software_summaries=None,
+                      situacao_by_device=None, hidden={}) %}
 <form method="post" id="{{ form_id }}">
     {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
     <div class="card mb-0">
@@ -44,6 +46,7 @@
                         <th>Filial</th>
                         <th>Patrimônio</th>
                         {% if software_summaries %}<th>Software(s) em blacklist</th>{% endif %}
+                        {% if situacao_by_device %}<th>Situação</th>{% endif %}
                         <th>Última ação</th>
                     </tr>
                 </thead>
@@ -65,6 +68,10 @@
                                       title="Regra da blacklist: {{ rule }}">{{ name }}{% if version %} <span class="opacity-75">{{ version }}</span>{% endif %}</span>
                             {% endfor %}
                         </td>
+                        {% endif %}
+                        {% if situacao_by_device %}
+                        {% set situacao = situacao_by_device.get(d.device_uid) %}
+                        <td><span class="badge {{ 'text-bg-success' if situacao == 'Conforme' else 'text-bg-danger' }}">{{ situacao }}</span></td>
                         {% endif %}
                         <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
                     </tr>

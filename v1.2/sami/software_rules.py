@@ -10,7 +10,8 @@ fica escondida por uma whitelist ampla demais.
 """
 from dataclasses import dataclass
 
-from sami.models import SoftwareRule
+from sami.extensions import db
+from sami.models import SoftwareRule, SoftwareRuleLog
 
 STATUS_BLACKLIST = SoftwareRule.BLACKLIST
 STATUS_WHITELIST = SoftwareRule.WHITELIST
@@ -56,3 +57,61 @@ class SoftwareClassifier:
                 cached = Classification(STATUS_WHITELIST if rule else None, rule)
             self._cache[key] = cached
         return cached
+
+
+LIST_LABELS = {STATUS_BLACKLIST: "blacklist", STATUS_WHITELIST: "whitelist"}
+
+
+def clean_rule_name(name: str | None) -> str:
+    return " ".join((name or "").split())
+
+
+def rule_conflict(list_type: str, name: str, rules) -> str | None:
+    """Motivo para não cadastrar `name` em `list_type`, ou None se pode.
+
+    Mesma comparação das regras (sem diferenciar maiúsculas/espaços): não duplica a
+    regra na mesma lista nem coloca o mesmo nome nas duas listas.
+    """
+    if list_type not in SoftwareRule.LIST_TYPES:
+        return "lista inválida"
+    if not name:
+        return "nome vazio"
+    if len(name) > 255:
+        return "nome muito longo (máximo de 255 caracteres)"
+    for rule in rules:
+        if normalize_name(rule.name) == normalize_name(name):
+            label = LIST_LABELS[rule.list_type]
+            if rule.list_type == list_type:
+                return f"já está na {label}"
+            return f"já está na {label} — remova de lá antes"
+    return None
+
+
+def add_rule(list_type: str, name: str, performed_by: str, origin: str) -> SoftwareRule:
+    """Cadastra a regra e grava o log (sem commit). Validar antes com rule_conflict."""
+    rule = SoftwareRule(list_type=list_type, name=name, created_by=performed_by)
+    db.session.add(rule)
+    db.session.add(
+        SoftwareRuleLog(
+            action=SoftwareRuleLog.ACTION_ADD,
+            list_type=list_type,
+            name=name,
+            origin=origin,
+            performed_by=performed_by,
+        )
+    )
+    return rule
+
+
+def remove_rule(rule: SoftwareRule, performed_by: str, origin: str) -> None:
+    """Remove a regra e grava o log (sem commit)."""
+    db.session.add(
+        SoftwareRuleLog(
+            action=SoftwareRuleLog.ACTION_REMOVE,
+            list_type=rule.list_type,
+            name=rule.name,
+            origin=origin,
+            performed_by=performed_by,
+        )
+    )
+    db.session.delete(rule)

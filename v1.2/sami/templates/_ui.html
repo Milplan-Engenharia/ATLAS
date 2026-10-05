@@ -78,9 +78,35 @@
     </form>
 {% endmacro %}
 
+{# Chave "Exibir apenas inconformidades" (Módulos 1, 4 e 6): troca de visão mantendo os
+   filtros comuns (sami/visao.py). O clique navega pelo static/adminlte/js/sami.js. #}
+{% macro visao_switch(visao, url_on, url_off, hint_on, hint_off) %}
+    <div class="form-check form-switch fs-6 mb-0">
+        <input class="form-check-input" type="checkbox" role="switch" id="visao-switch" data-visao-switch
+               {{ 'checked' if visao == 'inconformidades' }}
+               data-url-on="{{ url_on }}" data-url-off="{{ url_off }}">
+        <label class="form-check-label fw-semibold" for="visao-switch">Exibir apenas inconformidades</label>
+        <div class="small text-secondary">{{ hint_on if visao == 'inconformidades' else hint_off }}</div>
+    </div>
+{% endmacro %}
+
 {# Mensagem de lista vazia. #}
 {% macro empty_state(icon, text) %}
     <div class="card"><div class="card-body text-center text-secondary py-5">
         <i class="bi {{ icon }} fs-1 d-block mb-2"></i>{{ text }}
     </div></div>
+{% endmacro %}
+
+{# Abas da tela Registro: bloqueios (audit_log) x listas de softwares (software_rule_log). #}
+{% macro registro_tabs(active) %}
+    <ul class="nav nav-tabs mb-3">
+        <li class="nav-item">
+            <a class="nav-link {{ 'active' if active == 'bloqueios' }}" href="{{ url_for('registro.index') }}">
+                <i class="bi bi-lock me-1"></i>Bloqueios e desbloqueios</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link {{ 'active' if active == 'softwares' }}" href="{{ url_for('registro.softwares') }}">
+                <i class="bi bi-app-indicator me-1"></i>Listas de softwares</a>
+        </li>
+    </ul>
 {% endmacro %}
