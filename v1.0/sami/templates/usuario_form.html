@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Novo usuário' if is_new else 'Editar usuário' }}{% endblock %}
+{% block content %}
+<h1>{{ 'Novo usuário' if is_new else 'Editar usuário' }}</h1>
+
+<div class="card" style="max-width:720px;">
+    {% if not is_new and user.updated_at %}
+        <p class="meta-text" style="margin-top:0;">
+            Última alteração por {{ user.updated_by or '—' }} em {{ user.updated_at|brt or '—' }}.
+        </p>
+    {% endif %}
+
+    <form method="post" autocomplete="off">
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="first_name">Nome</label>
+                <input type="text" id="first_name" name="first_name" maxlength="80"
+                       value="{{ user.first_name or '' }}" required {{ 'autofocus' if is_new }}>
+            </div>
+            <div class="form-field">
+                <label for="last_name">Sobrenome</label>
+                <input type="text" id="last_name" name="last_name" maxlength="120"
+                       value="{{ user.last_name or '' }}" required>
+            </div>
+            <div class="form-field">
+                <label for="email">E-mail</label>
+                <input type="email" id="email" name="email" maxlength="255"
+                       value="{{ user.email or '' }}" required>
+            </div>
+            <div class="form-field">
+                <label for="username">Login</label>
+                {% if is_new %}
+                    <input type="text" id="username" name="username" maxlength="80"
+                           pattern="[A-Za-z0-9._\-]{3,80}" value="{{ user.username or '' }}" required>
+                    <small>Letras, números, ponto, hífen ou sublinhado. Não pode ser alterado depois.</small>
+                {% else %}
+                    <input type="text" id="username" value="{{ user.username }}" disabled>
+                    <small>O login não pode ser alterado (é a referência no log de auditoria).</small>
+                {% endif %}
+            </div>
+            <div class="form-field">
+                <label for="password">{{ 'Senha' if is_new else 'Nova senha' }}</label>
+                <input type="password" id="password" name="password" minlength="8" autocomplete="new-password"
+                       {% if is_new %}required{% else %}placeholder="••••••••  (deixe em branco para manter a atual)"{% endif %}>
+                <small>Mínimo de 8 caracteres.</small>
+            </div>
+            <div class="form-field">
+                <label for="confirm_password">Confirmar senha</label>
+                <input type="password" id="confirm_password" name="confirm_password" minlength="8"
+                       autocomplete="new-password" {{ 'required' if is_new }}>
+            </div>
+        </div>
+
+        <label class="checkbox-field">
+            <input type="checkbox" name="active" {{ 'checked' if user.active }}
+                   {{ 'disabled' if not is_new and user.id == current_user.id }}>
+            Usuário ativo
+        </label>
+        {% if not is_new and user.id == current_user.id %}
+            {# Checkbox desabilitado não é enviado: mantém o próprio usuário ativo. #}
+            <input type="hidden" name="active" value="on">
+            <small class="meta-text">Você não pode desativar o seu próprio usuário.</small>
+        {% endif %}
+
+        <div style="margin-top:12px;">
+            <label class="checkbox-field">
+                <input type="checkbox" name="is_admin" {{ 'checked' if user.is_admin }}
+                       {{ 'disabled' if not is_new and user.id == current_user.id }}>
+                Administrador
+            </label>
+            {% if not is_new and user.id == current_user.id %}
+                {# Checkbox desabilitado não é enviado: mantém o próprio perfil de administrador. #}
+                <input type="hidden" name="is_admin" value="on">
+                <small class="meta-text">Você não pode remover o seu próprio perfil de administrador.</small>
+            {% else %}
+                <small class="meta-text">Administradores acessam também Usuários e Configurações.</small>
+            {% endif %}
+        </div>
+
+        <div class="btn-row">
+            <button type="submit" class="btn">{{ 'Cadastrar' if is_new else 'Salvar' }}</button>
+            <a href="{{ url_for('usuarios.index') }}" class="btn btn-secondary">Cancelar</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

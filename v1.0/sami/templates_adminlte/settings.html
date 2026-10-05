@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+{% block title %}Configurações{% endblock %}
+{% block page_title %}Configurações de credenciais{% endblock %}
+{% block page_subtitle %}<p class="text-secondary mb-0 small">As credenciais ficam salvas de forma permanente (cifradas) e não precisam ser reconfiguradas a cada abertura do SAMI.</p>{% endblock %}
+
+
+
+{% block content %}
+{% macro configured_note(cred, extra='') %}
+    {% if cred.is_configured() %}
+        <span class="badge text-bg-success"><i class="bi bi-check-lg me-1"></i>Configurado</span>
+        <span class="small text-secondary ms-1">por {{ cred.updated_by or '—' }} em {{ cred.updated_at|brt or '—' }}{{ extra }}</span>
+    {% else %}
+        <span class="badge text-bg-secondary">Não configurado</span>
+    {% endif %}
+{% endmacro %}
+{% set keep_placeholder = '(deixe em branco para manter a atual)' %}
+<ul class="nav nav-tabs mb-3" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-absolute" type="button" role="tab"><i class="bi bi-shield-lock me-1"></i>Absolute</button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-emc" type="button" role="tab"><i class="bi bi-file-earmark-text me-1"></i>EMC</button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-filiais" type="button" role="tab">
+            <i class="bi bi-building me-1"></i>Filiais x contrato <span class="badge text-bg-secondary ms-1">{{ branch_mappings|length }}</span>
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-protheus" type="button" role="tab"><i class="bi bi-database me-1"></i>Protheus</button>
+    </li>
+</ul>
+
+<div class="tab-content">
+    {# ---------------- Absolute ---------------- #}
+    <div class="tab-pane fade show active" id="tab-absolute" role="tabpanel">
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Absolute (API)</h3>
+                <div class="card-tools">
+                    {{ configured_note(absolute_cred,
+                       ('. Token válido até ' ~ absolute_cred.expires_at.strftime('%d/%m/%Y')) if absolute_cred.expires_at else '') }}
+                </div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_absolute') }}">
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="region" class="form-label">Região / URL de login (Secure Endpoint Console)</label>
+                            <select class="form-select" id="region" name="region">
+                                {% for key, info in regions.items() %}
+                                    <option value="{{ key }}" {{ 'selected' if absolute_cred.region == key }}>{{ info.label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="expires_at" class="form-label">Validade do token</label>
+                            <input type="date" class="form-control" id="expires_at" name="expires_at"
+                                   value="{{ absolute_cred.expires_at.isoformat() if absolute_cred.expires_at else '' }}">
+                            <div class="form-text">Informativo — o Absolute permite tokens com validade de até 1 ano.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="token_id" class="form-label">Token ID (Client ID)</label>
+                            <input type="text" class="form-control" id="token_id" name="token_id" value="{{ absolute_cred.token_id }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="secret_key" class="form-label">Secret Key (Client Secret)</label>
+                            <input type="password" class="form-control" id="secret_key" name="secret_key"
+                                   placeholder="{{ keep_placeholder if absolute_cred.is_configured() else '' }}">
+                            <div class="form-text">Token gerado no Secure Endpoint Console com criptografia simétrica (HS256).</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais do Absolute</button>
+                    {% if absolute_cred.is_configured() %}
+                        <button type="submit" form="test-absolute" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+                        <a href="{{ url_for('settings.inconsistencias_contratuais_csv') }}" class="btn btn-export"
+                           title="CSV das máquinas com agente ativo no Absolute sem item de contrato correspondente na EMC (cruzamento pelo número de série)">
+                            <i class="bi bi-filetype-csv me-1"></i>Inconsistências contratuais
+                        </a>
+                    {% endif %}
+                </div>
+            </form>
+            {% if absolute_cred.is_configured() %}
+                <form method="post" action="{{ url_for('settings.test_absolute') }}" id="test-absolute"></form>
+            {% endif %}
+        </div>
+    </div>
+
+    {# ---------------- EMC ---------------- #}
+    <div class="tab-pane fade" id="tab-emc" role="tabpanel">
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">EMC (API de Itens de Contrato)</h3>
+                <div class="card-tools">{{ configured_note(emc_cred) }}</div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_emc') }}">
+                <div class="card-body">
+                    <p class="small text-secondary">
+                        Fornecedor do Absolute. Usada para saber se a máquina ainda está contratada e a qual
+                        filial ela pertence (via o mapeamento de número de contrato).
+                    </p>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="cnpj" class="form-label">CNPJ</label>
+                            <input type="text" class="form-control" id="cnpj" name="cnpj" value="{{ emc_cred.cnpj }}"
+                                   placeholder="00.000.000/0000-00" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="api_key" class="form-label">Chave API</label>
+                            <input type="password" class="form-control" id="api_key" name="api_key"
+                                   placeholder="{{ keep_placeholder if emc_cred.is_configured() else '' }}">
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais da EMC</button>
+                    {% if emc_cred.is_configured() %}
+                        <button type="submit" form="test-emc" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+                    {% endif %}
+                </div>
+            </form>
+            {% if emc_cred.is_configured() %}
+                <form method="post" action="{{ url_for('settings.test_emc') }}" id="test-emc"></form>
+            {% endif %}
+        </div>
+    </div>
+
+    {# ---------------- Filiais x contrato ---------------- #}
+    <div class="tab-pane fade" id="tab-filiais" role="tabpanel">
+        <div class="row g-3">
+            <div class="col-12 col-lg-7">
+                <div class="card">
+                    <div class="card-header"><h3 class="card-title fw-semibold">Mapeamentos cadastrados</h3></div>
+                    <div class="card-body p-0">
+                        {% if branch_mappings %}
+                        <table class="table table-sm table-hover align-middle mb-0">
+                            <thead class="table-light"><tr><th class="ps-3">Número de contrato</th><th>Filial</th><th></th></tr></thead>
+                            <tbody>
+                                {% for m in branch_mappings %}
+                                <tr>
+                                    <td class="ps-3"><code class="text-body">{{ m.numero_contrato }}</code></td>
+                                    <td>{{ m.filial }}</td>
+                                    <td class="text-end pe-3">
+                                        <form method="post" action="{{ url_for('settings.delete_branch_mapping', mapping_id=m.id) }}">
+                                            <button type="submit" class="btn btn-outline-danger btn-sm" title="Remover"><i class="bi bi-trash"></i></button>
+                                        </form>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        {% else %}
+                            <p class="text-secondary p-3 mb-0">Nenhum mapeamento cadastrado ainda.</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+            <div class="col-12 col-lg-5">
+                <form method="post" action="{{ url_for('settings.add_branch_mapping') }}" class="card card-outline card-secondary">
+                    <div class="card-header"><h3 class="card-title fw-semibold">Adicionar mapeamento</h3></div>
+                    <div class="card-body">
+                        <p class="small text-secondary">
+                            A EMC identifica os equipamentos pelo número de contrato; informe a qual filial
+                            (na nomenclatura do SAMI) cada número corresponde.
+                        </p>
+                        <div class="mb-3">
+                            <label for="numero_contrato" class="form-label">Número de contrato (EMC)</label>
+                            <input type="text" class="form-control" id="numero_contrato" name="numero_contrato" required>
+                        </div>
+                        <div>
+                            <label for="filial" class="form-label">Filial</label>
+                            <input type="text" class="form-control" id="filial" name="filial" placeholder="ex.: Rio de Janeiro" required>
+                        </div>
+                    </div>
+                    <div class="card-footer">
+                        <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>Adicionar</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    {# ---------------- Protheus ---------------- #}
+    <div class="tab-pane fade" id="tab-protheus" role="tabpanel">
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Protheus (SQL Server)</h3>
+                <div class="card-tools">{{ configured_note(protheus_cred) }}</div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_protheus') }}">
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="server" class="form-label">Servidor</label>
+                            <input type="text" class="form-control" id="server" name="server" value="{{ protheus_cred.server }}"
+                                   placeholder="ex.: SQLPROTHEUS01\\PRD,1433" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="database" class="form-label">Banco de dados</label>
+                            <input type="text" class="form-control" id="database" name="database" value="{{ protheus_cred.database }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="p_username" class="form-label">Usuário</label>
+                            <input type="text" class="form-control" id="p_username" name="username" value="{{ protheus_cred.username }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="p_password" class="form-label">Senha</label>
+                            <input type="password" class="form-control" id="p_password" name="password"
+                                   placeholder="{{ keep_placeholder if protheus_cred.is_configured() else '' }}">
+                        </div>
+                    </div>
+                    <p class="small text-secondary mt-3 mb-0">A leitura da view do Protheus será usada pelos Módulos 2 e 3 (em desenvolvimento).</p>
+                </div>
+                <div class="card-footer">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais do Protheus</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Volta para a mesma aba depois de salvar (só neste navegador).
+document.addEventListener("DOMContentLoaded", function () {
+    var KEY = "sami.proto.configAba";
+    try {
+        var saved = sessionStorage.getItem(KEY);
+        var btn = saved && document.querySelector('[data-bs-target="' + saved + '"]');
+        if (btn) bootstrap.Tab.getOrCreateInstance(btn).show();
+    } catch (e) {}
+    document.querySelectorAll('[data-bs-toggle="tab"]').forEach(function (btn) {
+        btn.addEventListener("shown.bs.tab", function () {
+            try { sessionStorage.setItem(KEY, btn.dataset.bsTarget); } catch (e) {}
+        });
+    });
+});
+</script>
+{% endblock %}

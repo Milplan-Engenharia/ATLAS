@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% from "_ui.html" import info_box %}
+{% block title %}Início{% endblock %}
+{% block page_subtitle %}<p class="text-secondary mb-0 small">Visão geral do SAMI — Sistema de Auditoria de Máquinas e Infraestrutura.</p>{% endblock %}
+{% block page_actions %}
+<form method="post" action="{{ url_for('dashboard.sincronizar') }}">
+    <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if next_sync_at or not absolute_configured }}
+            title="Absolute + EMC + mapas de movimentação">
+        <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
+    </button>
+</form>
+{% endblock %}
+
+{% block content %}
+{% set module_icons = {'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge', 'modulo3': 'bi-journal-check',
+                       'modulo4': 'bi-windows', 'modulo5': 'bi-truck'} %}
+{% macro configured_badge(ok) %}
+    {% if ok %}<span class="badge text-bg-success"><i class="bi bi-check-lg me-1"></i>Configurado</span>
+    {% else %}<span class="badge text-bg-secondary">Não configurado</span>{% endif %}
+{% endmacro %}
+{% macro synced_at(state) %}
+    {% if state and state.last_synced_at %}Atualizado em {{ state.last_synced_at|brt }}{% else %}Ainda não sincronizado{% endif %}
+{% endmacro %}
+
+{% if next_sync_at %}
+<div class="alert alert-info py-2 small">
+    <i class="bi bi-hourglass-split me-1"></i>
+    Próxima atualização disponível às {{ next_sync_at|brt }} (intervalo mínimo de {{ min_sync_minutes }} min).
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3">
+    <div class="col-12 col-sm-6 col-xl-3">
+        {{ info_box('bi-laptop', 'primary', 'Dispositivos com agente ativo (Absolute)',
+                    absolute_device_counts().active if absolute_sync and absolute_sync.last_synced_at else '—') }}
+    </div>
+    <div class="col-12 col-sm-6 col-xl-3">
+        {{ info_box('bi-file-earmark-text', 'info', 'Itens de contrato (EMC)',
+                    emc_sync.device_count if emc_sync and emc_sync.last_synced_at else '—') }}
+    </div>
+    <div class="col-12 col-sm-6 col-xl-3">
+        {{ info_box('bi-truck', 'warning', 'Patrimônios nos mapas de movimentação',
+                    despachos_sync.device_count if despachos_sync and despachos_sync.last_synced_at else '—') }}
+    </div>
+    <div class="col-12 col-sm-6 col-xl-3">
+        {# operacoes_ultimos_dias: global registrado em serve_prototipo.py #}
+        <a href="{{ url_for('registro.index') }}" class="text-reset text-decoration-none d-block h-100"
+           title="Abrir o Registro">
+            {{ info_box('bi-clock-history', 'success', 'Operações nos últimos 30 dias', operacoes_ultimos_dias(30)) }}
+        </a>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-12 col-xl-7">
+        {# Cada categoria recolhe/expande; o estado fica no navegador (sami-proto.js). #}
+        {% for category in tool_categories %}
+        <div class="card card-outline {{ 'card-primary' if category.available else 'card-secondary' }} mb-3" data-category="{{ category.id }}">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">{{ category.label }}</h3>
+                <div class="card-tools">
+                    {% if category.available %}
+                        <span class="badge text-bg-primary">{{ category.modules|selectattr('available')|list|length }} ativo(s)</span>
+                    {% else %}
+                        <span class="badge text-bg-secondary">Em desenvolvimento</span>
+                    {% endif %}
+                    <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Recolher">
+                        <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                        <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="card-body {{ 'p-0' if category.modules }}">
+                {% if category.modules %}
+                <ul class="list-group list-group-flush">
+                    {% for module in category.modules %}
+                    <li class="list-group-item d-flex align-items-center gap-3 {{ 'text-secondary' if not module.available }}">
+                        <i class="bi {{ module_icons.get(module.id, 'bi-circle') }} fs-4"></i>
+                        <div class="flex-grow-1">
+                            <div class="fw-semibold">{{ module.label }}</div>
+                            {% if module.description %}<div class="small text-secondary">{{ module.description }}</div>{% endif %}
+                        </div>
+                        {% if module.available %}
+                            <a href="{{ url_for(module.endpoint) }}" class="btn btn-outline-primary btn-sm text-nowrap">Abrir <i class="bi bi-arrow-right"></i></a>
+                        {% else %}
+                            <span class="badge text-bg-secondary">Em breve</span>
+                        {% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                    <p class="text-secondary mb-0">{{ category.description }}</p>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="col-12 col-xl-5">
+        <div class="card">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-plug me-1"></i>Status das integrações</h3></div>
+            <div class="card-body p-0">
+                <table class="table align-middle mb-0">
+                    <tbody>
+                        <tr>
+                            <td class="ps-3"><div class="fw-semibold">Absolute (API)</div><div class="small text-secondary">{{ synced_at(absolute_sync) }}</div></td>
+                            <td class="text-end pe-3">{{ configured_badge(absolute_configured) }}</td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3"><div class="fw-semibold">EMC (API Itens Contrato)</div><div class="small text-secondary">{{ synced_at(emc_sync) }}</div></td>
+                            <td class="text-end pe-3">{{ configured_badge(emc_configured) }}</td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3"><div class="fw-semibold">Mapas de movimentação (logística)</div><div class="small text-secondary">{{ synced_at(despachos_sync) }}</div></td>
+                            <td class="text-end pe-3"><span class="badge text-bg-info">Planilhas</span></td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3"><div class="fw-semibold">Protheus (SQL Server)</div><div class="small text-secondary">Integração ainda não implementada</div></td>
+                            <td class="text-end pe-3">{{ configured_badge(protheus_configured) }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            {% if not absolute_configured or not emc_configured %}
+            <div class="card-footer">
+                {% if current_user.is_admin %}
+                    <a href="{{ url_for('settings.index') }}" class="btn btn-primary btn-sm"><i class="bi bi-gear me-1"></i>Configurar credenciais</a>
+                {% else %}
+                    <span class="small text-secondary">Peça a um administrador do SAMI para configurar as credenciais.</span>
+                {% endif %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

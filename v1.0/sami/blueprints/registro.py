@@ -5,18 +5,14 @@ from datetime import datetime, timedelta
 from flask import Blueprint, Response, render_template, request
 from flask_login import login_required
 
-from sami.emc_lookup import build_emc_info_by_serial, get_emc_info_for_serial
-from sami.models import AuditLog, Device
-from sami.table_filters import apply_filters, read_filters_from_args
+from sami.catalog import MODULE_LABELS
+from sami.emc_lookup import branch_names, build_emc_info_by_serial, get_emc_info_for_serial
+from sami.models import AuditLog, Device, User
+from sami.table_filters import apply_filters, choice_options, read_filters_from_args
+from sami.timezone import brasilia_day_start_utc, format_brasilia
 
 bp = Blueprint("registro", __name__, url_prefix="/registro")
 
-MODULE_LABELS = {
-    "modulo1": "Módulo 1 — Computer Name",
-    "modulo2": "Módulo 2 — User Login",
-    "modulo3": "Módulo 3 — Active Register",
-    "modulo4": "Módulo 4 — Windows 10",
-}
 ACTION_LABELS = {"freeze": "Bloqueio", "remove-freeze": "Desbloqueio"}
 STATUS_LABELS = {"success": "Sucesso", "failed": "Falha"}
 
@@ -33,6 +29,8 @@ FILTER_COLUMNS = [
     "status",
     "performed_by",
 ]
+# Colunas com valores conhecidos: filtro por caixas de marcar em vez de texto.
+CHOICE_COLUMNS = ("filial", "module", "action", "status", "performed_by")
 
 # Trava de segurança: o log cresce indefinidamente (sem rotina de retenção ainda —
 # ver README). Sem isso, uma instância antiga do SAMI carregaria o histórico inteiro
@@ -61,15 +59,17 @@ def _enrich(logs):
 
 
 def _apply_date_filters(logs, date_from: str, date_to: str):
+    """Datas do filtro são dias no horário de Brasília; `created_at` é UTC no banco."""
     if date_from:
         try:
-            start = datetime.strptime(date_from, "%Y-%m-%d")
+            start = brasilia_day_start_utc(datetime.strptime(date_from, "%Y-%m-%d").date())
             logs = [log for log in logs if log.created_at >= start]
         except ValueError:
             pass
     if date_to:
         try:
-            end = datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1)
+            end_day = datetime.strptime(date_to, "%Y-%m-%d").date() + timedelta(days=1)
+            end = brasilia_day_start_utc(end_day)
             logs = [log for log in logs if log.created_at < end]
         except ValueError:
             pass
@@ -80,32 +80,56 @@ def _filtered_logs():
     """Busca + filtra o log, usado tanto pela tela quanto pela exportação CSV.
 
     Retorna (logs_filtrados, total_count, username_by_log, filial_by_log,
-    imobilizado_by_log, filters, date_from, date_to).
+    imobilizado_by_log, filters, date_from, date_to, filter_options).
     """
     logs = AuditLog.query.order_by(AuditLog.created_at.desc()).limit(MAX_ROWS).all()
     total_count = len(logs)
 
     username_by_log, filial_by_log, imobilizado_by_log = _enrich(logs)
 
-    filters = read_filters_from_args(FILTER_COLUMNS)
+    filters = read_filters_from_args(FILTER_COLUMNS, CHOICE_COLUMNS)
     date_from = request.args.get("date_from", "").strip()
     date_to = request.args.get("date_to", "").strip()
 
+    # Opções: tudo que é conhecido (catálogo, usuários, filiais cadastradas) + o que já
+    # aparece no log, para não esconder valores antigos (ex.: usuário removido).
+    filter_options = {
+        "filial": choice_options([*branch_names(), *filial_by_log.values()], none_label="Sem filial mapeada"),
+        "module": choice_options([*MODULE_LABELS, *(log.module for log in logs)], MODULE_LABELS),
+        "action": choice_options(ACTION_LABELS, ACTION_LABELS),
+        "status": choice_options(STATUS_LABELS, STATUS_LABELS),
+        "performed_by": choice_options(
+            [*(u.username for u in User.query.all()), *(log.performed_by for log in logs)]
+        ),
+    }
+
+    # Colunas de opção comparam o valor bruto gravado no log (ex.: "modulo1",
+    # "freeze"), que é o `value` das caixas de marcar; o rótulo é só exibição.
     getters = {
         "device_name": lambda log: log.device_name,
         "serial_number": lambda log: log.serial_number,
         "current_username": lambda log: username_by_log.get(log.id),
         "filial": lambda log: filial_by_log.get(log.id),
         "imobilizado": lambda log: imobilizado_by_log.get(log.id),
-        "module": lambda log: MODULE_LABELS.get(log.module, log.module),
-        "action": lambda log: ACTION_LABELS.get(log.action, log.action),
-        "status": lambda log: STATUS_LABELS.get(log.status, log.status),
+        "module": lambda log: log.module,
+        "action": lambda log: log.action,
+        "status": lambda log: log.status,
         "performed_by": lambda log: log.performed_by,
     }
     logs = apply_filters(logs, filters, getters)
     logs = _apply_date_filters(logs, date_from, date_to)
 
-    return logs, total_count, username_by_log, filial_by_log, imobilizado_by_log, filters, date_from, date_to
+    return (
+        logs,
+        total_count,
+        username_by_log,
+        filial_by_log,
+        imobilizado_by_log,
+        filters,
+        date_from,
+        date_to,
+        filter_options,
+    )
 
 
 @bp.route("/")
@@ -120,6 +144,7 @@ def index():
         filters,
         date_from,
         date_to,
+        filter_options,
     ) = _filtered_logs()
 
     return render_template(
@@ -130,6 +155,7 @@ def index():
         filial_by_log=filial_by_log,
         imobilizado_by_log=imobilizado_by_log,
         filters=filters,
+        filter_options=filter_options,
         date_from=date_from,
         date_to=date_to,
         module_labels=MODULE_LABELS,
@@ -142,15 +168,13 @@ def index():
 @bp.route("/exportar.csv")
 @login_required
 def exportar_csv():
-    logs, _total_count, username_by_log, filial_by_log, imobilizado_by_log, _filters, _date_from, _date_to = (
-        _filtered_logs()
-    )
+    logs, _total, username_by_log, filial_by_log, imobilizado_by_log, *_ = _filtered_logs()
 
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
     writer.writerow(
         [
-            "data_hora_utc",
+            "data_hora_brasilia",
             "modulo",
             "acao",
             "status",
@@ -167,7 +191,7 @@ def exportar_csv():
     for log in logs:
         writer.writerow(
             [
-                log.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                format_brasilia(log.created_at, "%Y-%m-%d %H:%M:%S"),
                 MODULE_LABELS.get(log.module, log.module),
                 ACTION_LABELS.get(log.action, log.action),
                 STATUS_LABELS.get(log.status, log.status),

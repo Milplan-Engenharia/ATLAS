@@ -9,7 +9,7 @@
     {% if absolute_cred.is_configured() %}
         <p class="meta-text">
             Configurado por {{ absolute_cred.updated_by or '—' }}
-            em {{ absolute_cred.updated_at.strftime('%d/%m/%Y %H:%M') if absolute_cred.updated_at else '—' }}.
+            em {{ absolute_cred.updated_at|brt or '—' }}.
             {% if absolute_cred.expires_at %}
                 Token válido até <strong>{{ absolute_cred.expires_at.strftime('%d/%m/%Y') }}</strong>.
             {% endif %}
@@ -69,7 +69,7 @@
     {% if protheus_cred.is_configured() %}
         <p class="meta-text">
             Configurado por {{ protheus_cred.updated_by or '—' }}
-            em {{ protheus_cred.updated_at.strftime('%d/%m/%Y %H:%M') if protheus_cred.updated_at else '—' }}.
+            em {{ protheus_cred.updated_at|brt or '—' }}.
         </p>
     {% endif %}
 
@@ -112,7 +112,7 @@
     {% if emc_cred.is_configured() %}
         <p class="meta-text">
             Configurado por {{ emc_cred.updated_by or '—' }}
-            em {{ emc_cred.updated_at.strftime('%d/%m/%Y %H:%M') if emc_cred.updated_at else '—' }}.
+            em {{ emc_cred.updated_at|brt or '—' }}.
         </p>
     {% endif %}
 

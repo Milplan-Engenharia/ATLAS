@@ -23,11 +23,6 @@
         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-emc" type="button" role="tab"><i class="bi bi-file-earmark-text me-1"></i>EMC</button>
     </li>
     <li class="nav-item" role="presentation">
-        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-filiais" type="button" role="tab">
-            <i class="bi bi-building me-1"></i>Filiais x contrato <span class="badge text-bg-secondary ms-1">{{ branch_mappings|length }}</span>
-        </button>
-    </li>
-    <li class="nav-item" role="presentation">
         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-protheus" type="button" role="tab"><i class="bi bi-database me-1"></i>Protheus</button>
     </li>
 </ul>
@@ -126,10 +121,12 @@
                 <form method="post" action="{{ url_for('settings.test_emc') }}" id="test-emc"></form>
             {% endif %}
         </div>
-    </div>
 
-    {# ---------------- Filiais x contrato ---------------- #}
-    <div class="tab-pane fade" id="tab-filiais" role="tabpanel">
+        {# ---------------- Filiais x contrato ---------------- #}
+        <h5 class="fw-semibold mt-4 mb-3">
+            <i class="bi bi-building me-1"></i>Filiais x contrato
+            <span class="badge text-bg-secondary ms-1">{{ branch_mappings|length }}</span>
+        </h5>
         <div class="row g-3">
             <div class="col-12 col-lg-7">
                 <div class="card">

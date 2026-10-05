@@ -6,12 +6,35 @@ que a regra de negócio da Documentação (seção 5: bloqueio e desbloqueio sã
 sempre ações manuais, com confirmação explícita do analista, sempre logadas)
 não precise ser reimplementada em cada módulo.
 """
-from datetime import datetime
-
 from sami.absolute_client import AbsoluteApiError, AbsoluteClient
 from sami.extensions import db
 from sami.models import AbsoluteCredential, AuditLog, Device
 from sami.security import decrypt_secret
+from sami.timezone import now_brasilia
+
+
+LAST_ACTION_FREEZE = "Bloqueio solicitado"
+LAST_ACTION_REMOVE = "Desbloqueio solicitado"
+LAST_ACTION_FAILED = "Falha — repetir"
+# Opções do filtro "Última ação" nas listagens (a ausência de ação = NONE_CHOICE).
+LAST_ACTION_LABELS = (LAST_ACTION_FREEZE, LAST_ACTION_REMOVE, LAST_ACTION_FAILED)
+
+
+def latest_audit_by_device(module: str) -> dict:
+    """Última linha do audit_log de cada dispositivo, só do módulo informado."""
+    rows = AuditLog.query.filter_by(module=module).order_by(AuditLog.created_at.desc()).all()
+    latest = {}
+    for row in rows:
+        latest.setdefault(row.device_uid, row)
+    return latest
+
+
+def last_action_label(audit) -> str:
+    if not audit:
+        return ""
+    if audit.status != "success":
+        return LAST_ACTION_FAILED
+    return LAST_ACTION_FREEZE if audit.action == "freeze" else LAST_ACTION_REMOVE
 
 
 def _get_absolute_client() -> AbsoluteClient | None:
@@ -47,7 +70,8 @@ def freeze_devices(module: str, device_uids: list[str], message: str, performed_
         return False, "Configure as credenciais do Absolute antes de bloquear máquinas."
 
     devices_by_uid = {d.device_uid: d for d in Device.query.filter(Device.device_uid.in_(device_uids)).all()}
-    request_title = f"SAMI - {module} - {datetime.utcnow():%Y-%m-%d %H:%M:%S} UTC"
+    # Título que aparece no console do Absolute — horário de Brasília, como o resto do SAMI.
+    request_title = f"SAMI - {module} - {now_brasilia():%Y-%m-%d %H:%M:%S} (Brasília)"
 
     try:
         result = client.freeze_devices(

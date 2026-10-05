@@ -1,20 +1,30 @@
 import csv
 import io
-from datetime import datetime, timedelta
 
 from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
-from sami.block_actions import freeze_devices, remove_freeze
-from sami.data_sync import sync_all
-from sami.emc_lookup import build_emc_info_by_serial, get_emc_info_for_serial
+from sami.block_actions import (
+    LAST_ACTION_LABELS,
+    freeze_devices,
+    last_action_label,
+    latest_audit_by_device,
+    remove_freeze,
+)
+from sami.emc_lookup import (
+    branch_names,
+    build_emc_columns_by_device,
+    build_emc_info_by_serial,
+    get_emc_info_for_serial,
+)
 from sami.extensions import db
-from sami.models import AbsoluteCredential, AuditLog, Device, SyncState
-from sami.table_filters import apply_filters, read_filters_from_args
+from sami.models import AbsoluteCredential, Device, SyncState
+from sami.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
+from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 
 bp = Blueprint("modulo4", __name__, url_prefix="/modulo4")
 
-# Colunas filtráveis por texto na listagem (mesmo padrão do Módulo 1).
+# Colunas filtráveis na listagem (mesmo padrão do Módulo 1).
 FILTER_COLUMNS = [
     "device_name",
     "serial_number",
@@ -24,19 +34,8 @@ FILTER_COLUMNS = [
     "imobilizado",
     "last_action",
 ]
-
-
-def _build_emc_columns_by_device(devices) -> tuple[dict, dict]:
-    """A partir da lista de devices, retorna (filial_by_device, imobilizado_by_device),
-    cruzando pelo número de série (últimos 8 dígitos) com o cache da EMC."""
-    emc_info_by_serial = build_emc_info_by_serial()
-    filial_by_device = {}
-    imobilizado_by_device = {}
-    for d in devices:
-        info = get_emc_info_for_serial(d.serial_number, emc_info_by_serial)
-        filial_by_device[d.device_uid] = info.get("filial")
-        imobilizado_by_device[d.device_uid] = info.get("imobilizado")
-    return filial_by_device, imobilizado_by_device
+# Colunas com valores conhecidos: filtro por caixas de marcar em vez de texto.
+CHOICE_COLUMNS = ("os_name", "filial", "last_action")
 
 
 def _is_windows10(device: Device) -> bool:
@@ -52,22 +51,6 @@ def _windows10_devices():
     return [d for d in devices if _is_windows10(d)]
 
 
-def _latest_audit_by_device():
-    rows = AuditLog.query.filter_by(module="modulo4").order_by(AuditLog.created_at.desc()).all()
-    latest = {}
-    for row in rows:
-        latest.setdefault(row.device_uid, row)
-    return latest
-
-
-def _last_action_label(audit) -> str:
-    if not audit:
-        return ""
-    if audit.status != "success":
-        return "Falha — repetir"
-    return "Bloqueio solicitado" if audit.action == "freeze" else "Desbloqueio solicitado"
-
-
 @bp.route("/")
 @login_required
 def index():
@@ -76,13 +59,20 @@ def index():
     emc_sync_state = SyncState.query.filter_by(source="emc").first()
 
     devices = _windows10_devices()
-    latest_audit = _latest_audit_by_device()
+    latest_audit = latest_audit_by_device("modulo4")
     total_count = len(devices)
 
-    filial_by_device, imobilizado_by_device = _build_emc_columns_by_device(devices)
-    last_action_by_device = {uid: _last_action_label(audit) for uid, audit in latest_audit.items()}
+    filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
+    last_action_by_device = {uid: last_action_label(audit) for uid, audit in latest_audit.items()}
 
-    filters = read_filters_from_args(FILTER_COLUMNS)
+    filters = read_filters_from_args(FILTER_COLUMNS, CHOICE_COLUMNS)
+    filter_options = {
+        "os_name": choice_options([d.os_name for d in devices]),
+        "filial": choice_options(
+            [*branch_names(), *filial_by_device.values()], none_label="Sem filial mapeada"
+        ),
+        "last_action": choice_options(LAST_ACTION_LABELS, none_label="Nenhuma ação"),
+    }
     getters = {
         "device_name": lambda d: d.device_name,
         "serial_number": lambda d: d.serial_number,
@@ -94,20 +84,15 @@ def index():
     }
     devices = apply_filters(devices, filters, getters)
 
-    can_sync = True
-    next_sync_at = None
-    if sync_state and sync_state.last_synced_at:
-        min_interval = timedelta(minutes=current_app.config["MIN_SYNC_INTERVAL_MINUTES"])
-        elapsed = datetime.utcnow() - sync_state.last_synced_at
-        if elapsed < min_interval:
-            can_sync = False
-            next_sync_at = sync_state.last_synced_at + min_interval
+    next_sync_at = sync_blocked_until()
+    can_sync = next_sync_at is None
 
     return render_template(
         "modulo4.html",
         devices=devices,
         total_count=total_count,
         filters=filters,
+        filter_options=filter_options,
         latest_audit=latest_audit,
         last_action_by_device=last_action_by_device,
         filial_by_device=filial_by_device,
@@ -124,36 +109,13 @@ def index():
 @bp.route("/sincronizar", methods=["POST"])
 @login_required
 def sincronizar():
-    sync_state = SyncState.query.filter_by(source="absolute").first()
-    if sync_state and sync_state.last_synced_at:
-        min_interval = timedelta(minutes=current_app.config["MIN_SYNC_INTERVAL_MINUTES"])
-        elapsed = datetime.utcnow() - sync_state.last_synced_at
-        if elapsed < min_interval:
-            wait_left = min_interval - elapsed
-            minutes_left = int(wait_left.total_seconds() // 60) + 1
-            flash(
-                f"Aguarde mais {minutes_left} min antes de atualizar novamente "
-                f"(intervalo mínimo de {current_app.config['MIN_SYNC_INTERVAL_MINUTES']} min).",
-                "warning",
-            )
-            return redirect(url_for("modulo4.index"))
+    blocked_until = sync_blocked_until()
+    if blocked_until:
+        flash_sync_wait(blocked_until)
+        return redirect(url_for("modulo4.index"))
 
     # Mesmo cache/estado do Módulo 1 — Absolute e EMC são compartilhados entre módulos.
-    result = sync_all(current_user.username)
-
-    if result.absolute_error:
-        flash(f"Absolute: {result.absolute_error}", "danger")
-    else:
-        suffix = f" ({result.absolute_removed} removido(s) do cache)" if result.absolute_removed else ""
-        flash(f"Absolute: {result.absolute_count} dispositivo(s) atualizados.{suffix}", "success")
-
-    if result.emc_error:
-        category = "warning" if "não configuradas" in result.emc_error else "danger"
-        flash(f"EMC: {result.emc_error}", category)
-    else:
-        suffix = f" ({result.emc_removed} removido(s) do cache)" if result.emc_removed else ""
-        flash(f"EMC: {result.emc_count} item(ns) de contrato atualizados.{suffix}", "success")
-
+    run_sync_all()
     return redirect(url_for("modulo4.index"))
 
 
@@ -164,7 +126,7 @@ def _devices_from_form():
         return None, None
 
     devices = Device.query.filter(Device.device_uid.in_(device_uids)).all()
-    filial_by_device, imobilizado_by_device = _build_emc_columns_by_device(devices)
+    filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
     return devices, (filial_by_device, imobilizado_by_device)
 
 

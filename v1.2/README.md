@@ -45,7 +45,7 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
 - [x] Tela **Registro** — histórico consolidado de bloqueios/desbloqueios de todos os
       módulos, com os mesmos filtros de texto por coluna + filtro por período (data de/até)
       e exportação CSV
-- [x] Menu lateral (AdminLTE): Início · **Ferramentas** (por categoria: **PC Lock** com os
+- [x] Menu lateral (AdminLTE): Início · **Ferramentas** (por categoria: **Bloqueio** com os
       Módulos 1–5, **Rede** e **Telefonia** marcadas "em breve") · Registro · Usuários ·
       Configurações. Categorias/módulos definidos num lugar só: `sami/catalog.py`
       (usado pelo menu, pela tela Início e pelos rótulos da tela Registro)

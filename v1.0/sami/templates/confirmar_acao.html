@@ -36,6 +36,10 @@
     {% for d in devices %}
         <input type="hidden" name="device_uids" value="{{ d.device_uid }}">
     {% endfor %}
+    {# Contexto do módulo para voltar à mesma tela depois da ação (ex.: dia no Módulo 5). #}
+    {% for name, value in (hidden_fields or {}).items() %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
 
     {% if mostrar_mensagem %}
     <div class="card">

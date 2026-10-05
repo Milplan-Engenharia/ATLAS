@@ -10,6 +10,9 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
 ## Status atual
 
 - [x] Login (usuário/senha próprios do SAMI)
+- [x] Cadastro de usuários (menu **Usuários**): nome, sobrenome, e-mail, login, senha e
+      ativo/inativo. Sem perfis de permissão por enquanto; sem exclusão (desativar preserva
+      o vínculo com o log de auditoria) e o login não é editável depois do cadastro.
 - [x] Tela de configuração de credenciais (Absolute + Protheus + EMC, cifradas em repouso)
 - [x] Mapeamento de filial x número de contrato EMC (tela de Configurações)
 - [x] Cliente da API do Absolute v3 (autenticação JWS/HS256, listagem de dispositivos, freeze/remove-freeze)
@@ -37,7 +40,27 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
 - [x] Tela **Registro** — histórico consolidado de bloqueios/desbloqueios de todos os
       módulos, com os mesmos filtros de texto por coluna + filtro por período (data de/até)
       e exportação CSV
-- [x] Menu do cabeçalho reorganizado: Início · Módulos (dropdown) · Registro · Configurações
+- [x] Menu do cabeçalho: Início · **Ferramentas** (dropdown por categoria: **PC Lock** com os
+      Módulos 1–5, **Rede** e **Telefonia** marcadas "Em desenvolvimento") · Registro ·
+      Configurações. Categorias/módulos definidos num lugar só: `sami/catalog.py`
+      (usado pelo menu, pela tela Início e pelos rótulos da tela Registro)
+- [x] Tela Início: categorias de ferramentas recolhíveis (estado lembrado no navegador) e
+      botão **Atualizar dados** em "Status das integrações" (Absolute + EMC + mapas, mesmo
+      intervalo mínimo de 30 min dos módulos). Lógica do botão compartilhada em
+      `sami/sync_ui.py` (intervalo mínimo + mensagens), usada também pelos Módulos 1, 4 e 5
+- [x] **Contadores do Absolute iguais ao painel oficial**: todas as telas e mensagens mostram
+      só agentes ativos ("837 dispositivo(s) com agente ativo"). Os registros com agente
+      desativado que a API também devolve (ex.: registro antigo de máquina reinstalada)
+      ficam no cache como histórico, mas não são exibidos nem contados em lugar nenhum
+      (pedido do usuário). `Device.agent_status_counts()` + macro `absolute_count`
+      (`templates/_macros.html`)
+- [x] Módulo 5 — Envio à Obra: calendário de despachos (mapas de movimentação da
+      logística, tabela `dispatch_items`) → máquinas do dia → bloqueio com confirmação
+- [x] Login obrigatório ao reabrir o SAMI: sessão expira por inatividade
+      (`SESSION_IDLE_MINUTES`, padrão 30) e a cada reinício do servidor; páginas com
+      `Cache-Control: no-store`
+- [x] Filtros com valores conhecidos (filial, última ação, S.O., módulo, ação, status,
+      analista) são caixas de marcar (várias opções), não texto digitado
 - [x] Botão **Inconsistências contratuais** em Configurações → Absolute: exporta CSV com as
       máquinas que existem no Absolute mas não têm item de contrato correspondente na EMC
       (mesmo cruzamento por número de série dos outros relatórios)
@@ -64,9 +87,10 @@ venv\Scripts\python -m flask --app run.py create-user admin
 venv\Scripts\python run.py
 ```
 
-Acesse http://localhost:5000. O comando `create-user` pede a senha interativamente
-(pode ser usado depois para trocar a senha do usuário compartilhado da equipe de TI,
-ou para criar usuários adicionais).
+Acesse http://localhost:5000. Isto é só para desenvolvimento — para colocar o SAMI num
+servidor acessível pela equipe (Waitress + serviço do Windows, `.env`, backup), ver
+[`DEPLOY.md`](DEPLOY.md). O comando `create-user` pede a senha interativamente
+para criar o primeiro usuário; os demais são cadastrados pela tela **Usuários**.
 
 ## Configuração de credenciais
 
@@ -172,6 +196,68 @@ Absolute mas **não têm nenhum item de contrato correspondente na EMC**
   na EMC — bate exatamente com a diferença (861 sincronizados − 841 que batem por série)
   observada quando a integração com a EMC foi validada.
 
+## Módulo 5 — Envio à Obra
+
+Objetivo: máquinas recém-enviadas pela sede às filiais ficam bloqueadas até a TI da sede
+liberar. Fonte: os mapas de movimentação de equipamento da logística (planilhas `.xls`).
+
+- **Dados** — tabela `dispatch_items` (`DispatchItem` em `sami/models.py`), uma linha por
+  patrimônio encontrado nos mapas. Preenchida por `sami/data_sync.py::sync_despachos`, que
+  usa `sami/mapas_movimentacao.py` para ler as planilhas e o cache da EMC
+  (`emc_contract_items`) para achar série/contrato pelo `imobilizado`. Diferente dos caches
+  do Absolute/EMC, é **regerada por inteiro** a cada sincronização (a fonte não tem chave
+  estável — mapa editado, renumerado, "- Copia"...); se havia mapas mas nenhum pôde ser
+  lido, a tabela anterior é mantida. Atualizada por: botão **Atualizar dados** (Absolute +
+  EMC + mapas, com o mesmo intervalo mínimo de 30 min), botão **Reimportar mapas** (só as
+  planilhas, sem intervalo mínimo) e o script agendado (seção abaixo).
+- **Mapas considerados** — `Config.MAPAS_DIR` (padrão: `MAPA EQUIPAMENTOS SUP` sincronizado
+  em `%USERPROFILE%\MILPLAN ENGENHARIA S.A\FIN - TI - Documentos\Documentacao\Registros GAT\`;
+  env `SAMI_MAPAS_DIR`), arquivos com "Notebook" no nome e **data de modificação** ≥
+  `Config.MAPAS_DESDE` (padrão 2026-01-01; env `SAMI_MAPAS_DESDE`) — por isso um mapa de
+  2025 editado em 2026 também entra.
+- **Leitura da coluna C** — linhas entre o cabeçalho "Descrição" e o rodapé "FAVOR
+  DEVOLVER". Numa célula texto, cada sequência só de dígitos é um patrimônio (várias →
+  um cada, `multiplos_patrimonios`); sequências com letras são número de série escrito à
+  mão e são ignoradas (`195939 / PE0FLW90` → `195939`). Células sem dígitos (`/`, `N/A`,
+  `DOAÇÃO`) são ignoradas. Patrimônio casa com o `imobilizado` da EMC sem zeros à
+  esquerda; não encontrado → status `Erro` (mapas de devolução caem aqui naturalmente).
+- **Tela** — abre num calendário mensal com a quantidade de patrimônios despachados por
+  dia (data do despacho = data de modificação do mapa, hora local). Escolhido o dia, lista
+  as máquinas do Absolute (agente ativo) cujo número de série (últimos 8 dígitos) bate com
+  o `numero_serie` do despacho — mesmas colunas, filtros, seleção, confirmação explícita
+  (`confirmar_acao.html`) e `audit_log` (`module="modulo5"`) do Módulo 1. Abaixo, os
+  patrimônios do dia **sem máquina para bloquear**, com o motivo ("não existe na EMC" ou
+  "sem máquina com agente ativo no Absolute"). Exportação CSV do dia inclui os dois grupos.
+- **Atenção**: a data do despacho é a data de modificação do arquivo — se alguém editar um
+  mapa antigo, os itens dele "mudam de dia" no calendário.
+
+## Script: notebooks despachados (mapas de movimentação x EMC)
+
+Execução avulsa/agendada do mesmo sincronismo do Módulo 5, que também gera a tabela para o
+Power BI: `scripts/despachos_notebooks.py` (atalho: `scripts/despachos_notebooks.bat`, que
+usa o `venv` do projeto). A cada execução: `sync_emc` (atualiza o cache da EMC) →
+`sync_despachos` (regrava `dispatch_items`) → exporta a tabela para
+`exports/despachos_notebooks.csv` (UTF-8 com BOM, separador `;`).
+
+- Colunas do CSV: `Patrimonio`, `Numero_Serie` (últimos 8 dígitos do `serie` da EMC),
+  `Numero_Contrato`, `Data_Modificacao`, `Status` (OK/Erro), `Multiplos_Patrimonios`,
+  `Celula_Original`, `Descricao`, `Arquivo`, `Linha`. Patrimônio fora da EMC → `Erro` em
+  série, contrato e status.
+- Parâmetros `--pasta`, `--desde`, `--saida` (padrões vêm de `Config`).
+- Credenciais da EMC: as mesmas de Configurações (o script roda com `create_app()` e grava
+  no `instance/sami.db` — cache da EMC, `dispatch_items` e `sync_state`, com
+  `last_synced_by = "script (<usuário>)"`).
+- `.bat` é para uso manual (sem argumentos pausa no fim, para ler o resultado).
+- **Execução agendada**: agendar o `.py` direto, com `venv\Scripts\pythonw.exe` (sem
+  janela) e caminho absoluto do script — não depende do diretório de trabalho. Rodar
+  com o usuário que sincroniza a biblioteca do SharePoint (os mapas ficam no perfil
+  dele). Acompanhamento pelo log `logs/despachos_notebooks.log` (rotativo, 5 × 1 MB).
+  Falha passageira da EMC é tentada de novo (30s/2min/5min; 401 não repete) e CSV
+  travado por Excel/Power BI também (15s/30s/1min/2min). Se nenhum mapa puder ser lido,
+  o CSV anterior é mantido em vez de virar uma tabela vazia.
+- Código de saída: 0 ok; 1 pasta/credencial/EMC indisponível; 2 algum mapa não pôde ser
+  lido (os demais são gravados mesmo assim); 3 não foi possível gravar o CSV.
+
 ## Sobre a API do Absolute
 
 A documentação em PDF fornecida pela Absolute (362 páginas, não versionada no
@@ -236,9 +322,79 @@ de navegador comum (`BROWSER_HEADERS`). Validado com credenciais reais após a c
 1.478 itens de contrato sincronizados, com 841 de 861 dispositivos do Absolute (97,7%)
 batendo pela chave de série — confirma que a regra dos últimos 8 dígitos está correta.
 
+## Fuso horário (horário de Brasília)
+
+Todo horário **exibido ou exportado** pelo SAMI está no horário de Brasília
+(`America/Sao_Paulo`, `sami/timezone.py`); o banco continua gravando em **UTC**
+(`datetime.utcnow()`), como sempre — os dados antigos seguem válidos e contas de intervalo
+(ex.: 30 min entre sincronizações) não dependem de fuso.
+
+- Templates: sempre `{{ dt|brt }}` (ou `{{ dt|brt('%d/%m %H:%M') }}`), nunca
+  `dt.strftime(...)` direto num campo do banco.
+- Python (CSV, mensagens): `timezone.format_brasilia(dt, fmt)` / `to_brasilia(dt)`.
+- Filtro por data (Registro): os dias escolhidos são dias de Brasília, convertidos para UTC
+  com `brasilia_day_start_utc` antes de comparar com `created_at`.
+- Exceção: `dispatch_items.data_modificacao` (Módulo 5) já é gravada em horário de Brasília
+  (`file_mtime_brasilia`), porque é data de arquivo comparada com o calendário local.
+- Também em Brasília: título do pedido de bloqueio enviado ao Absolute, log do script
+  agendado, coluna `data_hora_brasilia` do CSV do Registro e a data de último login do CSV
+  de Inconsistências contratuais.
+- Windows não traz a base de fusos: depende do pacote `tzdata` (requirements.txt).
+
+## Perfis: administrador x usuário
+
+Cada usuário tem o checkbox **Administrador** no cadastro (Usuários → Editar/Novo;
+`users.is_admin`). Só administradores veem e acessam **Usuários** e **Configurações**
+(inclui salvar credenciais, filiais e o CSV de Inconsistências contratuais); os demais
+usam normalmente Início, Ferramentas e Registro.
+
+- A trava é por blueprint (`bp.before_request(require_admin)` em `usuarios.py` e
+  `settings.py`, função em `sami/auth.py`), então rotas novas nesses blueprints já nascem
+  protegidas. Esconder o link no menu (`base.html`) é só conveniência.
+- Sempre sobra ao menos um administrador ativo: ninguém tira o próprio perfil de
+  administrador nem desativa/rebaixa o último administrador ativo.
+- Ao criar a coluna num banco existente (`sami/db_migrations.py`), o usuário ativo mais
+  antigo vira administrador — antes do perfil, todos acessavam tudo.
+- Recuperação (nenhum administrador consegue entrar):
+  `venv\Scripts\python -m flask --app run.py create-user <login> --admin`
+  (cria ou redefine a senha e marca como administrador ativo).
+
+## Login e sessão
+
+Login é exigido sempre que o SAMI é reaberto — antes, navegadores que restauram a sessão
+(ou continuam rodando em segundo plano) entravam direto com o login antigo:
+
+- A sessão é "permanente" com validade curta renovada a cada requisição
+  (`PERMANENT_SESSION_LIFETIME = SESSION_IDLE_MINUTES`, padrão 30 min; env
+  `SAMI_SESSION_IDLE_MINUTES`) — ou seja, expira por inatividade.
+- A sessão é amarrada a um `BOOT_ID` gerado a cada início do servidor
+  (`sami/auth.py::enforce_fresh_session`): reiniciar o servidor derruba todas as sessões.
+  Efeito colateral em desenvolvimento: com `debug=True`, o auto-reload a cada arquivo
+  salvo também pede login de novo.
+- Sem "lembrar de mim" (`remember=False`); `Cache-Control: no-store` em todas as páginas
+  (voltar/reabrir a aba depois de sair não mostra dados); formulário de login com
+  `autocomplete="off"` e `next` aceitando só caminho relativo do próprio SAMI.
+
+## Filtros das listagens
+
+`sami/table_filters.py` + macros em `templates/_filters.html`:
+
+- **Texto** ("contém") para valores livres: nome da máquina, série, usuário, patrimônio.
+- **Opções** (caixas de marcar, várias ao mesmo tempo; nenhuma = sem filtro) para colunas
+  com valores conhecidos — cada blueprint declara em `CHOICE_COLUMNS` e monta as opções com
+  `choice_options()`: Filial (filiais cadastradas + as que aparecem; "Sem filial mapeada"),
+  Última ação (Bloqueio/Desbloqueio solicitado, Falha — repetir, "Nenhuma ação"), S.O.
+  (Módulo 4), e no Registro Módulo (do catálogo), Ação, Status e Analista (usuários do SAMI
+  + quem já aparece no log). A querystring repete o parâmetro por opção
+  (`?f_status=success&f_status=failed`); o valor comparado é o bruto (ex. `modulo1`), não o
+  rótulo. "Sem valor" = `NONE_CHOICE` (`__none__`).
+- Links de exportação que carregam filtros devem repassar a querystring inteira
+  (`request.query_string`), não `**request.args` — este último perde as opções repetidas.
+
 ## Migrações de banco
 
-Sem Alembic por ora — `db.create_all()` cria tabelas novas mas não altera as existentes.
+Sem Alembic por ora — `db.create_all()` (rodado a cada `create_app()`) cria tabelas novas
+(ex.: `dispatch_items`) mas não altera as existentes.
 Colunas novas em models já existentes (ex.: `devices.os_name`/`os_build` para o Módulo 4)
 entram em `sami/db_migrations.py::_COLUMNS` e são adicionadas via `ALTER TABLE` idempotente,
 rodado automaticamente a cada `create_app()`. Se a lista de migrações crescer muito, vale
@@ -256,9 +412,10 @@ migrar para Alembic de verdade.
 3. Implementar a leitura da view do Protheus (`pyodbc`) e o cache/CSV combinado
    Absolute+Protheus (seção 7.1 da especificação) — pré-requisito dos Módulos 2 e 3.
 4. Módulo 2 (usuário logado x colaborador) e Módulo 3 (máquina sem registro) — reaproveitando
-   `sami/data_sync.py::sync_all`, `sami/emc_lookup.py`, `sami/table_filters.py`,
-   `sami/block_actions.py` e `Device.active_query()` (para manter o filtro de agente ativo
-   consistente em todas as listagens).
+   `sami/data_sync.py::sync_all`, `sami/emc_lookup.py` (`build_emc_columns_by_device`),
+   `sami/table_filters.py`, `sami/block_actions.py` (`latest_audit_by_device`,
+   `last_action_label`) e `Device.active_query()`; ligar o módulo em `sami/catalog.py`
+   (preencher `endpoint`) e registrar o blueprint em `sami/__init__.py`.
 5. Decidir se/como "máquina ainda contratada" (ausência no cache da EMC) vira critério
    de auditoria ou coluna nas listagens.
 6. Job/rotina de retenção de logs (seção 8: ex. 1 ano) — a tela Registro existe, mas

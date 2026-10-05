@@ -1,0 +1,35 @@
+{# Macros de filtro compartilhadas pelas telas de listagem (ver sami/table_filters.py). #}
+
+{% macro text_filter(name, label, value, placeholder='') %}
+<div class="form-field">
+    <label for="f_{{ name }}">{{ label }}</label>
+    <input type="text" id="f_{{ name }}" name="f_{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}">
+</div>
+{% endmacro %}
+
+{# Filtro por opções pré-definidas: caixas de marcar dentro de um painel recolhível.
+   Nenhuma marcada = sem filtro. `options` = lista de (valor, rótulo). #}
+{% macro choice_filter(name, label, options, selected) %}
+<div class="form-field">
+    <span class="field-label">{{ label }}</span>
+    <details class="multi-select" data-placeholder="Todos">
+        <summary>
+            {%- if selected -%}
+                {{ selected|length }} selecionado(s)
+            {%- else -%}
+                Todos
+            {%- endif -%}
+        </summary>
+        <div class="multi-select-options">
+            {% for value, text in options %}
+            <label class="multi-select-option">
+                <input type="checkbox" name="f_{{ name }}" value="{{ value }}" {{ 'checked' if value in selected }}>
+                <span>{{ text }}</span>
+            </label>
+            {% else %}
+            <span class="meta-text">Nenhuma opção disponível.</span>
+            {% endfor %}
+        </div>
+    </details>
+</div>
+{% endmacro %}

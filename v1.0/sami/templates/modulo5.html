@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_macros.html" import absolute_count %}
+{% block title %}Módulo 5 — Envio à Obra{% endblock %}
+{% block content %}
+<h1>Módulo 5 — Envio à Obra</h1>
+<p class="subtitle">
+    Máquinas recém-enviadas pela sede às filiais, conforme os mapas de movimentação da logística.
+    Escolha o dia do despacho no calendário e bloqueie as máquinas até a TI da sede liberar o uso.
+</p>
+<p class="meta-text" style="margin-top:-8px;">Mostra apenas máquinas com o agente ativo no Absolute.</p>
+
+{% if not absolute_configured %}
+    <div class="hint-box">
+        As credenciais do Absolute ainda não foram configuradas.
+        {% if current_user.is_admin %}
+            <a href="{{ url_for('settings.index') }}">Configure-as aqui</a> antes de atualizar os dados.
+        {% else %}
+            Peça a um administrador do SAMI para configurá-las antes de atualizar os dados.
+        {% endif %}
+    </div>
+{% endif %}
+
+<div class="meta-row">
+    <div class="meta-text">
+        {% if sync_state and sync_state.last_synced_at %}
+            Absolute/EMC: última atualização {{ sync_state.last_synced_at|brt }}
+            por {{ sync_state.last_synced_by }} — {{ absolute_count() }}.
+        {% else %}
+            Absolute/EMC: dados ainda não atualizados.
+        {% endif %}
+        {% if next_sync_at %}
+            <br>Próxima atualização do Absolute/EMC disponível às {{ next_sync_at|brt }}
+            (intervalo mínimo de {{ min_sync_minutes }} min).
+        {% endif %}
+        <br>
+        {% if despachos_state and despachos_state.last_synced_at %}
+            Mapas de movimentação: importados em {{ despachos_state.last_synced_at|brt }}
+            por {{ despachos_state.last_synced_by }} — {{ despachos_state.device_count }} patrimônio(s).
+        {% else %}
+            Mapas de movimentação: ainda não importados.
+        {% endif %}
+    </div>
+    <div class="btn-row" style="margin-top:0;">
+        <form method="post" action="{{ url_for('modulo5.sincronizar') }}">
+            {% if selected %}<input type="hidden" name="data" value="{{ selected.isoformat() }}">{% endif %}
+            <button type="submit" class="btn btn-secondary" {{ 'disabled' if next_sync_at or not absolute_configured }}
+                    title="Absolute + EMC + mapas de movimentação">
+                Atualizar dados
+            </button>
+        </form>
+        <form method="post" action="{{ url_for('modulo5.reimportar_mapas') }}">
+            {% if selected %}<input type="hidden" name="data" value="{{ selected.isoformat() }}">{% endif %}
+            <button type="submit" class="btn btn-secondary" title="Relê só as planilhas dos mapas (sem consultar Absolute/EMC)">
+                Reimportar mapas
+            </button>
+        </form>
+        {% if selected %}
+            <a href="{{ url_for('modulo5.exportar_csv', data=selected.isoformat()) }}" class="btn btn-secondary">Exportar CSV</a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card calendar-card">
+    <div class="calendar-header">
+        <a href="{{ url_for('modulo5.index', mes=cal.prev, data=selected.isoformat() if selected else None) }}"
+           class="btn btn-secondary calendar-nav" aria-label="Mês anterior">‹</a>
+        <div class="calendar-title">
+            <h2>{{ cal.title }}</h2>
+            <span class="meta-text">{{ cal.month_total }} patrimônio(s) despachado(s) no mês</span>
+        </div>
+        <a href="{{ url_for('modulo5.index', mes=cal.next, data=selected.isoformat() if selected else None) }}"
+           class="btn btn-secondary calendar-nav" aria-label="Próximo mês">›</a>
+    </div>
+    <table class="calendar">
+        <thead>
+            <tr>{% for name in weekday_names %}<th>{{ name }}</th>{% endfor %}</tr>
+        </thead>
+        <tbody>
+            {% for week in cal.weeks %}
+            <tr>
+                {% for day in week %}
+                    {% set count = cal.counts.get(day.isoformat(), 0) %}
+                    {% set classes = [
+                        'outside' if day.month != cal.month else '',
+                        'has-dispatch' if count else '',
+                        'selected' if selected and day == selected else '',
+                        'today' if day == today else '',
+                    ] %}
+                    <td class="{{ classes|join(' ')|trim }}">
+                        {% if count %}
+                            <a href="{{ url_for('modulo5.index', data=day.isoformat()) }}"
+                               title="{{ count }} patrimônio(s) despachado(s) em {{ day.strftime('%d/%m/%Y') }}">
+                                <span class="calendar-day">{{ day.day }}</span>
+                                <span class="calendar-count">{{ count }}</span>
+                            </a>
+                        {% else %}
+                            <span class="calendar-day">{{ day.day }}</span>
+                        {% endif %}
+                    </td>
+                {% endfor %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <p class="meta-text calendar-legend">
+        Dias com número têm despachos (quantidade de patrimônios). Data do despacho = data de modificação do mapa.
+    </p>
+</div>
+
+{% if not selected %}
+<div class="card empty-state">
+    {% if despachos_state and despachos_state.last_synced_at %}
+        Escolha um dia com despachos no calendário para ver as máquinas enviadas.
+    {% else %}
+        Clique em "Reimportar mapas" (ou "Atualizar dados") para carregar os despachos das planilhas de movimentação.
+    {% endif %}
+</div>
+{% else %}
+
+<h2>Despachos de {{ selected.strftime('%d/%m/%Y') }}</h2>
+
+{% if total_count %}
+<form method="get" action="{{ url_for('modulo5.index') }}" class="card" style="margin-bottom:14px;">
+    <input type="hidden" name="data" value="{{ selected.isoformat() }}">
+    <div class="form-grid">
+        {{ text_filter('device_name', 'Filtrar por nome da máquina', filters.device_name) }}
+        {{ text_filter('serial_number', 'Filtrar por número de série', filters.serial_number) }}
+        {{ text_filter('current_username', 'Filtrar por usuário logado', filters.current_username) }}
+        {{ choice_filter('filial', 'Filtrar por filial', filter_options.filial, filters.filial) }}
+        {{ text_filter('imobilizado', 'Filtrar por patrimônio', filters.imobilizado) }}
+        {{ choice_filter('last_action', 'Filtrar por última ação', filter_options.last_action, filters.last_action) }}
+    </div>
+    <div class="btn-row">
+        <button type="submit" class="btn btn-secondary">Filtrar</button>
+        <a href="{{ url_for('modulo5.index', data=selected.isoformat()) }}" class="btn btn-secondary">Limpar filtros</a>
+    </div>
+</form>
+{% endif %}
+
+{% if devices %}
+<form method="post" id="modulo5-form">
+    <input type="hidden" name="data" value="{{ selected.isoformat() }}">
+    <div class="card">
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:32px;"><input type="checkbox" id="select-all"></th>
+                    <th>Nome da máquina (Absolute)</th>
+                    <th>Número de série</th>
+                    <th>Usuário logado</th>
+                    <th>Filial</th>
+                    <th>Patrimônio</th>
+                    <th>Última ação</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for d in devices %}
+                <tr title="Mapa: {{ mapa_by_device.get(d.device_uid) }}">
+                    <td><input type="checkbox" name="device_uids" value="{{ d.device_uid }}" class="row-check"></td>
+                    <td>{{ d.device_name or '(sem nome)' }}</td>
+                    <td>{{ d.serial_number or '—' }}</td>
+                    <td>{{ d.current_username or '—' }}</td>
+                    <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>
+                    <td>{{ imobilizado_by_device.get(d.device_uid) or '—' }}</td>
+                    <td>
+                        {% set audit = latest_audit.get(d.device_uid) %}
+                        {% if audit %}
+                            <span class="badge {{ 'badge-success' if audit.status == 'success' else 'badge-danger' }}"
+                                  title="{{ audit.error_message or '' }}">
+                                {{ last_action_by_device.get(d.device_uid) }}
+                            </span>
+                            <div class="meta-text" style="font-size:0.75rem;">{{ audit.created_at|brt('%d/%m %H:%M') }}</div>
+                        {% else %}
+                            <span class="badge badge-muted">—</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="btn-row">
+        <button type="submit" formaction="{{ url_for('modulo5.confirmar_bloqueio') }}" class="btn btn-danger">
+            Bloquear máquinas selecionadas
+        </button>
+        <button type="submit" formaction="{{ url_for('modulo5.confirmar_desbloqueio') }}" class="btn btn-secondary">
+            Retirar bloqueio
+        </button>
+        <span class="meta-text">
+            {{ devices|length }} de {{ total_count }} máquina(s) despachada(s) em {{ selected.strftime('%d/%m/%Y') }}.
+        </span>
+    </div>
+</form>
+{% else %}
+<div class="card empty-state">
+    {% if not sync_state or not sync_state.last_synced_at %}
+        Atualize os dados para carregar a lista de máquinas do Absolute.
+    {% elif total_count %}
+        Nenhuma máquina encontrada com os filtros aplicados.
+    {% else %}
+        Nenhuma máquina com agente ativo no Absolute corresponde aos despachos deste dia.
+    {% endif %}
+</div>
+{% endif %}
+
+{% if unmatched %}
+<div class="card" style="margin-top:24px;">
+    <h2 style="margin-top:0;">Patrimônios do dia sem máquina para bloquear ({{ unmatched|length }})</h2>
+    <p class="meta-text" style="margin-top:0;">
+        Despachados neste dia, mas sem máquina correspondente com agente ativo no Absolute — não podem ser
+        bloqueados por aqui. Mapas de devolução costumam cair em "não existe na EMC".
+    </p>
+    <table>
+        <thead>
+            <tr>
+                <th>Patrimônio</th>
+                <th>Número de série (EMC)</th>
+                <th>Descrição no mapa</th>
+                <th>Mapa</th>
+                <th>Motivo</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item, reason in unmatched %}
+            <tr>
+                <td>{{ item.patrimonio }}</td>
+                <td>{{ item.numero_serie or '—' }}</td>
+                <td>{{ item.descricao or '—' }}</td>
+                <td>{{ item.arquivo }}</td>
+                <td><span class="badge badge-muted">{{ reason }}</span></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+{% endif %}
+
+<script src="{{ url_for('static', filename='js/audit_listing.js') }}"></script>
+{% endblock %}

@@ -3,8 +3,18 @@
   "configurations": [
     {
       "name": "sami-dev",
+      "runtimeExecutable": "v1.2/venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "v1.2/run.py"
+      ],
+      "port": 5000
+    },
+    {
+      "name": "sami-dev-v1.0",
       "runtimeExecutable": "v1.0/venv/Scripts/python.exe",
-      "runtimeArgs": ["v1.0/run.py"],
+      "runtimeArgs": [
+        "v1.0/run.py"
+      ],
       "port": 5000
     }
   ]

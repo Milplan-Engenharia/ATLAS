@@ -12,6 +12,13 @@ _COLUMNS = [
     ("devices", "os_name", "VARCHAR(255)"),
     ("devices", "os_build", "VARCHAR(20)"),
     ("devices", "last_connected_at", "DATETIME"),
+    ("users", "first_name", "VARCHAR(80) NOT NULL DEFAULT ''"),
+    ("users", "last_name", "VARCHAR(120) NOT NULL DEFAULT ''"),
+    ("users", "email", "VARCHAR(255)"),
+    ("users", "active", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("users", "updated_at", "DATETIME"),
+    ("users", "updated_by", "VARCHAR(80)"),
+    ("users", "is_admin", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 
@@ -27,3 +34,17 @@ def run_light_migrations():
             continue
         with db.engine.begin() as conn:
             conn.execute(db.text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+            if (table, column) == ("users", "is_admin"):
+                # Antes do perfil, todo usuário acessava tudo: para ninguém ficar sem acesso a
+                # Usuários/Configurações, o usuário ativo mais antigo vira administrador.
+                conn.execute(db.text(
+                    "UPDATE users SET is_admin = 1 WHERE id = "
+                    "(SELECT MIN(id) FROM users WHERE active = 1)"
+                ))
+
+    # SQLite não aceita ADD COLUMN com UNIQUE: a unicidade do e-mail em bancos antigos
+    # vem deste índice (NULLs não conflitam entre si). Em bancos novos o create_all já
+    # cria a constraint; o índice extra é inofensivo.
+    if "users" in existing_tables:
+        with db.engine.begin() as conn:
+            conn.execute(db.text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email_unique ON users (email)"))

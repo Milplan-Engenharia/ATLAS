@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import absolute_hint, filter_card, empty_state with context %}
+{% from "_listagem.html" import sync_info, device_table with context %}
+{% block title %}Módulo 5 — Envio à Obra{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Máquinas recém-enviadas às filiais pelos mapas de movimentação. Escolha o dia do despacho e bloqueie até a TI da sede liberar o uso.</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex flex-wrap gap-2">
+    <form method="post" action="{{ url_for('modulo5.sincronizar') }}">
+        {% if selected %}<input type="hidden" name="data" value="{{ selected.isoformat() }}">{% endif %}
+        <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if next_sync_at or not absolute_configured }}
+                title="Absolute + EMC + mapas de movimentação">
+            <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
+        </button>
+    </form>
+    <form method="post" action="{{ url_for('modulo5.reimportar_mapas') }}">
+        {% if selected %}<input type="hidden" name="data" value="{{ selected.isoformat() }}">{% endif %}
+        <button type="submit" class="btn btn-export btn-sm" title="Relê só as planilhas dos mapas (sem consultar Absolute/EMC)">
+            <i class="bi bi-file-earmark-spreadsheet me-1"></i>Reimportar mapas
+        </button>
+    </form>
+    {% if selected %}
+        <a href="{{ url_for('modulo5.exportar_csv', data=selected.isoformat()) }}" class="btn btn-export btn-sm">
+            <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
+        </a>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block content %}
+{{ absolute_hint(absolute_configured) }}
+
+<div class="mb-3">
+    {{ sync_info() }}
+    <div class="small text-secondary">
+        {% if despachos_state and despachos_state.last_synced_at %}
+            <i class="bi bi-file-earmark-spreadsheet me-1"></i>Mapas: importados em {{ despachos_state.last_synced_at|brt }}
+            por {{ despachos_state.last_synced_by }} — {{ despachos_state.device_count }} patrimônio(s)
+        {% else %}
+            <i class="bi bi-file-earmark-x me-1"></i>Mapas de movimentação ainda não importados
+        {% endif %}
+    </div>
+</div>
+
+<div class="row g-3 m5-layout" id="m5-layout">
+    <div class="col-12 col-xl-4 m5-calendar-col">
+        <div class="card card-outline card-primary">
+            <div class="card-header d-flex align-items-center">
+                <a href="{{ url_for('modulo5.index', mes=cal.prev, data=selected.isoformat() if selected else None) }}"
+                   class="btn btn-tool" aria-label="Mês anterior"><i class="bi bi-chevron-left"></i></a>
+                <div class="flex-grow-1 text-center">
+                    <h3 class="card-title float-none fw-semibold text-capitalize">{{ cal.title }}</h3>
+                    <div class="small text-secondary">{{ cal.month_total }} patrimônio(s) despachado(s) no mês</div>
+                </div>
+                <a href="{{ url_for('modulo5.index', mes=cal.next, data=selected.isoformat() if selected else None) }}"
+                   class="btn btn-tool" aria-label="Próximo mês"><i class="bi bi-chevron-right"></i></a>
+                <button type="button" class="btn btn-tool ms-1" data-calendar-toggle title="Recolher calendário"
+                        aria-label="Recolher calendário"><i class="bi bi-chevron-bar-left"></i></button>
+            </div>
+            <div class="card-body p-0">
+                <table class="table table-bordered calendar">
+                    <thead><tr>{% for name in weekday_names %}<th>{{ name }}</th>{% endfor %}</tr></thead>
+                    <tbody>
+                        {% for week in cal.weeks %}
+                        <tr>
+                            {% for day in week %}
+                                {% set count = cal.counts.get(day.isoformat(), 0) %}
+                                {% set classes = [
+                                    'outside' if day.month != cal.month else '',
+                                    'has-dispatch' if count else '',
+                                    'selected' if selected and day == selected else '',
+                                    'today' if day == today else '',
+                                ] %}
+                                <td class="{{ classes|join(' ')|trim }}">
+                                    {% if count %}
+                                        <a href="{{ url_for('modulo5.index', data=day.isoformat()) }}"
+                                           title="{{ count }} patrimônio(s) despachado(s) em {{ day.strftime('%d/%m/%Y') }}">
+                                            <span class="cal-day">{{ day.day }}</span>
+                                            <span class="cal-count badge {{ 'text-bg-light' if selected and day == selected else 'text-bg-primary' }}">{{ count }}</span>
+                                        </a>
+                                    {% else %}
+                                        <span class="cal-cell"><span class="cal-day">{{ day.day }}</span></span>
+                                    {% endif %}
+                                </td>
+                            {% endfor %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="card-footer small text-secondary">
+                Número no dia = patrimônios despachados. Data do despacho = data de modificação do mapa.
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-xl-8 m5-list-col">
+        {# Aparece só com o calendário recolhido (sami-proto.js). #}
+        <button type="button" class="btn btn-outline-primary btn-sm mb-3 calendar-show-btn d-none" data-calendar-toggle
+                aria-controls="m5-layout">
+            <i class="bi bi-calendar3 me-1"></i>Mostrar calendário
+            {% if selected %}<span class="text-secondary ms-1">({{ cal.title }})</span>{% endif %}
+        </button>
+        {% if not selected %}
+            {% if despachos_state and despachos_state.last_synced_at %}
+                {{ empty_state('bi-calendar-check', 'Escolha um dia com despachos no calendário para ver as máquinas enviadas.') }}
+            {% else %}
+                {{ empty_state('bi-file-earmark-arrow-down', 'Clique em "Reimportar mapas" (ou "Atualizar dados") para carregar os despachos das planilhas de movimentação.') }}
+            {% endif %}
+        {% else %}
+            <h2 class="fs-5 mb-3"><i class="bi bi-calendar-event me-1"></i>Despachos de {{ selected.strftime('%d/%m/%Y') }}</h2>
+
+            {% if total_count %}
+                {% call filter_card(url_for('modulo5.index'), url_for('modulo5.index', data=selected.isoformat()), filters,
+                                    hidden={'data': selected.isoformat()}) %}
+                    {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
+                    {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
+                    {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
+                    {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
+                    {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+                    {{ choice_filter('last_action', 'Última ação', filter_options.last_action, filters.last_action) }}
+                {% endcall %}
+            {% endif %}
+
+            {% if devices %}
+                {{ device_table('modulo5', 'modulo5-form',
+                                devices|length ~ ' de ' ~ total_count ~ ' máquina(s) despachada(s)',
+                                mapa_by_device=mapa_by_device, hidden={'data': selected.isoformat()}) }}
+            {% elif not sync_state or not sync_state.last_synced_at %}
+                {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar a lista de máquinas do Absolute.') }}
+            {% elif total_count %}
+                {{ empty_state('bi-search', 'Nenhuma máquina encontrada com os filtros aplicados.') }}
+            {% else %}
+                {{ empty_state('bi-info-circle', 'Nenhuma máquina com agente ativo no Absolute corresponde aos despachos deste dia.') }}
+            {% endif %}
+
+            {% if unmatched %}
+            <div class="card card-outline card-warning mt-3">
+                <div class="card-header">
+                    <h3 class="card-title fw-semibold">Patrimônios do dia sem máquina para bloquear ({{ unmatched|length }})</h3>
+                    <div class="card-tools">
+                        <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Recolher">
+                            <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                            <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="card-body p-0">
+                    <p class="small text-secondary px-3 pt-3 mb-2">
+                        Despachados neste dia, mas sem máquina correspondente com agente ativo no Absolute — não podem ser
+                        bloqueados por aqui. Mapas de devolução costumam cair em "não existe na EMC".
+                    </p>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-striped align-middle mb-0 table-sami">
+                            <thead class="table-light">
+                                <tr><th class="ps-3">Patrimônio</th><th>Número de série (EMC)</th><th>Descrição no mapa</th><th>Mapa</th><th>Motivo</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for item, reason in unmatched %}
+                                <tr>
+                                    <td class="ps-3">{{ item.patrimonio }}</td>
+                                    <td><code class="text-body">{{ item.numero_serie or '—' }}</code></td>
+                                    <td>{{ item.descricao or '—' }}</td>
+                                    <td class="small">{{ item.arquivo }}</td>
+                                    <td><span class="badge text-bg-secondary">{{ reason }}</span></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

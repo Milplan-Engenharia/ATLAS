@@ -5,20 +5,23 @@ da fonte + registro de `SyncState` (data/hora, quem atualizou, quantidade).
 Compartilhado entre módulos — todo módulo cujo "Atualizar dados" precise desses
 dados deve chamar `sync_all`, em vez de duplicar a lógica de sincronização.
 """
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from sami.absolute_client import AbsoluteApiError, AbsoluteClient, parse_absolute_datetime
 from sami.emc_client import EmcApiError, EmcClient
 from sami.emc_lookup import normalize_serial_key
 from sami.extensions import db
-from sami.models import AbsoluteCredential, Device, EmcContractItem, EmcCredential, SyncState
+from sami.mapas_movimentacao import normalize_patrimonio, read_all_maps
+from sami.models import AbsoluteCredential, DispatchItem, Device, EmcContractItem, EmcCredential, SyncState
 from sami.security import decrypt_secret
 
 
 @dataclass
 class SyncResult:
-    absolute_count: int | None = None
+    absolute_count: int | None = None  # dispositivos com agente ativo (= total do painel do Absolute)
+    absolute_inactive: int = 0  # devolvidos pela API com agente desativado (fora das listagens)
     absolute_removed: int = 0
     absolute_error: str | None = None
     emc_count: int | None = None
@@ -34,26 +37,30 @@ def _get_or_create_sync_state(source: str) -> SyncState:
     return state
 
 
-def sync_absolute(performed_by: str) -> tuple[int | None, int, str | None]:
+def sync_absolute(performed_by: str) -> tuple[int | None, int, int, str | None]:
+    """Retorna (ativos, desativados, removidos_do_cache, erro)."""
     cred = db.session.get(AbsoluteCredential, 1)
     if not cred or not cred.is_configured():
-        return None, 0, "credenciais não configuradas."
+        return None, 0, 0, "credenciais não configuradas."
 
     try:
         secret_key = decrypt_secret(cred.secret_key_encrypted)
         client = AbsoluteClient(cred.token_id, secret_key, cred.region)
         devices = client.list_devices()
     except AbsoluteApiError as exc:
-        return None, 0, str(exc)
+        return None, 0, 0, str(exc)
     except Exception as exc:
-        return None, 0, f"erro inesperado: {exc}"
+        return None, 0, 0, f"erro inesperado: {exc}"
 
     seen_uids = set()
+    active_uids = set()
     for item in devices:
         device_uid = item.get("deviceUid")
         if not device_uid:
             continue
         seen_uids.add(device_uid)
+        if item.get("agentStatus") == Device.AGENT_STATUS_ACTIVE:
+            active_uids.add(device_uid)
 
         device = db.session.get(Device, device_uid)
         if device is None:
@@ -90,9 +97,11 @@ def sync_absolute(performed_by: str) -> tuple[int | None, int, str | None]:
     state = _get_or_create_sync_state("absolute")
     state.last_synced_at = datetime.utcnow()
     state.last_synced_by = performed_by
-    state.device_count = len(seen_uids)
+    # Mesmo número do painel do Absolute: só agentes ativos (os desativados continuam no
+    # cache, mas não entram em nenhuma listagem — ver Device.agent_status_counts).
+    state.device_count = len(active_uids)
 
-    return len(seen_uids), removed, None
+    return len(active_uids), len(seen_uids) - len(active_uids), removed, None
 
 
 def sync_emc(performed_by: str) -> tuple[int | None, int, str | None]:
@@ -147,9 +156,79 @@ def sync_emc(performed_by: str) -> tuple[int | None, int, str | None]:
     return len(seen_series), removed, None
 
 
+@dataclass
+class DespachosResult:
+    count: int | None = None  # patrimônios gravados
+    map_count: int = 0  # mapas elegíveis encontrados
+    not_in_emc: int = 0
+    falhas: list[tuple[str, Exception]] = field(default_factory=list)  # (arquivo, exceção)
+    error: str | None = None  # erro que impediu a sincronização inteira
+
+
+def sync_despachos(performed_by: str, pasta: str, desde: datetime) -> DespachosResult:
+    """Relê os mapas de movimentação e regrava `dispatch_items` (Módulo 5).
+
+    Número de série e contrato vêm do cache local da EMC (`emc_contract_items`), pelo
+    `imobilizado` — quem chama deve rodar `sync_emc` antes se quiser a EMC atualizada.
+    A tabela é regerada por inteiro (não há chave estável na fonte). Salvaguarda igual à
+    poda dos outros syncs: se havia mapas mas nenhum pôde ser lido (ex.: SharePoint não
+    sincronizado), a tabela anterior é mantida em vez de ser apagada.
+    Não faz commit — quem chama decide (igual a sync_absolute/sync_emc).
+    """
+    result = DespachosResult()
+    if not os.path.isdir(pasta):
+        result.error = f"pasta dos mapas não encontrada: {pasta}"
+        return result
+
+    entries, result.map_count, result.falhas = read_all_maps(pasta, desde)
+    if result.map_count and not entries and result.falhas:
+        result.error = "nenhum mapa pôde ser lido; dados anteriores mantidos."
+        return result
+
+    emc_by_patrimonio = {
+        normalize_patrimonio(item.imobilizado): item
+        for item in EmcContractItem.query.filter(EmcContractItem.imobilizado != "").all()
+    }
+
+    DispatchItem.query.delete(synchronize_session=False)
+    now = datetime.utcnow()
+    for entry in entries:
+        emc_item = emc_by_patrimonio.get(normalize_patrimonio(entry.patrimonio))
+        if emc_item is None:
+            result.not_in_emc += 1
+        db.session.add(
+            DispatchItem(
+                patrimonio=entry.patrimonio,
+                numero_serie=emc_item.serial_key if emc_item else None,
+                numero_contrato=emc_item.numero_contrato if emc_item else None,
+                data_modificacao=entry.data_modificacao,
+                status=DispatchItem.STATUS_OK if emc_item else DispatchItem.STATUS_ERRO,
+                multiplos_patrimonios=entry.multiplos,
+                celula_original=entry.celula_original[:255],
+                descricao=entry.descricao[:255],
+                arquivo=entry.arquivo,
+                linha=entry.linha,
+                last_synced_at=now,
+            )
+        )
+
+    state = _get_or_create_sync_state("despachos")
+    state.last_synced_at = now
+    state.last_synced_by = performed_by
+    state.device_count = len(entries)
+
+    result.count = len(entries)
+    return result
+
+
 def sync_all(performed_by: str) -> SyncResult:
     result = SyncResult()
-    result.absolute_count, result.absolute_removed, result.absolute_error = sync_absolute(performed_by)
+    (
+        result.absolute_count,
+        result.absolute_inactive,
+        result.absolute_removed,
+        result.absolute_error,
+    ) = sync_absolute(performed_by)
     result.emc_count, result.emc_removed, result.emc_error = sync_emc(performed_by)
     db.session.commit()
     return result

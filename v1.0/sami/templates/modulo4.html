@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_macros.html" import absolute_count %}
 {% block title %}Módulo 4 — Windows 10{% endblock %}
 {% block content %}
 <h1>Módulo 4 — Máquinas com Windows 10</h1>
@@ -11,24 +13,28 @@
 {% if not absolute_configured %}
     <div class="hint-box">
         As credenciais do Absolute ainda não foram configuradas.
-        <a href="{{ url_for('settings.index') }}">Configure-as aqui</a> antes de atualizar os dados.
+        {% if current_user.is_admin %}
+            <a href="{{ url_for('settings.index') }}">Configure-as aqui</a> antes de atualizar os dados.
+        {% else %}
+            Peça a um administrador do SAMI para configurá-las antes de atualizar os dados.
+        {% endif %}
     </div>
 {% endif %}
 
 <div class="meta-row">
     <div class="meta-text">
         {% if sync_state and sync_state.last_synced_at %}
-            Última atualização: {{ sync_state.last_synced_at.strftime('%d/%m/%Y %H:%M') }} UTC
-            por {{ sync_state.last_synced_by }} — {{ sync_state.device_count }} dispositivo(s) no cache.
+            Última atualização: {{ sync_state.last_synced_at|brt }}
+            por {{ sync_state.last_synced_by }} — {{ absolute_count() }}.
         {% else %}
             Dados ainda não atualizados.
         {% endif %}
         {% if not can_sync and next_sync_at %}
-            <br>Próxima atualização disponível às {{ next_sync_at.strftime('%d/%m/%Y %H:%M') }} UTC
+            <br>Próxima atualização disponível às {{ next_sync_at|brt }}
             (intervalo mínimo de {{ min_sync_minutes }} min).
         {% endif %}
         {% if emc_sync_state and emc_sync_state.last_synced_at %}
-            <br>EMC (filiais): última atualização {{ emc_sync_state.last_synced_at.strftime('%d/%m/%Y %H:%M') }} UTC
+            <br>EMC (filiais): última atualização {{ emc_sync_state.last_synced_at|brt }}
             — {{ emc_sync_state.device_count }} item(ns) de contrato no cache.
         {% endif %}
     </div>
@@ -45,34 +51,13 @@
 {% if total_count %}
 <form method="get" action="{{ url_for('modulo4.index') }}" class="card" style="margin-bottom:14px;">
     <div class="form-grid">
-        <div class="form-field">
-            <label for="f_device_name">Filtrar por nome da máquina</label>
-            <input type="text" id="f_device_name" name="f_device_name" value="{{ filters.device_name }}">
-        </div>
-        <div class="form-field">
-            <label for="f_serial_number">Filtrar por número de série</label>
-            <input type="text" id="f_serial_number" name="f_serial_number" value="{{ filters.serial_number }}">
-        </div>
-        <div class="form-field">
-            <label for="f_current_username">Filtrar por usuário logado</label>
-            <input type="text" id="f_current_username" name="f_current_username" value="{{ filters.current_username }}">
-        </div>
-        <div class="form-field">
-            <label for="f_os_name">Filtrar por S.O.</label>
-            <input type="text" id="f_os_name" name="f_os_name" value="{{ filters.os_name }}">
-        </div>
-        <div class="form-field">
-            <label for="f_filial">Filtrar por filial</label>
-            <input type="text" id="f_filial" name="f_filial" value="{{ filters.filial }}">
-        </div>
-        <div class="form-field">
-            <label for="f_imobilizado">Filtrar por patrimônio</label>
-            <input type="text" id="f_imobilizado" name="f_imobilizado" value="{{ filters.imobilizado }}">
-        </div>
-        <div class="form-field">
-            <label for="f_last_action">Filtrar por última ação</label>
-            <input type="text" id="f_last_action" name="f_last_action" value="{{ filters.last_action }}">
-        </div>
+        {{ text_filter('device_name', 'Filtrar por nome da máquina', filters.device_name) }}
+        {{ text_filter('serial_number', 'Filtrar por número de série', filters.serial_number) }}
+        {{ text_filter('current_username', 'Filtrar por usuário logado', filters.current_username) }}
+        {{ choice_filter('os_name', 'Filtrar por S.O.', filter_options.os_name, filters.os_name) }}
+        {{ choice_filter('filial', 'Filtrar por filial', filter_options.filial, filters.filial) }}
+        {{ text_filter('imobilizado', 'Filtrar por patrimônio', filters.imobilizado) }}
+        {{ choice_filter('last_action', 'Filtrar por última ação', filter_options.last_action, filters.last_action) }}
     </div>
     <div class="btn-row">
         <button type="submit" class="btn btn-secondary">Filtrar</button>
@@ -114,7 +99,7 @@
                                   title="{{ audit.error_message or '' }}">
                                 {{ last_action_by_device.get(d.device_uid) }}
                             </span>
-                            <div class="meta-text" style="font-size:0.75rem;">{{ audit.created_at.strftime('%d/%m %H:%M') }}</div>
+                            <div class="meta-text" style="font-size:0.75rem;">{{ audit.created_at|brt('%d/%m %H:%M') }}</div>
                         {% else %}
                             <span class="badge badge-muted">—</span>
                         {% endif %}

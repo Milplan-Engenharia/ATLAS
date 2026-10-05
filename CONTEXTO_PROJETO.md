@@ -4,10 +4,12 @@
 > você (outra instância do Claude, em uma conversa nova) consiga continuar o trabalho no SAMI
 > sem precisar re-perguntar nada que já foi decidido, nem re-descobrir bugs que já foram
 > encontrados e corrigidos. Leia este arquivo inteiro antes de mexer em qualquer coisa.
-> Ele é complementar ao [`v1.0/README.md`](v1.0/README.md) (referência técnica, mais granular,
+> Ele é complementar ao [`v1.2/README.md`](v1.2/README.md) (referência técnica, mais granular,
 > atualizada a cada mudança) — este arquivo aqui conta a *história* e o *porquê*.
 >
-> Última atualização: 2026-09-29, depois do commit `cec60c5`.
+> Última atualização: 2026-10-03 — **v1.2**: interface refeita com o template AdminLTE 4
+> (seção 4.13). A versão oficial passou a ser a pasta `v1.2\`; `v1.0\` ficou como versão
+> anterior, ainda utilizável.
 
 ---
 
@@ -52,8 +54,11 @@ C:\Users\luis.kara\OneDrive - MILPLAN ENGENHARIA S.A\CET - 08 - TI\SAMI\   <- ra
 ├── Documentação\
 │   ├── Abertura de Projeto - SAMI.docx   # especificação original (conteúdo NÃO atualizado)
 │   └── Abertura de Projeto - SAMI.pdf
-└── v1.0\                        # a aplicação em si
-    ├── .claude\launch.json      # idem, paths relativos a v1.0/
+├── AdminLTE-4.10.0\             # template original baixado (só referência; fora do código)
+├── v1.0\                        # versão ANTERIOR (layout antigo) — mantida utilizável, com o
+│                                 #   próprio instance\ congelado no dia da troca (2026-10-03)
+└── v1.2\                        # versão OFICIAL atual (layout AdminLTE) — estrutura abaixo
+    ├── .claude\launch.json      # idem, paths relativos à pasta da versão
     ├── .gitignore
     ├── README.md                # referência técnica detalhada, mantida a cada mudança
     ├── requirements.txt
@@ -112,7 +117,11 @@ Esses arquivos existem para não duplicar lógica entre módulos — qualquer m�
 | `sami/emc_lookup.py` | Cruzamento Absolute↔EMC por número de série (últimos 8 dígitos) |
 | `sami/data_sync.py` | `sync_all()` — sincroniza Absolute + EMC nos caches locais, com poda |
 | `sami/block_actions.py` | `freeze_devices()` / `remove_freeze()` — chama a API + grava `audit_log` |
-| `sami/table_filters.py` | Filtro de texto por coluna via querystring (`?f_<coluna>=...`) |
+| `sami/table_filters.py` | Filtros por coluna via querystring (`?f_<coluna>=...`): texto ou opções (caixas de marcar) |
+| `sami/timezone.py` | Horário de Brasília: filtro Jinja `brt`, conversões UTC → Brasília, data de arquivo |
+| `sami/sync_ui.py` | Botão "Atualizar dados": intervalo mínimo entre sincronizações + mensagens de resultado |
+| `sami/catalog.py` | Catálogo de categorias (PC Lock, Rede, Telefonia) e módulos — menu, Início, rótulos do Registro |
+| `sami/mapas_movimentacao.py` | Leitura dos mapas de movimentação (.xls) — patrimônios da coluna C (Módulo 5 e script) |
 | `sami/db_migrations.py` | Migrações leves de schema (`ALTER TABLE`) |
 | `sami/security.py` | Cifra/decifra segredos (Fernet) |
 
@@ -244,6 +253,75 @@ Pedido explícito: só **Início · Módulos (dropdown) · Registro · Configura
   - **Importante**: só o nome de exibição mudou. Os identificadores internos (blueprint
     `modulo1`, `modulo4`, URLs `/modulo1/`, `/modulo4/`, valor `module` no `audit_log`)
     continuam os mesmos — não precisa (nem deve) trocar isso no código.
+  - **Substituído pela seção 4.10** (menu "Módulos" virou "Ferramentas").
+
+### 4.9 Script de despachos + Módulo 5 — Envio à Obra
+Pedido em duas etapas no mesmo dia (2026-09-29):
+
+1. **Script para o Power BI** (`v1.0/scripts/despachos_notebooks.py` + `.bat`): lê os mapas
+   de movimentação de equipamento da logística (`.xls` legado/BIFF, lidos com `xlrd`) na
+   biblioteca SharePoint `MAPA EQUIPAMENTOS SUP`, pega os patrimônios da coluna C dos mapas
+   com "Notebook" no nome modificados desde 01/2026, cruza com a EMC e gera
+   `exports/despachos_notebooks.csv`. Pedidos do usuário: série só com os **últimos 8
+   dígitos**; "Erro" quando o patrimônio não existe na EMC; data = data de modificação do
+   arquivo; preparado para Agendador de Tarefas (log em `logs/`, novas tentativas, código de
+   saída) — a tarefa agendada **não foi criada**, só o comando foi passado ao usuário.
+   Achado real nos mapas: células "compostas" são quase sempre `patrimônio / série`
+   (`195939 / PE0FLW90`, `154396 (HYG36V3)`), não dois patrimônios; a regra é "sequência só
+   de dígitos = patrimônio, com letras = série escrita à mão".
+2. **Módulo 5** — objetivo: máquina enviada à obra fica bloqueada até a TI da sede liberar.
+   Por pedido explícito ("manter o padrão"), os dados do CSV viraram tabela no `sami.db`
+   (`dispatch_items`), e o script passou a ser só um invólucro do mesmo sync do app
+   (`sync_emc` + `sync_despachos` + exportação). A tela abre num calendário (dia =
+   data de modificação do mapa); escolhido o dia, mesmas colunas/regras do Módulo 1.
+   Patrimônios do dia sem máquina bloqueável aparecem numa tabela separada com o motivo.
+   Validado com dados reais: 333 patrimônios de 158 mapas, 45 fora da EMC (quase todos
+   devolução); no dia mais cheio (20/08/2026) 20 de 22 patrimônios casaram com máquina
+   ativa no Absolute.
+
+### 4.10 Menu "Ferramentas" e tela Início por categorias
+"Módulos" virou **Ferramentas**, com categorias **PC Lock** (Módulos 1–5), **Rede** e
+**Telefonia** (as duas últimas sem módulos → "Em desenvolvimento"). Tudo sai de
+`sami/catalog.py` — menu, cartões da tela Início e `MODULE_LABELS` do Registro. A tela
+Início ganhou também o status da EMC e dos mapas de movimentação, cartões de categoria
+recolhíveis (estado por navegador, `localStorage`) e um botão **Atualizar dados** no cartão
+"Status das integrações" (Absolute + EMC + mapas, mesmo intervalo mínimo de 30 min).
+A lógica do botão (intervalo + mensagens) está em `sami/sync_ui.py`, usada pela tela Início
+e por todos os módulos (1, 4 e 5).
+
+### 4.11 Login obrigatório ao reabrir
+Reclamação do usuário: o SAMI "logava sozinho" ao ser reaberto. Causa: cookie de sessão sem
+expiração no servidor + `SECRET_KEY` fixa + navegador que restaura sessões/roda em segundo
+plano. Correção: sessão com expiração por inatividade (30 min, renovada a cada requisição),
+amarrada a um `BOOT_ID` por início do servidor, `Cache-Control: no-store`. Consequência
+conhecida: em desenvolvimento (`debug=True`), cada auto-reload pede login de novo.
+
+### 4.12 Filtros por opção
+Pedido: filtros com opções pré-definidas devem ser marcados, não digitados (ex.: Módulo no
+Registro). Filial, Última ação, S.O. (Módulo 4), Módulo/Ação/Status/Analista (Registro)
+viraram caixas de marcar com múltipla seleção; nome/série/usuário/patrimônio continuam
+texto. Armadilha corrigida junto: o link "Exportar CSV" do Registro usava
+`**request.args`, que perde parâmetros repetidos.
+
+### 4.13 v1.2 — interface AdminLTE 4 (2026-10-03)
+Pedido: testar o template AdminLTE 4.10 (pasta `AdminLTE-4.10.0\`) sem afetar o SAMI em uso.
+Feito primeiro como protótipo dentro da v1.0 (`v1.0\serve_prototipo.py`, porta 8081, banco de
+cópia em `v1.0\instance\prototipo\`, bloqueios desativados, templates em
+`v1.0\sami\templates_adminlte\`) e, aprovado, promovido a versão oficial na pasta `v1.2\`.
+- Não dava para só trocar o CSS: os templates antigos usam classes com os mesmos nomes do
+  Bootstrap (`btn`, `card`, `badge`...) com outro significado — todas as telas foram reescritas.
+- Tudo servido localmente (`sami/static/adminlte/`, incluindo Bootstrap JS, Bootstrap Icons,
+  OverlayScrollbars e a fonte, baixados do jsDelivr) — nenhuma dependência de CDN.
+- Pedidos do usuário incorporados: logo da Milplan no cabeçalho (colorido no tema claro,
+  texto branco no escuro — arquivos de `FIN - TI - Documentos\...\logos milplan`); card
+  "Operações nos últimos 30 dias" na tela Início (linhas do `audit_log`, sem legenda);
+  botão para recolher o calendário do Módulo 5; botões "Exportar CSV"/"Reimportar mapas"
+  com fonte e borda brancas no tema escuro (classe `btn-export`).
+- Código Python igual ao da v1.0, exceto `blueprints/dashboard.py` (contagem dos 30 dias).
+- Migração: `instance\` (sami.db + secret.key) e `.env` copiados da v1.0 no momento da troca;
+  venv novo com as mesmas versões de pacote da v1.0. A tarefa agendada "SAMI - Servidor web"
+  passa a apontar para `v1.2\`. A v1.0 continua rodável (`run.py`/`serve.py`), mas com o banco
+  congelado — nunca usar as duas para bloqueios reais ao mesmo tempo.
 
 ---
 
@@ -260,7 +338,8 @@ Todas as classes em `sami/models.py`. Resumo (nem todo campo está listado, só 
 | `emc_contract_branch` | De-para número de contrato EMC → nome da filial (mantido manualmente) |
 | `devices` | Cache local dos dispositivos do Absolute — device_uid (PK), esn, device_name, serial_number, current_username, agent_status, device_status, os_name, os_build, last_connected_at, last_synced_at |
 | `emc_contract_items` | Cache local dos itens de contrato da EMC — serie (PK), serial_key (últimos 8 dígitos), numero_contrato, imobilizado, modelo, valor, data_inicio, cnpj, last_synced_at |
-| `sync_state` | Data/hora da última sincronização por fonte ("absolute" / "emc") + contagem |
+| `sync_state` | Data/hora da última sincronização por fonte ("absolute" / "emc" / "despachos") + contagem |
+| `dispatch_items` | Patrimônios dos mapas de movimentação (Módulo 5) — patrimonio, numero_serie (8 últimos), numero_contrato, data_modificacao, status OK/Erro, arquivo, linha. **Regerada por inteiro** a cada sync |
 | `audit_log` | Log de bloqueio/desbloqueio — module, action ("freeze"/"remove-freeze"), device_uid, device_name, serial_number, performed_by, status ("success"/"failed"), absolute_request_uid, error_message, created_at |
 
 **Chave de conciliação entre Absolute e EMC**: número de série, considerando sempre os
@@ -336,6 +415,23 @@ série `651LYL3` não existe mais lá, mas aparecia no SAMI).
   corretamente (Módulo 4 caiu de 112 para 111 máquinas Windows 10 — uma das fantasmas era
   Win10).
 
+### 6.6 Contador de dispositivos maior que o painel do Absolute (846 x 837)
+Reportado pelo usuário em 2026-09-29: o painel oficial do Absolute mostrava 837 máquinas e o
+SAMI, 846. **Causa**: a API `/v3/reporting/devices` devolve também registros com
+`agentStatus = "D"` (agente desativado), que o painel não conta. As listagens já filtravam
+só agentes ativos (4.6), mas os **contadores** (tela Início, Módulos 1/4/5, mensagem do
+"Atualizar dados", `sync_state.device_count`) usavam o total do cache. Os 9 "D" eram:
+5 registros antigos de máquinas reinstaladas (mesmo número de série hoje ativo com outro
+registro — ex. `1NN74G3`: "PC01" de 10/2025 → "EMC127955") e 4 máquinas só com agente
+desativado. Nenhum tinha ação no `audit_log`.
+**Correção**: contadores exibem só ativos (= painel) — `Device.agent_status_counts()` +
+macro `absolute_count` em `templates/_macros.html`. Numa primeira versão os desativados
+apareciam à parte ("+9 com agente desativado"); o usuário pediu para **nunca** exibi-los,
+só os ativos — não reintroduzir; `sync_absolute` devolve ativos e desativados
+separados e grava em `sync_state.device_count` só os ativos. Os "D" continuam no cache
+(histórico). Os Módulos 1 e 4 passaram a usar `sami/sync_ui.py` (antes tinham cópias
+próprias da mensagem com o total errado).
+
 ---
 
 ## 7. Convenções e coisas para manter ao criar código novo (Módulo 2, 3, etc.)
@@ -359,6 +455,19 @@ nova que liste máquinas, **siga o padrão já estabelecido**:
 8. Nomenclatura de exibição usa o nome "bonito" do módulo (ex. "User Login"), mas
    identificadores internos (blueprint name, url_prefix, `module` no audit_log) usam
    `moduloN` — não misture os dois.
+9. Módulo novo entra em `sami/catalog.py` (categoria + `endpoint`) — menu, Início e
+   Registro se atualizam sozinhos. Não editar o menu à mão em `base.html`.
+10. Filtro de coluna com valores conhecidos vai em `CHOICE_COLUMNS` do blueprint, com
+    opções via `table_filters.choice_options()` e macro `choice_filter` de
+    `templates/_filters.html`; o getter devolve o valor bruto (não o rótulo).
+11. Helpers de listagem compartilhados: `emc_lookup.build_emc_columns_by_device`,
+    `block_actions.latest_audit_by_device` / `last_action_label` — não copiar de novo.
+12. Tabela nova é criada sozinha (`db.create_all()` roda em `create_app()`); coluna nova em
+    tabela existente continua exigindo `db_migrations.py`.
+13. **Fuso horário**: gravar em UTC (`datetime.utcnow()`), exibir/exportar em horário de
+    Brasília — `{{ dt|brt }}` nos templates, `sami/timezone.py::format_brasilia` no Python.
+    Pedido do usuário em 2026-09-29 ("todos os registros no horário de Brasília"); decidido
+    não converter o banco para não mexer nos dados reais já gravados em UTC.
 
 ---
 
@@ -396,7 +505,7 @@ nova que liste máquinas, **siga o padrão já estabelecido**:
 ## 9. Como rodar localmente (resumo — detalhes no README)
 
 ```bash
-cd "C:\Users\luis.kara\OneDrive - MILPLAN ENGENHARIA S.A\CET - 08 - TI\SAMI\v1.0"
+cd "C:\Users\luis.kara\OneDrive - MILPLAN ENGENHARIA S.A\CET - 08 - TI\SAMI\v1.2"
 venv\Scripts\python.exe run.py
 ```
 

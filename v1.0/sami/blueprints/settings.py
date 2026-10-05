@@ -6,13 +6,17 @@ from flask import Blueprint, Response, flash, redirect, render_template, request
 from flask_login import current_user, login_required
 
 from sami.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
+from sami.auth import require_admin
 from sami.emc_client import EmcApiError, EmcClient
 from sami.emc_lookup import build_emc_info_by_serial, normalize_serial_key
 from sami.extensions import db
 from sami.models import AbsoluteCredential, Device, EmcContractBranch, EmcCredential, ProtheusCredential
 from sami.security import decrypt_secret, encrypt_secret
+from sami.timezone import format_brasilia
 
 bp = Blueprint("settings", __name__, url_prefix="/configuracoes")
+# Credenciais e mapeamentos: só administradores (inclui o CSV de inconsistências).
+bp.before_request(require_admin)
 
 
 def _get_absolute_credential() -> AbsoluteCredential:
@@ -148,7 +152,7 @@ def inconsistencias_contratuais_csv():
                 d.serial_number,
                 d.device_name,
                 d.current_username,
-                d.last_connected_at.strftime("%Y-%m-%d %H:%M:%S") if d.last_connected_at else "",
+                format_brasilia(d.last_connected_at, "%Y-%m-%d %H:%M:%S"),
             ]
         )
 

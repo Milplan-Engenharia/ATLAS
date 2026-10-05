@@ -1,0 +1,86 @@
+{# Peças de interface compartilhadas pelas telas do protótipo AdminLTE. #}
+
+{% macro flash_messages() %}
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+            {% set icon = {'success': 'bi-check-circle-fill', 'danger': 'bi-x-octagon-fill',
+                           'warning': 'bi-exclamation-triangle-fill'}.get(category, 'bi-info-circle-fill') %}
+            <div class="alert alert-{{ category }} alert-dismissible d-flex align-items-start gap-2" role="alert">
+                <i class="bi {{ icon }}"></i>
+                <div>{{ message }}</div>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fechar"></button>
+            </div>
+        {% endfor %}
+    {% endwith %}
+{% endmacro %}
+
+{# Aviso de credenciais do Absolute ausentes (import "with context": usa current_user). #}
+{% macro absolute_hint(absolute_configured) %}
+    {% if not absolute_configured %}
+    <div class="callout callout-warning mb-3">
+        <h5 class="mb-1"><i class="bi bi-plug me-1"></i>Absolute não configurado</h5>
+        {% if current_user.is_admin %}
+            <a href="{{ url_for('settings.index') }}">Configure as credenciais</a> antes de atualizar os dados.
+        {% else %}
+            Peça a um administrador do SAMI para configurá-las antes de atualizar os dados.
+        {% endif %}
+    </div>
+    {% endif %}
+{% endmacro %}
+
+{# Caixa de indicador (info-box do AdminLTE). #}
+{% macro info_box(icon, color, label, value, note='') %}
+    <div class="info-box h-100 mb-0">
+        <span class="info-box-icon text-bg-{{ color }} shadow-sm"><i class="bi {{ icon }}"></i></span>
+        <div class="info-box-content">
+            <span class="info-box-text text-wrap">{{ label }}</span>
+            <span class="info-box-number">{{ value }}</span>
+            {% if note %}<span class="small text-secondary text-wrap">{{ note }}</span>{% endif %}
+        </div>
+    </div>
+{% endmacro %}
+
+{# Selo da última ação de bloqueio/desbloqueio de uma máquina. #}
+{% macro last_action(audit, label) %}
+    {% if audit %}
+        <span class="badge {{ 'text-bg-success' if audit.status == 'success' else 'text-bg-danger' }}"
+              title="{{ audit.error_message or '' }}">{{ label }}</span>
+        <div class="small text-secondary">{{ audit.created_at|brt('%d/%m %H:%M') }}</div>
+    {% else %}
+        <span class="text-secondary">—</span>
+    {% endif %}
+{% endmacro %}
+
+{# Card de filtros, recolhido quando nenhum filtro está aplicado.
+   Uso: {% call filter_card(url, clear_url, filters) %} ...campos... {% endcall %} #}
+{% macro filter_card(action, clear_url, filters, hidden={}, extra_active=0) %}
+    {% set active = filters.values()|select|list|length + extra_active %}
+    <form method="get" action="{{ action }}" class="card card-outline card-secondary mb-3 {{ '' if active else 'collapsed-card' }}">
+        {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+        <div class="card-header">
+            <h3 class="card-title"><i class="bi bi-funnel me-1"></i>Filtros
+                {% if active %}<span class="badge text-bg-primary ms-1">{{ active }} ativo(s)</span>{% endif %}
+            </h3>
+            <div class="card-tools">
+                <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar filtros">
+                    <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                    <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+                </button>
+            </div>
+        </div>
+        <div class="card-body">
+            <div class="row g-3">{{ caller() }}</div>
+        </div>
+        <div class="card-footer"><div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search me-1"></i>Filtrar</button>
+            <a href="{{ clear_url }}" class="btn btn-outline-secondary btn-sm">Limpar filtros</a>
+        </div></div>
+    </form>
+{% endmacro %}
+
+{# Mensagem de lista vazia. #}
+{% macro empty_state(icon, text) %}
+    <div class="card"><div class="card-body text-center text-secondary py-5">
+        <i class="bi {{ icon }} fs-1 d-block mb-2"></i>{{ text }}
+    </div></div>
+{% endmacro %}

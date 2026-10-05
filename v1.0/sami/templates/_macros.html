@@ -1,0 +1,8 @@
+{# Macros de exibição compartilhadas entre telas. #}
+
+{# Contador de dispositivos do Absolute, igual ao painel oficial: só agentes ativos.
+   Registros com agente desativado que a API também devolve ficam no cache (histórico),
+   mas não são exibidos nem contados em nenhuma tela (Device.agent_status_counts). #}
+{% macro absolute_count() -%}
+    {{ absolute_device_counts().active }} dispositivo(s) com agente ativo
+{%- endmacro %}

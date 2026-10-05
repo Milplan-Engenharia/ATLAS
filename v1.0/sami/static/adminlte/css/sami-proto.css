@@ -1,0 +1,72 @@
+/* Ajustes do SAMI por cima do AdminLTE 4 (protótipo). */
+body { font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+
+.brand-link .brand-mark {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 33px; height: 33px; border-radius: 50%;
+    background: var(--bs-primary); color: #fff; font-weight: 700; font-size: .95rem;
+    margin-left: .2rem; margin-right: .5rem;
+}
+
+.proto-ribbon { font-size: .75rem; letter-spacing: .03em; }
+
+/* Tabelas largas: cabeçalho fixo na rolagem e texto compacto. */
+.table-sami { font-size: .9rem; }
+.table-sami thead th { position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+.table-scroll { max-height: 65vh; overflow: auto; }
+.table-sami td .small { line-height: 1.1; }
+
+/* Filtro por opções: lista rolável dentro do dropdown. */
+.choice-filter .dropdown-menu { max-height: 280px; overflow-y: auto; min-width: 100%; }
+.choice-filter .dropdown-toggle { text-align: left; }
+
+/* Barra de ações das listagens fica visível ao rolar. */
+.action-bar { position: sticky; bottom: 0; z-index: 2; }
+
+/* Calendário do Módulo 5. */
+.calendar { table-layout: fixed; margin-bottom: 0; }
+.calendar th { text-align: center; font-weight: 600; font-size: .8rem; text-transform: uppercase; color: var(--bs-secondary-color); }
+.calendar td { height: 64px; padding: 0 !important; vertical-align: top; }
+.calendar td > a, .calendar td > span.cal-cell {
+    display: flex; flex-direction: column; justify-content: space-between;
+    height: 100%; padding: .35rem .5rem; text-decoration: none; color: inherit;
+}
+.calendar td.outside { opacity: .4; }
+.calendar td.has-dispatch > a { background: var(--bs-primary-bg-subtle); }
+.calendar td.has-dispatch > a:hover { background: var(--bs-primary-border-subtle); }
+.calendar td.selected > a { background: var(--bs-primary); color: #fff; }
+.calendar td.today .cal-day { font-weight: 700; text-decoration: underline; }
+.calendar .cal-count { align-self: flex-end; }
+
+/* Logo da Milplan no cabeçalho: versão colorida no tema claro, texto branco no escuro. */
+.header-logo img { height: 34px; width: auto; }
+.header-logo .logo-dark { display: none; }
+[data-bs-theme="dark"] .header-logo .logo-light { display: none; }
+[data-bs-theme="dark"] .header-logo .logo-dark { display: inline; }
+
+/* "Exportar CSV" e "Reimportar mapas": fonte e borda brancas (destaque sobre o fundo escuro).
+   No tema claro, branco sumiria no fundo; lá ficam com a cor do texto. */
+.btn-export {
+    --bs-btn-color: var(--bs-body-color);
+    --bs-btn-border-color: var(--bs-body-color);
+    --bs-btn-hover-color: var(--bs-body-bg);
+    --bs-btn-hover-bg: var(--bs-body-color);
+    --bs-btn-hover-border-color: var(--bs-body-color);
+    --bs-btn-active-color: var(--bs-body-bg);
+    --bs-btn-active-bg: var(--bs-body-color);
+    --bs-btn-active-border-color: var(--bs-body-color);
+}
+[data-bs-theme="dark"] .btn-export {
+    --bs-btn-color: #fff;
+    --bs-btn-border-color: #fff;
+    --bs-btn-hover-color: #212529;
+    --bs-btn-hover-bg: #fff;
+    --bs-btn-hover-border-color: #fff;
+    --bs-btn-active-color: #212529;
+    --bs-btn-active-bg: #fff;
+    --bs-btn-active-border-color: #fff;
+}
+
+/* Módulo 5: calendário recolhido → lista de máquinas ocupa a largura toda. */
+.m5-layout.calendar-hidden .m5-calendar-col { display: none; }
+.m5-layout.calendar-hidden .m5-list-col { flex: 0 0 auto; width: 100%; }

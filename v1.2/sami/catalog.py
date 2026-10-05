@@ -36,7 +36,7 @@ class ToolCategory:
 TOOL_CATEGORIES: tuple[ToolCategory, ...] = (
     ToolCategory(
         id="pc_lock",
-        label="PC Lock",
+        label="Bloqueio",
         description="Auditoria e bloqueio remoto de notebooks e desktops via Absolute.",
         modules=(
             ToolModule(
