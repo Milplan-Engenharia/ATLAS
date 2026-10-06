@@ -111,15 +111,22 @@
                             <button type="submit" class="btn btn-{{ color }}"><i class="bi bi-plus-lg me-1"></i>Adicionar</button>
                         </div>
                     </form>
+                    {% if rules %}
+                    <div class="input-group input-group-sm mt-2">
+                        <span class="input-group-text"><i class="bi bi-search"></i></span>
+                        <input type="search" class="form-control" placeholder="Pesquisar na {{ title|lower }}..."
+                               autocomplete="off" data-sw-search="sw-table-{{ list_type }}" aria-label="Pesquisar na {{ title|lower }}">
+                    </div>
+                    {% endif %}
                 </div>
                 <div class="card-body p-0 table-scroll" style="max-height: 360px;">
                     {% if rules %}
-                    <table class="table table-sm table-hover align-middle mb-0">
+                    <table class="table table-sm table-hover align-middle mb-0" id="sw-table-{{ list_type }}">
                         <thead class="table-light"><tr><th class="ps-3">Software</th><th>Instalados que casam</th><th>Adicionado</th><th></th></tr></thead>
                         <tbody>
                             {% for r in rules %}
                             {% set matches = matches_by_rule.get(r.id, []) %}
-                            <tr>
+                            <tr data-sw-text="{{ (r.name ~ ' ' ~ matches|join(' '))|lower }}">
                                 <td class="ps-3 fw-semibold">{{ r.name }}</td>
                                 <td>
                                     {% if matches %}
@@ -138,6 +145,9 @@
                                 </td>
                             </tr>
                             {% endfor %}
+                            <tr class="d-none" data-sw-empty>
+                                <td colspan="4" class="ps-3 small text-secondary">Nenhum software encontrado.</td>
+                            </tr>
                         </tbody>
                     </table>
                     {% else %}
@@ -309,6 +319,22 @@ document.addEventListener("DOMContentLoaded", function () {
         if (paneBtn) bootstrap.Tab.getOrCreateInstance(paneBtn).show();
         setTimeout(function () { anchor.scrollIntoView(); }, 200);
     }
+    // Pesquisa nas listas de softwares (blacklist/whitelist): filtra pelo nome da regra
+    // e pelos nomes instalados que casam com ela.
+    document.querySelectorAll("[data-sw-search]").forEach(function (input) {
+        var table = document.getElementById(input.dataset.swSearch);
+        if (!table) return;
+        input.addEventListener("input", function () {
+            var term = input.value.trim().toLowerCase();
+            var visible = 0;
+            table.querySelectorAll("tbody tr[data-sw-text]").forEach(function (tr) {
+                var show = !term || tr.dataset.swText.indexOf(term) !== -1;
+                tr.classList.toggle("d-none", !show);
+                if (show) visible++;
+            });
+            table.querySelector("tr[data-sw-empty]").classList.toggle("d-none", visible > 0);
+        });
+    });
     document.querySelectorAll('[data-bs-toggle="tab"]').forEach(function (btn) {
         btn.addEventListener("shown.bs.tab", function () {
             try { sessionStorage.setItem(KEY, btn.dataset.bsTarget); } catch (e) {}
