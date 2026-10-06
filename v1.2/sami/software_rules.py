@@ -87,7 +87,7 @@ def rule_conflict(list_type: str, name: str, rules) -> str | None:
     return None
 
 
-def add_rule(list_type: str, name: str, performed_by: str, origin: str) -> SoftwareRule:
+def add_rule(list_type: str, name: str, performed_by: str, origin: str, reverts_log_id: int | None = None) -> SoftwareRule:
     """Cadastra a regra e grava o log (sem commit). Validar antes com rule_conflict."""
     rule = SoftwareRule(list_type=list_type, name=name, created_by=performed_by)
     db.session.add(rule)
@@ -98,12 +98,13 @@ def add_rule(list_type: str, name: str, performed_by: str, origin: str) -> Softw
             name=name,
             origin=origin,
             performed_by=performed_by,
+            reverts_log_id=reverts_log_id,
         )
     )
     return rule
 
 
-def remove_rule(rule: SoftwareRule, performed_by: str, origin: str) -> None:
+def remove_rule(rule: SoftwareRule, performed_by: str, origin: str, reverts_log_id: int | None = None) -> None:
     """Remove a regra e grava o log (sem commit)."""
     db.session.add(
         SoftwareRuleLog(
@@ -112,6 +113,7 @@ def remove_rule(rule: SoftwareRule, performed_by: str, origin: str) -> None:
             name=rule.name,
             origin=origin,
             performed_by=performed_by,
+            reverts_log_id=reverts_log_id,
         )
     )
     db.session.delete(rule)

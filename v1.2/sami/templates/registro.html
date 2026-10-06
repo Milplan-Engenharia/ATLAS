@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_filters.html" import text_filter, choice_filter %}
-{% from "_ui.html" import filter_card, empty_state, registro_tabs %}
+{% from "_ui.html" import filter_card, empty_state, registro_tabs, undo_notes with context %}
 {% block title %}Registro{% endblock %}
 {% block page_subtitle %}
 <p class="text-secondary mb-0 small">Histórico de bloqueios e desbloqueios realizados pelo SAMI, em todos os módulos (log de auditoria).</p>
@@ -57,6 +57,7 @@
                     <th>Patrimônio</th>
                     <th>Analista</th>
                     <th>Status</th>
+                    {% if current_user.is_admin %}<th class="text-end pe-3">Desfazer</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -67,6 +68,7 @@
                     <td>
                         {% if log.action == 'freeze' %}<i class="bi bi-lock-fill text-danger me-1"></i>{% else %}<i class="bi bi-unlock text-success me-1"></i>{% endif %}
                         {{ action_labels.get(log.action, log.action) }}
+                        {{ undo_notes(log) }}
                     </td>
                     <td class="fw-semibold">{{ log.device_name or '(sem nome)' }}</td>
                     <td><code class="text-body">{{ log.serial_number or '—' }}</code></td>
@@ -80,6 +82,19 @@
                             {{ status_labels.get(log.status, log.status) }}
                         </span>
                     </td>
+                    {% if current_user.is_admin %}
+                    <td class="text-end pe-3">
+                        {% if log.id in undoable_ids %}
+                        <form method="post" action="{{ url_for('registro.confirmar_desfazer', log_id=log.id) }}" class="d-inline">
+                            <input type="hidden" name="voltar" value="{{ request.full_path }}">
+                            <button type="submit" class="btn btn-outline-secondary btn-sm"
+                                    title="{{ 'Desbloquear' if log.action == 'freeze' else 'Bloquear' }} a máquina de novo (pede confirmação)">
+                                <i class="bi bi-arrow-counterclockwise"></i>
+                            </button>
+                        </form>
+                        {% endif %}
+                    </td>
+                    {% endif %}
                 </tr>
                 {% endfor %}
             </tbody>

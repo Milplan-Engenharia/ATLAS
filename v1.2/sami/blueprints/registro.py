@@ -2,12 +2,20 @@ import csv
 import io
 from datetime import datetime, timedelta
 
-from flask import Blueprint, Response, render_template, request
-from flask_login import login_required
+from flask import Blueprint, Response, flash, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
 
+from sami.block_actions import freeze_devices, latest_success_by_device, remove_freeze
 from sami.catalog import MODULE_LABELS
-from sami.emc_lookup import branch_names, build_emc_info_by_serial, get_emc_info_for_serial
+from sami.emc_lookup import (
+    branch_names,
+    build_emc_columns_by_device,
+    build_emc_info_by_serial,
+    get_emc_info_for_serial,
+)
+from sami.extensions import db
 from sami.models import AuditLog, Device, SoftwareRule, SoftwareRuleLog, User
+from sami.software_rules import LIST_LABELS, add_rule, normalize_name, remove_rule, rule_conflict
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 from sami.timezone import brasilia_day_start_utc, format_brasilia
 
@@ -74,6 +82,74 @@ def _apply_date_filters(logs, date_from: str, date_to: str):
         except ValueError:
             pass
     return logs
+
+
+# ---------------------------------------------------------------------------
+# Desfazer (só administradores): executa a ação inversa e grava um registro NOVO
+# apontando para o original (`reverts_log_id`) — o registro original nunca é apagado.
+# Só a ação mais recente de cada alvo (máquina / software) pode ser desfeita: desfazer
+# uma ação antiga passaria por cima do que foi feito depois.
+# ---------------------------------------------------------------------------
+
+
+def _undo_markers(log_model, logs):
+    """Marcações da tabela: ({id do registro desfeito: data em que foi desfeito},
+    {id do registro que desfaz: data do registro original})."""
+    ids = [log.id for log in logs]
+    undone_at = {}
+    for row in log_model.query.filter(log_model.reverts_log_id.in_(ids)).all():
+        # AuditLog tem status (o desfazer pode ter falhado no Absolute); SoftwareRuleLog não.
+        if getattr(row, "status", "success") == "success":
+            undone_at.setdefault(row.reverts_log_id, row.created_at)
+    original_ids = {log.reverts_log_id for log in logs if log.reverts_log_id}
+    originals = log_model.query.filter(log_model.id.in_(original_ids)).all() if original_ids else []
+    original_at = {o.id: o.created_at for o in originals}
+    reverts_at = {log.id: original_at.get(log.reverts_log_id) for log in logs if log.reverts_log_id}
+    return undone_at, reverts_at
+
+
+def _back_url(default_endpoint: str) -> str:
+    """Volta para a tela do Registro com os mesmos filtros (só caminhos do próprio Registro)."""
+    back = request.form.get("voltar", "")
+    if back.startswith("/registro") and "//" not in back:
+        return back
+    return url_for(default_endpoint)
+
+
+def _admin_denied(back_url: str):
+    if current_user.is_admin:
+        return None
+    flash("Só administradores do SAMI podem desfazer ações.", "danger")
+    return redirect(back_url)
+
+
+def _audit_undo_problem(log) -> str | None:
+    if log is None:
+        return "registro não encontrado"
+    if log.status != "success":
+        return "a ação deste registro falhou, não há o que desfazer"
+    latest = latest_success_by_device([log.device_uid]).get(log.device_uid)
+    if latest is None or latest.id != log.id:
+        return "há uma ação mais recente para esta máquina; só a última pode ser desfeita"
+    return None
+
+
+def _latest_software_log_by_name() -> dict:
+    """Última alteração de cada software (pelo nome normalizado, em qualquer lista)."""
+    logs = SoftwareRuleLog.query.order_by(SoftwareRuleLog.created_at.desc(), SoftwareRuleLog.id.desc()).all()
+    latest = {}
+    for log in logs:
+        latest.setdefault(normalize_name(log.name), log)
+    return latest
+
+
+def _software_undo_problem(log) -> str | None:
+    if log is None:
+        return "registro não encontrado"
+    latest = _latest_software_log_by_name().get(normalize_name(log.name))
+    if latest is None or latest.id != log.id:
+        return "há uma alteração mais recente para este software; só a última pode ser desfeita"
+    return None
 
 
 def _filtered_logs():
@@ -147,8 +223,17 @@ def index():
         filter_options,
     ) = _filtered_logs()
 
+    undone_at, reverts_at = _undo_markers(AuditLog, logs)
+    undoable_ids = set()
+    if current_user.is_admin and logs:
+        latest = latest_success_by_device({log.device_uid for log in logs})
+        undoable_ids = {log.id for log in latest.values()}
+
     return render_template(
         "registro.html",
+        undone_at=undone_at,
+        reverts_at=reverts_at,
+        undoable_ids=undoable_ids,
         logs=logs,
         total_count=total_count,
         username_by_log=username_by_log,
@@ -186,6 +271,8 @@ def exportar_csv():
             "performed_by",
             "absolute_request_uid",
             "error_message",
+            "registro_id",
+            "desfaz_registro_id",
         ]
     )
     for log in logs:
@@ -203,6 +290,8 @@ def exportar_csv():
                 log.performed_by,
                 log.absolute_request_uid,
                 log.error_message,
+                log.id,
+                log.reverts_log_id,
             ]
         )
 
@@ -211,6 +300,71 @@ def exportar_csv():
         mimetype="text/csv",
         headers={"Content-Disposition": "attachment; filename=sami_registro.csv"},
     )
+
+
+@bp.route("/<int:log_id>/desfazer/confirmar", methods=["POST"])
+@login_required
+def confirmar_desfazer(log_id):
+    """Desfazer um bloqueio/desbloqueio também passa pela tela de confirmação
+    obrigatória (regra do SAMI: nenhuma máquina muda de estado sem confirmação)."""
+    back_url = _back_url("registro.index")
+    denied = _admin_denied(back_url)
+    if denied:
+        return denied
+
+    log = db.session.get(AuditLog, log_id)
+    problem = _audit_undo_problem(log)
+    device = db.session.get(Device, log.device_uid) if log else None
+    if not problem and device is None:
+        problem = "a máquina não está mais no cache do Absolute"
+    if problem:
+        flash(f"Não foi possível desfazer: {problem}.", "warning")
+        return redirect(back_url)
+
+    filial_by_device, imobilizado_by_device = build_emc_columns_by_device([device])
+    undo_freeze = log.action == "freeze"
+    return render_template(
+        "confirmar_acao.html",
+        acao="desbloqueio" if undo_freeze else "bloqueio",
+        aviso=(
+            f"Desfazendo o {ACTION_LABELS.get(log.action, log.action).lower()} feito por {log.performed_by} "
+            f"em {format_brasilia(log.created_at, '%d/%m/%Y %H:%M')} ({MODULE_LABELS.get(log.module, log.module)}). "
+            "O registro original é mantido e um novo registro será gravado."
+        ),
+        devices=[device],
+        filial_by_device=filial_by_device,
+        imobilizado_by_device=imobilizado_by_device,
+        mostrar_mensagem=not undo_freeze,
+        form_action=url_for("registro.desfazer", log_id=log.id),
+        voltar_url=back_url,
+        hidden_fields={"voltar": back_url},
+    )
+
+
+@bp.route("/<int:log_id>/desfazer", methods=["POST"])
+@login_required
+def desfazer(log_id):
+    back_url = _back_url("registro.index")
+    denied = _admin_denied(back_url)
+    if denied:
+        return denied
+
+    log = db.session.get(AuditLog, log_id)
+    problem = _audit_undo_problem(log)
+    if problem:
+        flash(f"Não foi possível desfazer: {problem}.", "warning")
+        return redirect(back_url)
+
+    # Mesmo módulo do registro original, para a "Última ação" do módulo refletir o desfazer.
+    if log.action == "freeze":
+        success, notice = remove_freeze(log.module, [log.device_uid], current_user.username, reverts_log_id=log.id)
+    else:
+        message = request.form.get("message", "").strip()
+        success, notice = freeze_devices(
+            log.module, [log.device_uid], message, current_user.username, reverts_log_id=log.id
+        )
+    flash(f"Desfazer: {notice}", "success" if success else "danger")
+    return redirect(back_url)
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +376,7 @@ SOFTWARE_LIST_LABELS = {SoftwareRule.BLACKLIST: "Blacklist", SoftwareRule.WHITEL
 SOFTWARE_ORIGIN_LABELS = {
     SoftwareRuleLog.ORIGIN_MODULO6: MODULE_LABELS.get("modulo6", "Módulo 6"),
     SoftwareRuleLog.ORIGIN_SETTINGS: "Configurações",
+    SoftwareRuleLog.ORIGIN_REGISTRO: "Registro (desfazer)",
 }
 SOFTWARE_FILTER_COLUMNS = ["name", "list_type", "action", "origin", "performed_by"]
 SOFTWARE_CHOICE_COLUMNS = ("list_type", "action", "origin", "performed_by")
@@ -252,8 +407,15 @@ def _filtered_software_logs():
 @login_required
 def softwares():
     logs, total_count, filters, date_from, date_to, filter_options = _filtered_software_logs()
+    undone_at, reverts_at = _undo_markers(SoftwareRuleLog, logs)
+    undoable_ids = set()
+    if current_user.is_admin and logs:
+        undoable_ids = {log.id for log in _latest_software_log_by_name().values()}
     return render_template(
         "registro_softwares.html",
+        undone_at=undone_at,
+        reverts_at=reverts_at,
+        undoable_ids=undoable_ids,
         logs=logs,
         total_count=total_count,
         filters=filters,
@@ -267,6 +429,49 @@ def softwares():
     )
 
 
+@bp.route("/softwares/<int:log_id>/desfazer", methods=["POST"])
+@login_required
+def desfazer_software(log_id):
+    back_url = _back_url("registro.softwares")
+    denied = _admin_denied(back_url)
+    if denied:
+        return denied
+
+    log = db.session.get(SoftwareRuleLog, log_id)
+    problem = _software_undo_problem(log)
+    if problem:
+        flash(f"Não foi possível desfazer: {problem}.", "warning")
+        return redirect(back_url)
+
+    label = LIST_LABELS.get(log.list_type, log.list_type)
+    origin = SoftwareRuleLog.ORIGIN_REGISTRO
+    if log.action == SoftwareRuleLog.ACTION_ADD:
+        rule = next(
+            (
+                r
+                for r in SoftwareRule.query.filter_by(list_type=log.list_type).all()
+                if normalize_name(r.name) == normalize_name(log.name)
+            ),
+            None,
+        )
+        if rule is None:
+            flash(f"Não foi possível desfazer: \"{log.name}\" já não está na {label}.", "warning")
+            return redirect(back_url)
+        remove_rule(rule, current_user.username, origin, reverts_log_id=log.id)
+        notice = f"\"{log.name}\" removido da {label}."
+    else:
+        conflict = rule_conflict(log.list_type, log.name, SoftwareRule.query.all())
+        if conflict:
+            flash(f"Não foi possível desfazer: \"{log.name}\" {conflict}.", "warning")
+            return redirect(back_url)
+        add_rule(log.list_type, log.name, current_user.username, origin, reverts_log_id=log.id)
+        notice = f"\"{log.name}\" adicionado de volta à {label}."
+
+    db.session.commit()
+    flash(f"Desfazer: {notice}", "success")
+    return redirect(back_url)
+
+
 @bp.route("/softwares/exportar.csv")
 @login_required
 def exportar_softwares_csv():
@@ -274,7 +479,9 @@ def exportar_softwares_csv():
 
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
-    writer.writerow(["data_hora_brasilia", "acao", "lista", "software", "origem", "performed_by"])
+    writer.writerow(
+        ["data_hora_brasilia", "acao", "lista", "software", "origem", "performed_by", "registro_id", "desfaz_registro_id"]
+    )
     for log in logs:
         writer.writerow(
             [
@@ -284,6 +491,8 @@ def exportar_softwares_csv():
                 log.name,
                 SOFTWARE_ORIGIN_LABELS.get(log.origin, log.origin),
                 log.performed_by,
+                log.id,
+                log.reverts_log_id,
             ]
         )
 

@@ -19,6 +19,8 @@ _COLUMNS = [
     ("users", "updated_at", "DATETIME"),
     ("users", "updated_by", "VARCHAR(80)"),
     ("users", "is_admin", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("audit_log", "reverts_log_id", "INTEGER"),
+    ("software_rule_log", "reverts_log_id", "INTEGER"),
 ]
 
 

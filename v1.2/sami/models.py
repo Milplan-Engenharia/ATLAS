@@ -276,14 +276,18 @@ class SoftwareRuleLog(db.Model):
     ACTION_REMOVE = "remove"
     ORIGIN_MODULO6 = "modulo6"
     ORIGIN_SETTINGS = "configuracoes"
+    ORIGIN_REGISTRO = "registro"  # "Desfazer" na tela Registro
 
     id = db.Column(db.Integer, primary_key=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
     action = db.Column(db.String(10), nullable=False)  # "add" | "remove"
     list_type = db.Column(db.String(20), nullable=False)  # SoftwareRule.BLACKLIST | WHITELIST
     name = db.Column(db.String(255), nullable=False)
-    origin = db.Column(db.String(20), nullable=False)  # "modulo6" | "configuracoes"
+    origin = db.Column(db.String(20), nullable=False)  # "modulo6" | "configuracoes" | "registro"
     performed_by = db.Column(db.String(80), nullable=False)
+    # Preenchido quando esta linha desfaz outra (tela Registro > Desfazer). O registro
+    # original nunca é apagado nem alterado: o "desfeito" é derivado desta referência.
+    reverts_log_id = db.Column(db.Integer, nullable=True, index=True)
 
 
 class AuditLog(db.Model):
@@ -302,3 +306,5 @@ class AuditLog(db.Model):
     status = db.Column(db.String(20), nullable=False)  # "success" | "failed"
     absolute_request_uid = db.Column(db.String(64), nullable=True)
     error_message = db.Column(db.Text, nullable=True)
+    # Preenchido quando esta linha desfaz outra (tela Registro > Desfazer) — ver SoftwareRuleLog.
+    reverts_log_id = db.Column(db.Integer, nullable=True, index=True)

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_filters.html" import text_filter, choice_filter %}
-{% from "_ui.html" import filter_card, empty_state, registro_tabs %}
+{% from "_ui.html" import filter_card, empty_state, registro_tabs, undo_notes with context %}
 {% block title %}Registro{% endblock %}
 {% block page_subtitle %}
 <p class="text-secondary mb-0 small">Histórico de alterações da blacklist e da whitelist de softwares (Módulo 6 e Configurações).</p>
@@ -49,6 +49,7 @@
                     <th>Software</th>
                     <th>Origem</th>
                     <th>Analista</th>
+                    {% if current_user.is_admin %}<th class="text-end pe-3">Desfazer</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -58,6 +59,7 @@
                     <td>
                         {% if log.action == 'add' %}<i class="bi bi-plus-circle text-primary me-1"></i>{% else %}<i class="bi bi-dash-circle text-secondary me-1"></i>{% endif %}
                         {{ action_labels.get(log.action, log.action) }}
+                        {{ undo_notes(log) }}
                     </td>
                     <td>
                         <span class="badge {{ 'text-bg-danger' if log.list_type == 'blacklist' else 'text-bg-success' }}">
@@ -67,6 +69,22 @@
                     <td class="fw-semibold">{{ log.name }}</td>
                     <td class="small">{{ origin_labels.get(log.origin, log.origin) }}</td>
                     <td>{{ log.performed_by }}</td>
+                    {% if current_user.is_admin %}
+                    <td class="text-end pe-3">
+                        {% if log.id in undoable_ids %}
+                        {% set desfazer_msg = ('Remover "' ~ log.name ~ '" da ' if log.action == 'add' else 'Adicionar "' ~ log.name ~ '" de volta à ')
+                                              ~ list_labels.get(log.list_type, log.list_type) ~ '? O registro original é mantido.' %}
+                        <form method="post" action="{{ url_for('registro.desfazer_software', log_id=log.id) }}" class="d-inline"
+                              onsubmit="return confirm({{ desfazer_msg|tojson|forceescape }});">
+                            <input type="hidden" name="voltar" value="{{ request.full_path }}">
+                            <button type="submit" class="btn btn-outline-secondary btn-sm"
+                                    title="{{ 'Remover da lista' if log.action == 'add' else 'Adicionar de volta à lista' }}">
+                                <i class="bi bi-arrow-counterclockwise"></i>
+                            </button>
+                        </form>
+                        {% endif %}
+                    </td>
+                    {% endif %}
                 </tr>
                 {% endfor %}
             </tbody>

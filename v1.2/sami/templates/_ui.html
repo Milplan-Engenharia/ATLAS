@@ -51,6 +51,18 @@
     {% endif %}
 {% endmacro %}
 
+{# Marcações de "Desfazer" na tela Registro (import "with context": usa undone_at e
+   reverts_at da rota). O registro original nunca é apagado — só ganha o selo "Desfeito". #}
+{% macro undo_notes(log) %}
+    {% if log.id in undone_at %}
+        <span class="badge text-bg-secondary ms-1" title="Desfeito em {{ undone_at[log.id]|brt('%d/%m/%Y %H:%M') }}">Desfeito</span>
+    {% endif %}
+    {% if log.id in reverts_at %}
+        <div class="small text-secondary"><i class="bi bi-arrow-counterclockwise me-1"></i>desfaz o registro
+            {%- if reverts_at[log.id] %} de {{ reverts_at[log.id]|brt('%d/%m/%Y %H:%M') }}{% endif %}</div>
+    {% endif %}
+{% endmacro %}
+
 {# Card de filtros, recolhido quando nenhum filtro está aplicado.
    Uso: {% call filter_card(url, clear_url, filters) %} ...campos... {% endcall %} #}
 {% macro filter_card(action, clear_url, filters, hidden={}, extra_active=0) %}

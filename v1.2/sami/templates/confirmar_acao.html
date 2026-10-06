@@ -6,6 +6,11 @@
     <h5 class="mb-1"><i class="bi bi-shield-exclamation me-1"></i>Confirmação obrigatória</h5>
     Regra inegociável do SAMI: nenhuma máquina é bloqueada ou desbloqueada sem esta confirmação explícita.
 </div>
+{% if aviso %}
+<div class="callout callout-info mb-3">
+    <i class="bi bi-arrow-counterclockwise me-1"></i>{{ aviso }}
+</div>
+{% endif %}
 
 <div class="card mb-3">
     <div class="card-header">
