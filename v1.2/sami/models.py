@@ -191,6 +191,19 @@ class UnlockRequest(db.Model):
     def termo_links(self) -> list[str]:
         return [url for url in (self.termo_urls or "").splitlines() if url]
 
+    @property
+    def item_link(self) -> str | None:
+        """Link que abre a resposta no SharePoint (com o termo anexado).
+
+        O `webUrl` que o Graph devolve para itens de lista é ".../Lists/<lista>/<id>_.000" —
+        um caminho interno que, aberto no navegador, baixa um arquivo vazio. Solicitações
+        gravadas assim são convertidas aqui para o formulário de exibição do item."""
+        url = self.sp_item_url
+        if url and url.endswith("_.000"):
+            base, _, last = url.rpartition("/")
+            return f"{base}/DispForm.aspx?ID={last[: -len('_.000')]}"
+        return url
+
 
 class UnlockRequestLog(db.Model):
     """Toda movimentação das solicitações de desbloqueio (tela Registro > Solicitações).

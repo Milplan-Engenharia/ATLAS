@@ -220,7 +220,7 @@ def process_requests() -> ProcessResult:
         has_attachment, links = _termo_from_item(item, fields, config)
         request = UnlockRequest(
             sp_item_id=item_id,
-            sp_item_url=item.get("webUrl"),
+            sp_item_url=_item_form_url(config, item_id, item.get("webUrl")),
             termo_urls="\n".join(links) or None,
             has_attachment=has_attachment,
             submitted_at=submitted_at,
@@ -272,6 +272,14 @@ def reblock(request: UnlockRequest, message: str, reason: str, performed_by: str
         _log(request, UnlockRequestLog.EVENT_REBLOCKED, performed_by, request.reason)
         db.session.commit()
     return ok, notice
+
+
+def _item_form_url(config: SharePointConfig, item_id: str, web_url: str | None) -> str | None:
+    """Formulário de exibição do item (mostra os campos e o termo anexado, para abrir ou
+    baixar). O `webUrl` do Graph (".../<id>_.000") não serve: baixa um arquivo vazio."""
+    if config.list_web_url:
+        return f"{config.list_web_url.rstrip('/')}/DispForm.aspx?ID={item_id}"
+    return web_url
 
 
 def _parse_graph_datetime(value: str | None):
