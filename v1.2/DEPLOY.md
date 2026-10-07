@@ -434,6 +434,8 @@ Depois de validar o servidor:
 - [ ] Módulo 5 mostra os despachos do mês; **Reimportar mapas** lê as planilhas
 - [ ] Tela Registro mostra o histórico migrado
 - [ ] Tarefa "SAMI - Despachos notebooks" executa com código 0 (ver log) e o Power BI lê o CSV
+- [ ] `scripts\liberar_atualizacao.bat` libera o botão "Atualizar dados" antes dos 30 min
+      (registro em `logs\liberar_atualizacao.log`)
 - [ ] Tarefa "SAMI - Softwares" executa com código 0 (`logs\sync_softwares.log`); para rodar
       fora do horário: `Start-ScheduledTask "SAMI - Softwares"`
 - [ ] Backup gerou um arquivo em `\\fileserver\backup\SAMI`

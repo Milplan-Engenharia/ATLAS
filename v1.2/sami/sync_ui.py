@@ -19,6 +19,9 @@ def sync_blocked_until() -> datetime | None:
     """Data/hora (UTC) em que o próximo "Atualizar dados" fica liberado, ou None se já pode."""
     sync_state = SyncState.query.filter_by(source="absolute").first()
     if sync_state and sync_state.last_synced_at:
+        # Liberação forçada (scripts/liberar_atualizacao.py) depois da última atualização.
+        if sync_state.unblocked_at and sync_state.unblocked_at >= sync_state.last_synced_at:
+            return None
         min_interval = timedelta(minutes=current_app.config["MIN_SYNC_INTERVAL_MINUTES"])
         if datetime.utcnow() - sync_state.last_synced_at < min_interval:
             return sync_state.last_synced_at + min_interval

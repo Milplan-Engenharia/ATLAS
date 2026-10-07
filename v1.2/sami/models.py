@@ -144,6 +144,10 @@ class SyncState(db.Model):
     last_synced_at = db.Column(db.DateTime, nullable=True)
     last_synced_by = db.Column(db.String(80), nullable=True)
     device_count = db.Column(db.Integer, default=0)
+    # Liberação forçada do intervalo mínimo do "Atualizar dados" (scripts/liberar_atualizacao.py):
+    # se for posterior ao last_synced_at, o botão fica liberado até a próxima atualização.
+    unblocked_at = db.Column(db.DateTime, nullable=True)
+    unblocked_by = db.Column(db.String(80), nullable=True)
 
 
 class Device(db.Model):

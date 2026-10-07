@@ -35,6 +35,8 @@ _COLUMNS = [
     ("devices", "geo_longitude", "FLOAT"),
     ("devices", "geo_accuracy_m", "INTEGER"),
     ("devices", "geo_updated_at", "DATETIME"),
+    ("sync_state", "unblocked_at", "DATETIME"),
+    ("sync_state", "unblocked_by", "VARCHAR(80)"),
 ]
 
 
