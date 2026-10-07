@@ -98,6 +98,132 @@ class EmcCredential(db.Model):
         return bool(self.cnpj and self.api_key_encrypted)
 
 
+class SharePointConfig(db.Model):
+    """Acesso à lista do SharePoint com as solicitações de desbloqueio (formulário das
+    filiais) — Configurações > SharePoint. Linha única (id=1).
+
+    Login por aplicativo do Microsoft Entra ID (client credentials, Microsoft Graph), com
+    permissão de leitura só no site da lista (Sites.Selected). O client secret fica cifrado.
+    As colunas do formulário são apontadas pelo nome interno da coluna na lista.
+    """
+
+    __tablename__ = "sharepoint_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    tenant_id = db.Column(db.String(64), nullable=False, default="")
+    client_id = db.Column(db.String(64), nullable=False, default="")
+    client_secret_encrypted = db.Column(db.Text, nullable=False, default="")
+    secret_expires_at = db.Column(db.Date, nullable=True)
+    site_url = db.Column(db.String(500), nullable=False, default="")
+    site_id = db.Column(db.String(255), nullable=True)  # resolvido a partir de site_url
+    list_id = db.Column(db.String(64), nullable=True)
+    list_name = db.Column(db.String(255), nullable=True)
+    list_web_url = db.Column(db.String(1000), nullable=True)
+    col_patrimonio = db.Column(db.String(255), nullable=True)
+    col_serie = db.Column(db.String(255), nullable=True)
+    col_termo = db.Column(db.String(255), nullable=True)  # opcional: anexo fica no item
+    # Só respostas enviadas a partir desta data (UTC) são processadas — evita desbloquear
+    # testes/respostas antigas ao ligar a função.
+    process_since = db.Column(db.DateTime, nullable=True)
+    require_attachment = db.Column(db.Boolean, nullable=False, default=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    last_checked_at = db.Column(db.DateTime, nullable=True)
+    last_error = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.tenant_id and self.client_id and self.client_secret_encrypted)
+
+    def is_ready(self) -> bool:
+        """Credenciais + lista + colunas obrigatórias apontadas."""
+        return bool(self.is_configured() and self.site_id and self.list_id and self.col_patrimonio and self.col_serie)
+
+
+class UnlockRequest(db.Model):
+    """Solicitação de desbloqueio enviada pelo formulário das filiais (um item da lista
+    do SharePoint). O SAMI confere patrimônio x número de série, desbloqueia e deixa a
+    solicitação "Aguardando aprovação" até um analista validar o termo anexado.
+
+    O termo de responsabilidade não é guardado: só o link para o item no SharePoint.
+    """
+
+    __tablename__ = "unlock_requests"
+
+    STATUS_PENDING = "aguardando_aprovacao"  # desbloqueada, termo ainda não validado
+    STATUS_APPROVED = "aprovada"  # termo validado pelo analista
+    STATUS_REBLOCKED = "rebloqueada"  # termo inválido: máquina bloqueada de novo
+    STATUS_REJECTED = "recusada"  # dados não conferem: não foi desbloqueada
+    STATUS_ERROR = "erro"  # dados ok, mas o desbloqueio falhou no Absolute (nova tentativa)
+    STATUS_LABELS = {
+        STATUS_PENDING: "Aguardando aprovação",
+        STATUS_APPROVED: "Aprovada",
+        STATUS_REBLOCKED: "Rebloqueada",
+        STATUS_REJECTED: "Recusada",
+        STATUS_ERROR: "Erro no desbloqueio",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    sp_item_id = db.Column(db.String(64), unique=True, nullable=False)  # id do item na lista
+    sp_item_url = db.Column(db.String(1000), nullable=True)  # abre o item (e o termo anexado)
+    termo_urls = db.Column(db.Text, nullable=True)  # links extraídos da coluna do termo, um por linha
+    has_attachment = db.Column(db.Boolean, nullable=False, default=False)
+    submitted_at = db.Column(db.DateTime, nullable=True, index=True)  # envio do formulário (UTC)
+    submitted_by = db.Column(db.String(255), nullable=True)  # e-mail/nome de quem enviou
+    patrimonio = db.Column(db.String(50), nullable=True)
+    serie = db.Column(db.String(100), nullable=True)
+    device_uid = db.Column(db.String(64), nullable=True, index=True)
+    device_name = db.Column(db.String(255), nullable=True)
+    serial_number = db.Column(db.String(255), nullable=True)  # da máquina no Absolute
+    status = db.Column(db.String(30), nullable=False, index=True)
+    reason = db.Column(db.Text, nullable=True)  # motivo da recusa/erro/rebloqueio
+    attempts = db.Column(db.Integer, nullable=False, default=0)  # tentativas de desbloqueio
+    processed_at = db.Column(db.DateTime, nullable=True)
+    unlocked_at = db.Column(db.DateTime, nullable=True)
+    decided_at = db.Column(db.DateTime, nullable=True)  # aprovação ou rebloqueio
+    decided_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def termo_links(self) -> list[str]:
+        return [url for url in (self.termo_urls or "").splitlines() if url]
+
+
+class UnlockRequestLog(db.Model):
+    """Toda movimentação das solicitações de desbloqueio (tela Registro > Solicitações).
+    Os bloqueios/desbloqueios em si também ficam no AuditLog (aba de bloqueios)."""
+
+    __tablename__ = "unlock_request_log"
+
+    EVENT_UNLOCKED = "desbloqueada"
+    EVENT_REJECTED = "recusada"
+    EVENT_ERROR = "erro"
+    EVENT_APPROVED = "aprovada"
+    EVENT_REBLOCKED = "rebloqueada"
+    EVENT_LABELS = {
+        EVENT_UNLOCKED: "Desbloqueada pelo formulário",
+        EVENT_REJECTED: "Recusada (dados não conferem)",
+        EVENT_ERROR: "Falha ao desbloquear",
+        EVENT_APPROVED: "Termo aprovado",
+        EVENT_REBLOCKED: "Rebloqueada (termo inválido)",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    request_id = db.Column(db.Integer, nullable=False, index=True)
+    event = db.Column(db.String(20), nullable=False)
+    patrimonio = db.Column(db.String(50), nullable=True)
+    serie = db.Column(db.String(100), nullable=True)
+    device_uid = db.Column(db.String(64), nullable=True)
+    device_name = db.Column(db.String(255), nullable=True)
+    submitted_by = db.Column(db.String(255), nullable=True)
+    performed_by = db.Column(db.String(255), nullable=False)
+    details = db.Column(db.Text, nullable=True)
+
+
 class EmcContractBranch(db.Model):
     """Mapeamento entre número de contrato EMC e a filial correspondente no SAMI.
 

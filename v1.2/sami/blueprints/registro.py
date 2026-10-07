@@ -14,7 +14,7 @@ from sami.emc_lookup import (
     get_emc_info_for_serial,
 )
 from sami.extensions import db
-from sami.models import AuditLog, Device, SoftwareRule, SoftwareRuleLog, User
+from sami.models import AuditLog, Device, SoftwareRule, SoftwareRuleLog, UnlockRequestLog, User
 from sami.software_rules import LIST_LABELS, add_rule, normalize_name, remove_rule, rule_conflict
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 from sami.timezone import brasilia_day_start_utc, format_brasilia
@@ -500,4 +500,75 @@ def exportar_softwares_csv():
         buffer.getvalue(),
         mimetype="text/csv",
         headers={"Content-Disposition": "attachment; filename=sami_registro_listas_softwares.csv"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Solicitações de desbloqueio (formulário das filiais): log separado, em /registro/solicitacoes.
+# ---------------------------------------------------------------------------
+
+REQUEST_FILTER_COLUMNS = ["event", "patrimonio", "serie", "device_name", "submitted_by", "performed_by"]
+REQUEST_CHOICE_COLUMNS = ("event",)
+
+
+def _filtered_request_logs():
+    logs = UnlockRequestLog.query.order_by(UnlockRequestLog.created_at.desc(), UnlockRequestLog.id.desc()).limit(MAX_ROWS).all()
+    total_count = len(logs)
+    filters = read_filters_from_args(REQUEST_FILTER_COLUMNS, REQUEST_CHOICE_COLUMNS)
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+    filter_options = {"event": choice_options(UnlockRequestLog.EVENT_LABELS, UnlockRequestLog.EVENT_LABELS)}
+    getters = {col: (lambda log, col=col: getattr(log, col)) for col in REQUEST_FILTER_COLUMNS}
+    logs = apply_filters(logs, filters, getters)
+    logs = _apply_date_filters(logs, date_from, date_to)
+    return logs, total_count, filters, date_from, date_to, filter_options
+
+
+@bp.route("/solicitacoes")
+@login_required
+def solicitacoes():
+    logs, total_count, filters, date_from, date_to, filter_options = _filtered_request_logs()
+    return render_template(
+        "registro_solicitacoes.html",
+        logs=logs,
+        total_count=total_count,
+        filters=filters,
+        filter_options=filter_options,
+        date_from=date_from,
+        date_to=date_to,
+        event_labels=UnlockRequestLog.EVENT_LABELS,
+        max_rows=MAX_ROWS,
+    )
+
+
+@bp.route("/solicitacoes/exportar.csv")
+@login_required
+def exportar_solicitacoes_csv():
+    logs, *_ = _filtered_request_logs()
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";")
+    writer.writerow(
+        ["data_hora_brasilia", "evento", "solicitacao", "patrimonio", "numero_serie", "maquina", "enviada_por",
+         "responsavel", "detalhes"]
+    )
+    for log in logs:
+        writer.writerow(
+            [
+                format_brasilia(log.created_at, "%Y-%m-%d %H:%M:%S"),
+                UnlockRequestLog.EVENT_LABELS.get(log.event, log.event),
+                log.request_id,
+                log.patrimonio,
+                log.serie,
+                log.device_name,
+                log.submitted_by,
+                log.performed_by,
+                log.details,
+            ]
+        )
+
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=sami_registro_solicitacoes.csv"},
     )

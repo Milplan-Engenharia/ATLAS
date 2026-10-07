@@ -65,9 +65,10 @@ O instalador: copia o código para `C:\SAMI`; cria o venv e instala as dependên
 registra o serviço `SAMI` no NSSM (início automático, reinício em caso de queda, log rotativo
 em `logs\servico.log`); concede "Fazer logon como serviço" à conta; restringe as permissões
 de `C:\SAMI`; cria a regra de firewall e as tarefas "SAMI - Despachos notebooks" (de hora em
-hora), "SAMI - Backup" (diário, 02:00, em `C:\SAMI\backups`, 30 cópias) e "SAMI - Softwares"
+hora), "SAMI - Backup" (diário, 02:00, em `C:\SAMI\backups`, 30 cópias), "SAMI - Softwares"
 (diário, 03:00: inventário de softwares do Absolute, que não roda mais no "Atualizar dados"
-das telas); inicia o serviço e confere se `/login` responde.
+das telas) e "SAMI - Solicitacoes" (a cada 5 min: lê o formulário de desbloqueio das filiais
+no SharePoint, se ativado em Configurações); inicia o serviço e confere se `/login` responde.
 
 Principais parâmetros (lista completa: `Get-Help .\installer\install.ps1 -Full`):
 
@@ -81,6 +82,7 @@ Principais parâmetros (lista completa: `Get-Help .\installer\install.ps1 -Full`
 | `-ImportInstance` | — | Pasta com `sami.db` e `secret.key` da instalação atual (passo 6A) |
 | `-DespachosIntervalHours` | `1` | Intervalo da tarefa dos mapas; `0` não cria |
 | `-SoftwaresAt` | `03:00` | Horário diário da tarefa do inventário de softwares; `0` remove |
+| `-SolicitacoesIntervalMinutes` | `5` | Intervalo da leitura do formulário de desbloqueio; `0` remove |
 | `-BackupDir` | `C:\SAMI\backups` | Destino do backup diário (ex. `\\fileserver\backup\SAMI`) |
 
 Sem `-ServiceAccount`, o serviço roda com a conta virtual `NT SERVICE\SAMI` e as tarefas como
@@ -436,6 +438,8 @@ Depois de validar o servidor:
 - [ ] Tarefa "SAMI - Despachos notebooks" executa com código 0 (ver log) e o Power BI lê o CSV
 - [ ] `scripts\liberar_atualizacao.bat` libera o botão "Atualizar dados" antes dos 30 min
       (registro em `logs\liberar_atualizacao.log`)
+- [ ] Configurações → SharePoint: **Testar conexão** lê a lista; uma resposta de teste do
+      formulário aparece em Geral → pendentes (ou recusada, com o motivo) em até 5 min
 - [ ] Tarefa "SAMI - Softwares" executa com código 0 (`logs\sync_softwares.log`); para rodar
       fora do horário: `Start-ScheduledTask "SAMI - Softwares"`
 - [ ] Backup gerou um arquivo em `\\fileserver\backup\SAMI`

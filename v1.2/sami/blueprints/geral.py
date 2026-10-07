@@ -5,6 +5,10 @@ para o bloqueio/desbloqueio avulso de qualquer máquina, com a mesma seleção, 
 confirmação e audit_log dos outros módulos. Cada linha expande para mostrar os detalhes
 que o Absolute informa (último IP, última localização, processador e memória), gravados
 no cache `devices` pelo mesmo "Atualizar dados" (`data_sync.sync_absolute`).
+
+Também é a tela oficial das solicitações de desbloqueio enviadas pelo formulário das
+filiais (`sami/unlock_requests.py`): seção "Pendentes de aprovação" no topo e uma chave
+que troca a lista de dispositivos pela lista de todas as solicitações (`?visao=solicitacoes`).
 """
 import csv
 import io
@@ -21,10 +25,11 @@ from sami.block_actions import (
 )
 from sami.emc_lookup import branch_names, build_emc_columns_by_device
 from sami.extensions import db
-from sami.models import AbsoluteCredential, Device, SyncState
+from sami.models import AbsoluteCredential, Device, SyncState, UnlockRequest
 from sami.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 from sami.timezone import format_brasilia
+from sami.unlock_requests import approve, get_config, pending_requests, process_requests, reblock
 
 bp = Blueprint("geral", __name__, url_prefix="/geral")
 
@@ -42,18 +47,76 @@ FILTER_COLUMNS = [
 ]
 CHOICE_COLUMNS = ("os_name", "filial", "last_action")
 
+VISAO_DISPOSITIVOS = "dispositivos"
+VISAO_SOLICITACOES = "solicitacoes"
+
+# Filtros da visão "solicitações via formulário".
+REQUEST_FILTER_COLUMNS = ["patrimonio", "serie", "device_name", "submitted_by", "status"]
+REQUEST_CHOICE_COLUMNS = ("status",)
+
+
+def _visao() -> str:
+    return VISAO_SOLICITACOES if request.args.get("visao") == VISAO_SOLICITACOES else VISAO_DISPOSITIVOS
+
 
 def _devices():
     # Só considera máquinas com o agente ativo no Absolute (Device.active_query).
     return Device.active_query().order_by(Device.device_name.asc()).all()
 
 
+def _requests_listing():
+    """Todas as solicitações do formulário (mais recentes primeiro), com os filtros."""
+    requests_ = UnlockRequest.query.order_by(UnlockRequest.submitted_at.desc(), UnlockRequest.id.desc()).all()
+    filters = read_filters_from_args(REQUEST_FILTER_COLUMNS, REQUEST_CHOICE_COLUMNS)
+    getters = {
+        "patrimonio": lambda r: r.patrimonio,
+        "serie": lambda r: r.serie,
+        "device_name": lambda r: r.device_name,
+        "submitted_by": lambda r: r.submitted_by,
+        "status": lambda r: r.status_label,
+    }
+    options = {"status": [(label, label) for label in UnlockRequest.STATUS_LABELS.values()]}
+    return requests_, apply_filters(requests_, filters, getters), filters, options
+
+
+def _switch_url(visao: str) -> str:
+    return url_for("geral.index", visao=VISAO_SOLICITACOES) if visao == VISAO_SOLICITACOES else url_for("geral.index")
+
+
 @bp.route("/")
 @login_required
 def index():
+    visao = _visao()
     absolute_cred = db.session.get(AbsoluteCredential, 1)
     sync_state = SyncState.query.filter_by(source="absolute").first()
     emc_sync_state = SyncState.query.filter_by(source="emc").first()
+    common = {
+        "visao": visao,
+        "pending": pending_requests(),
+        "sp_config": get_config(),
+        "switch_url_on": _switch_url(VISAO_SOLICITACOES),
+        "switch_url_off": _switch_url(VISAO_DISPOSITIVOS),
+        "absolute_configured": bool(absolute_cred and absolute_cred.is_configured()),
+        "sync_state": sync_state,
+        "emc_sync_state": emc_sync_state,
+    }
+
+    if visao == VISAO_SOLICITACOES:
+        all_requests, shown, filters, filter_options = _requests_listing()
+        next_sync_at = sync_blocked_until()
+        return render_template(
+            "geral.html",
+            **common,
+            requests_all=all_requests,
+            requests_shown=shown,
+            filters=filters,
+            filter_options=filter_options,
+            devices=[],
+            total_count=0,
+            can_sync=next_sync_at is None,
+            next_sync_at=next_sync_at,
+            min_sync_minutes=current_app.config["MIN_SYNC_INTERVAL_MINUTES"],
+        )
 
     devices = _devices()
     latest_audit = latest_audit_by_device(MODULE_ID)
@@ -84,6 +147,7 @@ def index():
 
     return render_template(
         "geral.html",
+        **common,
         devices=devices,
         total_count=total_count,
         filters=filters,
@@ -92,9 +156,6 @@ def index():
         last_action_by_device=last_action_by_device,
         filial_by_device=filial_by_device,
         imobilizado_by_device=imobilizado_by_device,
-        absolute_configured=bool(absolute_cred and absolute_cred.is_configured()),
-        sync_state=sync_state,
-        emc_sync_state=emc_sync_state,
         can_sync=next_sync_at is None,
         next_sync_at=next_sync_at,
         min_sync_minutes=current_app.config["MIN_SYNC_INTERVAL_MINUTES"],
@@ -181,6 +242,94 @@ def desbloquear():
     success, notice = remove_freeze(MODULE_ID, device_uids, current_user.username)
     flash(notice, "success" if success else "danger")
     return redirect(url_for("geral.index"))
+
+
+# ---------------------------------------------------------------------------
+# Solicitações de desbloqueio pelo formulário (sami/unlock_requests.py)
+# ---------------------------------------------------------------------------
+
+
+def _back_to(visao: str | None):
+    """Volta para a visão de onde a ação partiu, já na seção de pendências."""
+    base = url_for("geral.index", visao=VISAO_SOLICITACOES) if visao == VISAO_SOLICITACOES else url_for("geral.index")
+    return redirect(base + "#pendentes")
+
+
+@bp.route("/solicitacoes/buscar", methods=["POST"])
+@login_required
+def buscar_solicitacoes():
+    """Lê a lista do SharePoint agora (a tarefa agendada faz o mesmo a cada poucos minutos)."""
+    result = process_requests()
+    if result.error:
+        flash(f"Solicitações: {result.error}", "danger" if get_config().enabled else "warning")
+    else:
+        flash(
+            f"Solicitações: {result.read} resposta(s) lida(s) — {result.unlocked} desbloqueada(s), "
+            f"{result.rejected} recusada(s), {result.errors} com erro no desbloqueio.",
+            "success" if not result.errors else "warning",
+        )
+    return _back_to(request.form.get("visao"))
+
+
+def _pending_request_or_none(request_id: int):
+    req = db.session.get(UnlockRequest, request_id)
+    if req is None or req.status != UnlockRequest.STATUS_PENDING or not req.device_uid:
+        flash("Solicitação não encontrada ou que não está mais aguardando aprovação.", "warning")
+        return None
+    return req
+
+
+@bp.route("/solicitacoes/<int:request_id>/aprovar", methods=["POST"])
+@login_required
+def aprovar_solicitacao(request_id):
+    req = _pending_request_or_none(request_id)
+    if req is not None:
+        approve(req, current_user.username)
+        flash(f"Termo de {req.device_name or req.patrimonio} aprovado. A máquina continua liberada.", "success")
+    return _back_to(request.form.get("visao"))
+
+
+@bp.route("/solicitacoes/<int:request_id>/confirmar-rebloqueio", methods=["POST"])
+@login_required
+def confirmar_rebloqueio(request_id):
+    """Termo inválido: bloquear de novo — sempre pela tela de confirmação."""
+    req = _pending_request_or_none(request_id)
+    if req is None:
+        return _back_to(request.form.get("visao"))
+    devices = Device.query.filter_by(device_uid=req.device_uid).all()
+    filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
+    return render_template(
+        "confirmar_acao.html",
+        acao="bloqueio",
+        devices=devices,
+        filial_by_device=filial_by_device,
+        imobilizado_by_device=imobilizado_by_device,
+        mostrar_mensagem=True,
+        mostrar_motivo=True,
+        aviso=(
+            f"Solicitação enviada por {req.submitted_by or 'filial'} para o patrimônio {req.patrimonio} "
+            f"(série {req.serie}). A máquina volta a ser bloqueada e a solicitação fica como \"Rebloqueada\" "
+            "até chegar um novo formulário com o termo correto."
+        ),
+        form_action=url_for("geral.rebloquear_solicitacao", request_id=req.id),
+        voltar_url=url_for("geral.index") + "#pendentes",
+        hidden_fields={"visao": request.form.get("visao", "")},
+    )
+
+
+@bp.route("/solicitacoes/<int:request_id>/rebloquear", methods=["POST"])
+@login_required
+def rebloquear_solicitacao(request_id):
+    req = _pending_request_or_none(request_id)
+    if req is not None:
+        ok, notice = reblock(
+            req,
+            request.form.get("message", "").strip(),
+            request.form.get("motivo", "").strip(),
+            current_user.username,
+        )
+        flash(notice, "success" if ok else "danger")
+    return _back_to(request.form.get("visao"))
 
 
 @bp.route("/exportar.csv")

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import info_box %}
+{% from "_solicitacoes.html" import pending_table with context %}
 {% block title %}Início{% endblock %}
 {% block page_subtitle %}<p class="text-secondary mb-0 small">Visão geral do SAMI — Sistema de Auditoria de Máquinas e Infraestrutura.</p>{% endblock %}
 {% block page_actions %}
@@ -30,26 +31,51 @@
 </div>
 {% endif %}
 
-<div class="row g-3 mb-3">
-    <div class="col-12 col-sm-6 col-xl-3">
-        {{ info_box('bi-laptop', 'primary', 'Dispositivos com agente ativo (Absolute)',
+{# Indicadores sempre numa linha só (telas estreitas: rolagem lateral — .kpi-row em sami.css). #}
+<div class="row g-3 mb-3 kpi-row">
+    <div class="col">
+        {{ info_box('bi-laptop', 'primary', 'Dispositivos ativos',
                     absolute_device_counts().active if absolute_sync and absolute_sync.last_synced_at else '—') }}
     </div>
-    <div class="col-12 col-sm-6 col-xl-3">
+    <div class="col">
+        <a href="{{ url_for('geral.index') }}#pendentes" class="text-reset text-decoration-none d-block h-100"
+           title="Abrir as solicitações pendentes (Dispositivos > Geral)">
+            {{ info_box('bi-hourglass-split', 'danger' if pending_analises else 'secondary', 'Análises pendentes', pending_analises) }}
+        </a>
+    </div>
+    <div class="col">
         {{ info_box('bi-file-earmark-text', 'info', 'Itens de contrato (EMC)',
                     emc_sync.device_count if emc_sync and emc_sync.last_synced_at else '—') }}
     </div>
-    <div class="col-12 col-sm-6 col-xl-3">
-        {{ info_box('bi-truck', 'warning', 'Patrimônios nos mapas de movimentação',
+    <div class="col">
+        {{ info_box('bi-truck', 'warning', 'Patrimônios nos mapas',
                     despachos_sync.device_count if despachos_sync and despachos_sync.last_synced_at else '—') }}
     </div>
-    <div class="col-12 col-sm-6 col-xl-3">
-                <a href="{{ url_for('registro.index') }}" class="text-reset text-decoration-none d-block h-100"
+    <div class="col">
+        <a href="{{ url_for('registro.index') }}" class="text-reset text-decoration-none d-block h-100"
            title="Abrir o Registro">
-            {{ info_box('bi-clock-history', 'success', 'Operações nos últimos 30 dias', operacoes_30_dias) }}
+            {{ info_box('bi-clock-history', 'success', 'Operações em 30 dias', operacoes_30_dias) }}
         </a>
     </div>
 </div>
+
+{# Acesso rápido às solicitações de desbloqueio pendentes (formulário das filiais). #}
+{% if pending %}
+<div class="card card-outline card-warning mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-hourglass-split me-1"></i>Solicitações de desbloqueio pendentes
+            <span class="badge text-bg-warning ms-1">{{ pending|length }}</span>
+        </h3>
+        <div class="card-tools">
+            <a href="{{ url_for('geral.index') }}#pendentes" class="btn btn-warning btn-sm">Validar termos <i class="bi bi-arrow-right"></i></a>
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">{{ pending_table(pending, actions=False, limit=5) }}</div>
+    {% if pending|length > 5 %}
+    <div class="card-footer small text-secondary">Mostrando as 5 mais antigas de {{ pending|length }}.</div>
+    {% endif %}
+</div>
+{% endif %}
 
 <div class="row g-3">
     <div class="col-12 col-xl-7">

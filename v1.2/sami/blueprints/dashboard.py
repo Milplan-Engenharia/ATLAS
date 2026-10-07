@@ -6,6 +6,7 @@ from flask import Blueprint, current_app, redirect, render_template, url_for
 from sami.models import AbsoluteCredential, AuditLog, EmcCredential, ProtheusCredential, SyncState
 from sami.extensions import db
 from sami.sync_ui import flash_sync_wait, run_sync_all, run_sync_despachos, sync_blocked_until
+from sami.unlock_requests import pending_count, pending_requests
 
 bp = Blueprint("dashboard", __name__)
 
@@ -32,6 +33,9 @@ def index():
         # Card "Operações nos últimos 30 dias": linhas do log de auditoria (uma por máquina
         # por ação). created_at é gravado em UTC, então o corte também é em UTC.
         operacoes_30_dias=AuditLog.query.filter(AuditLog.created_at >= datetime.utcnow() - timedelta(days=30)).count(),
+        # Solicitações de desbloqueio pelo formulário aguardando a validação do termo.
+        pending=pending_requests(),
+        pending_analises=pending_count(),
     )
 
 

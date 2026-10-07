@@ -69,6 +69,12 @@ body { font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Robot
 .m5-layout.calendar-hidden .m5-calendar-col { display: none; }
 .m5-layout.calendar-hidden .m5-list-col { flex: 0 0 auto; width: 100%; }
 
+/* Linha de indicadores (info-box) sempre numa linha só: os cards dividem a largura e, em
+   telas estreitas, a linha rola para o lado em vez de quebrar. */
+.kpi-row { flex-wrap: nowrap; overflow-x: auto; }
+.kpi-row > .col { min-width: 13rem; }
+.kpi-row .info-box-text { white-space: nowrap !important; overflow: hidden; text-overflow: ellipsis; }
+
 /* Menu lateral: módulos de uma categoria aberta ficam recuados, com uma linha-guia à
    esquerda, para se distinguirem das categorias (Dispositivos, Rede...). */
 .sidebar-menu .nav-treeview {

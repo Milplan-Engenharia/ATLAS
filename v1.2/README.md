@@ -160,6 +160,50 @@ processador (modelo, núcleos, threads, frequência) e memória RAM. Esses dados
 `totalPhysicalRamBytes` e `geoData`, gravados em colunas novas de `devices`). Filtro extra
 por IP; CSV com todos os detalhes.
 
+### Solicitações de desbloqueio pelo formulário das filiais
+
+Os analistas das obras/filiais não acessam o SAMI: eles preenchem um formulário (Microsoft
+Lists/Forms) que grava a resposta numa lista do SharePoint — Número de Patrimônio, Número de
+Série e o termo de responsabilidade assinado (anexo). O SAMI lê essa lista pelo Microsoft
+Graph (`sami/sharepoint_client.py`, somente leitura) e processa cada resposta nova
+(`sami/unlock_requests.py`):
+
+1. **Confere os dados** — o patrimônio existe nos contratos da EMC; o número de série
+   informado é o da EMC para esse patrimônio (últimos 8 dígitos); há máquina com agente
+   ativo no Absolute com essa série; o termo foi anexado (opcional em Configurações).
+   Qualquer divergência: solicitação **Recusada**, nada é desbloqueado.
+2. **Desbloqueia** (remove-freeze, com `audit_log` `module="geral"`, analista "Formulário
+   (e-mail de quem enviou)") e a solicitação fica **Aguardando aprovação**.
+3. **Um analista valida o termo** na seção "Pendentes de aprovação" da tela Geral (atalho e
+   card "Análises pendentes" na tela Início): **Termo OK** aprova; **Bloquear novamente**
+   passa pela tela de confirmação (mensagem + motivo) e deixa a solicitação **Rebloqueada**,
+   aguardando um novo formulário. Falhas do Absolute ao desbloquear são tentadas de novo
+   até 5 vezes ("Erro no desbloqueio").
+
+O termo **não é guardado** no SAMI: a tela mostra o link para a resposta no SharePoint (o
+anexo fica no item da lista) ou, se a coluna do termo for apontada e tiver links, para o
+arquivo. Tabelas: `unlock_requests` (uma linha por item da lista, chave `sp_item_id`) e
+`unlock_request_log` (Registro → aba **Solicitações de desbloqueio**, com CSV).
+
+A chave **Exibir desbloqueios por formulário** da tela Geral troca a lista de dispositivos
+pela lista de todas as solicitações (filtros por patrimônio, série, máquina, quem enviou e
+situação).
+
+**Leitura da lista**: tarefa agendada **"SAMI - Solicitacoes"** (a cada 5 min, criada pelo
+instalador; `-SolicitacoesIntervalMinutes`) rodando `scripts/processar_solicitacoes.py`
+(log em `logs/processar_solicitacoes.log`, só quando algo acontece), e botão **Buscar
+solicitações agora** na tela Geral.
+
+**Configuração** — Configurações → aba **SharePoint (solicitações)**:
+1. Registrar um aplicativo no Microsoft Entra ID com a permissão de aplicativo
+   **Microsoft Graph → Sites.Selected** (consentimento do administrador) e conceder a ele
+   leitura (`read`) só no site da lista; criar um segredo (client secret).
+2. Informar tenant ID, client ID, segredo e a URL do site → **Salvar e entrar** (o SAMI
+   resolve o site pelo Graph).
+3. Escolher a lista e apontar as colunas de patrimônio e de número de série (e, opcional, a
+   do termo); definir a data a partir da qual as respostas valem e **ativar**. Respostas
+   anteriores a essa data são ignoradas (sem data, vale a partir do momento da ativação).
+
 ## Módulo 1 — Computer Name
 
 Compara `deviceName` (Absolute) contra o padrão `EMC` + dígitos, com ou sem hífen

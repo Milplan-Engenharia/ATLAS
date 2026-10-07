@@ -61,6 +61,9 @@ param(
     # Horário (HH:mm) da atualização diária do inventário de softwares (scripts\sync_softwares.py).
     # "0" remove a tarefa.
     [string]$SoftwaresAt = "03:00",
+    # Intervalo (minutos) da leitura do formulário de desbloqueio (scripts\processar_solicitacoes.py).
+    # 0 remove a tarefa. A função em si é ligada/desligada em Configurações > SharePoint.
+    [int]$SolicitacoesIntervalMinutes = 5,
     [string]$BackupDir,
     [int]$BackupKeep = 30,
     [switch]$SkipFirewall,
@@ -75,6 +78,7 @@ $SourceDir = Split-Path -Parent $PSScriptRoot
 $TaskDespachos = "SAMI - Despachos notebooks"
 $TaskBackup = "SAMI - Backup"
 $TaskSoftwares = "SAMI - Softwares"
+$TaskSolicitacoes = "SAMI - Solicitacoes"
 $FirewallRule = "SAMI-HTTP"
 $VirtualAccount = "NT SERVICE\$ServiceName"
 $MinPython = [version]"3.12"
@@ -473,6 +477,17 @@ if ($SoftwaresAt -eq "0") {
     $trigger = New-ScheduledTaskTrigger -Daily -At $SoftwaresAt
     Register-SamiTask $TaskSoftwares $action $trigger
 } else { Write-Info "'$TaskSoftwares' mantida." }
+
+# Formulário de desbloqueio das filiais (lista do SharePoint): leitura a cada poucos minutos.
+# Sem nada configurado/ativado, o script só sai (código 0). Só precisa de internet, então SYSTEM serve.
+$existingSol = Get-ScheduledTask -TaskName $TaskSolicitacoes -ErrorAction SilentlyContinue
+if ($SolicitacoesIntervalMinutes -le 0) {
+    if ($existingSol) { Unregister-ScheduledTask -TaskName $TaskSolicitacoes -Confirm:$false; Write-Info "'$TaskSolicitacoes' removida." }
+} elseif ($recreateTasks -or -not $existingSol -or $PSBoundParameters.ContainsKey("SolicitacoesIntervalMinutes")) {
+    $action = New-ScheduledTaskAction -Execute $VenvPythonW -Argument "`"$(Join-Path $InstallDir 'scripts\processar_solicitacoes.py')`"" -WorkingDirectory $InstallDir
+    $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(2)) -RepetitionInterval (New-TimeSpan -Minutes $SolicitacoesIntervalMinutes)
+    Register-SamiTask $TaskSolicitacoes $action $trigger
+} else { Write-Info "'$TaskSolicitacoes' mantida." }
 
 $existingBkp = Get-ScheduledTask -TaskName $TaskBackup -ErrorAction SilentlyContinue
 if ($SkipBackupTask) {

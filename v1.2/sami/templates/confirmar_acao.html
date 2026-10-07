@@ -56,6 +56,11 @@
     <div class="card-body">
         <label for="message" class="form-label">Mensagem exibida na tela da máquina bloqueada (opcional)</label>
         <textarea class="form-control" id="message" name="message" rows="3">Equipamento bloqueado pela TI - Sistema de Auditoria de Máquinas e Infraestrutura (SAMI). Entre em contato com o suporte de TI.</textarea>
+        {% if mostrar_motivo %}
+        <label for="motivo" class="form-label mt-3">Motivo (fica registrado no SAMI)</label>
+        <textarea class="form-control" id="motivo" name="motivo" rows="2"
+                  placeholder="Ex.: termo sem assinatura; patrimônio do termo diferente do informado no formulário"></textarea>
+        {% endif %}
     </div>
     {% endif %}
 

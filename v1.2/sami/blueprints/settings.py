@@ -22,7 +22,10 @@ from sami.models import (
 )
 from sami.software_rules import LIST_LABELS, add_rule, clean_rule_name, normalize_name, remove_rule, rule_conflict
 from sami.security import decrypt_secret, encrypt_secret
-from sami.timezone import format_brasilia
+from sami.sharepoint_client import SharePointError
+from sami.timezone import brasilia_day_start_utc, format_brasilia
+from sami.unlock_requests import client_for
+from sami.unlock_requests import get_config as get_sharepoint_config
 
 bp = Blueprint("settings", __name__, url_prefix="/configuracoes")
 # Credenciais e mapeamentos: só administradores (inclui o CSV de inconsistências).
@@ -74,8 +77,14 @@ def index():
         rule.id: [name for norm, name in normalized_known if normalize_name(rule.name) in norm]
         for rule in software_rules
     }
+    sp_config = get_sharepoint_config()
+    sp_lists, sp_columns, sp_error = _sharepoint_choices(sp_config)
     return render_template(
         "settings.html",
+        sp_config=sp_config,
+        sp_lists=sp_lists,
+        sp_columns=sp_columns,
+        sp_error=sp_error,
         absolute_cred=absolute_cred,
         protheus_cred=protheus_cred,
         emc_cred=emc_cred,
@@ -216,6 +225,162 @@ def delete_software_rule(rule_id):
         db.session.commit()
         flash(f"\"{name}\" removido da {label}.", "success")
     return redirect(url_for("settings.index"))
+
+
+# ---------------------------------------------------------------------------
+# SharePoint (solicitações de desbloqueio pelo formulário das filiais)
+# ---------------------------------------------------------------------------
+
+SP_TAB = "#sharepoint"
+
+
+def _sharepoint_choices(config):
+    """(listas do site, colunas da lista escolhida, erro) para os campos da aba —
+    consultados no Graph ao abrir Configurações, só quando já há login e site."""
+    if not config.is_configured() or not config.site_id:
+        return [], [], None
+    try:
+        client = client_for(config)
+        client.timeout = 15
+        lists = client.lists(config.site_id)
+        columns = client.columns(config.site_id, config.list_id) if config.list_id else []
+    except SharePointError as exc:
+        return [], [], str(exc)
+    except Exception as exc:  # cifra corrompida etc.
+        return [], [], f"erro inesperado: {exc}"
+    return sorted(lists, key=lambda item: (item["displayName"] or "").lower()), columns, None
+
+
+def _sp_redirect():
+    return redirect(url_for("settings.index") + SP_TAB)
+
+
+@bp.route("/sharepoint", methods=["POST"])
+@login_required
+def save_sharepoint():
+    """Login (aplicativo do Entra ID) + URL do site. Resolve o site no Graph ao salvar."""
+    config = get_sharepoint_config()
+    tenant_id = request.form.get("tenant_id", "").strip()
+    client_id = request.form.get("client_id", "").strip()
+    client_secret = request.form.get("client_secret", "")
+    site_url = request.form.get("site_url", "").strip()
+    expires_at = request.form.get("secret_expires_at", "")
+
+    if not tenant_id or not client_id or not site_url:
+        flash("Informe o ID do locatário (tenant), o ID do aplicativo (client) e a URL do site.", "danger")
+        return _sp_redirect()
+
+    config.tenant_id = tenant_id
+    config.client_id = client_id
+    if client_secret:
+        config.client_secret_encrypted = encrypt_secret(client_secret)
+    try:
+        config.secret_expires_at = datetime.strptime(expires_at, "%Y-%m-%d").date() if expires_at else None
+    except ValueError:
+        flash("Data de validade do segredo inválida.", "danger")
+        return _sp_redirect()
+    if site_url != config.site_url:
+        # Outro site: a lista e as colunas apontadas deixam de valer.
+        config.site_id = config.list_id = config.list_name = config.list_web_url = None
+        config.col_patrimonio = config.col_serie = config.col_termo = None
+    config.site_url = site_url
+    config.updated_at = datetime.utcnow()
+    config.updated_by = current_user.username
+    db.session.commit()
+
+    if not config.is_configured():
+        flash("Dados salvos. Informe também o segredo do aplicativo (client secret).", "warning")
+        return _sp_redirect()
+    try:
+        site = client_for(config).resolve_site(site_url)
+    except SharePointError as exc:
+        flash(f"Dados salvos, mas não foi possível acessar o site: {exc}", "danger")
+        return _sp_redirect()
+    config.site_id = site["id"]
+    db.session.commit()
+    flash(f"Login validado e site \"{site['displayName']}\" encontrado. Escolha a lista e as colunas abaixo.", "success")
+    return _sp_redirect()
+
+
+@bp.route("/sharepoint/testar", methods=["POST"])
+@login_required
+def test_sharepoint():
+    config = get_sharepoint_config()
+    if not config.is_configured() or not config.site_url:
+        flash("Salve o login e a URL do site antes de testar.", "warning")
+        return _sp_redirect()
+    try:
+        client = client_for(config)
+        site = client.resolve_site(config.site_url)
+        detail = f"site \"{site['displayName']}\""
+        if config.list_id:
+            count = len(client.items(site["id"], config.list_id, page_size=200, max_pages=50))
+            detail += f", lista \"{config.list_name}\" com {count} resposta(s)"
+    except SharePointError as exc:
+        flash(f"Falha ao conectar no SharePoint: {exc}", "danger")
+    except Exception as exc:
+        flash(f"Erro inesperado ao testar a conexão: {exc}", "danger")
+    else:
+        flash(f"Conexão com o SharePoint validada: {detail}.", "success")
+    return _sp_redirect()
+
+
+@bp.route("/sharepoint/lista", methods=["POST"])
+@login_required
+def save_sharepoint_list():
+    """Lista + apontamento das colunas do formulário + opções do processamento."""
+    config = get_sharepoint_config()
+    if not config.is_configured() or not config.site_id:
+        flash("Salve e valide o login e o site antes de escolher a lista.", "warning")
+        return _sp_redirect()
+
+    list_id = request.form.get("list_id", "").strip()
+    try:
+        lists = {item["id"]: item for item in client_for(config).lists(config.site_id)}
+    except SharePointError as exc:
+        flash(f"Não foi possível consultar as listas do site: {exc}", "danger")
+        return _sp_redirect()
+    if list_id not in lists:
+        flash("Escolha uma lista do site.", "danger")
+        return _sp_redirect()
+
+    if list_id != config.list_id:
+        # Lista nova: as colunas precisam ser apontadas de novo.
+        config.list_id = list_id
+        config.list_name = lists[list_id]["displayName"]
+        config.list_web_url = lists[list_id]["webUrl"]
+        config.col_patrimonio = config.col_serie = config.col_termo = None
+        config.enabled = False
+        config.updated_at = datetime.utcnow()
+        config.updated_by = current_user.username
+        db.session.commit()
+        flash(f"Lista \"{config.list_name}\" selecionada. Agora aponte as colunas do formulário.", "success")
+        return _sp_redirect()
+
+    config.col_patrimonio = request.form.get("col_patrimonio") or None
+    config.col_serie = request.form.get("col_serie") or None
+    config.col_termo = request.form.get("col_termo") or None
+    config.require_attachment = bool(request.form.get("require_attachment"))
+    since = request.form.get("process_since", "")
+    try:
+        # Data no horário de Brasília -> início do dia em UTC (como o resto do banco).
+        config.process_since = brasilia_day_start_utc(datetime.strptime(since, "%Y-%m-%d").date()) if since else None
+    except ValueError:
+        flash("Data inicial inválida.", "danger")
+        return _sp_redirect()
+    enabled = bool(request.form.get("enabled"))
+    if enabled and (not config.col_patrimonio or not config.col_serie):
+        flash("Aponte as colunas de patrimônio e de número de série antes de ativar.", "danger")
+        enabled = False
+    if enabled and not config.process_since:
+        # Sem data inicial, respostas antigas da lista seriam desbloqueadas ao ativar.
+        config.process_since = datetime.utcnow()
+    config.enabled = enabled
+    config.updated_at = datetime.utcnow()
+    config.updated_by = current_user.username
+    db.session.commit()
+    flash("Configuração das solicitações de desbloqueio salva" + (" e ativada." if enabled else " (desativada)."), "success")
+    return _sp_redirect()
 
 
 @bp.route("/protheus", methods=["POST"])
