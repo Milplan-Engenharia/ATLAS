@@ -16,8 +16,8 @@
 
 {# Ícones (Bootstrap Icons) das categorias e módulos de sami/catalog.py. #}
 {% set category_icons = {'pc_lock': 'bi-laptop', 'rede': 'bi-diagram-3', 'telefonia': 'bi-phone'} %}
-{% set module_icons = {'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge', 'modulo3': 'bi-journal-check',
-                       'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
+{% set module_icons = {'geral': 'bi-pc-display', 'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
+                       'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
                        'modulo6': 'bi-app-indicator'} %}
 {% set current_blueprint = request.blueprint or '' %}
 
@@ -101,7 +101,7 @@
                         </a>
                     </li>
 
-                    <li class="nav-header">FERRAMENTAS</li>
+                    <li class="nav-header">AUDITORIA</li>
                     {% for category in tool_categories %}
                         {% set open = category.modules|selectattr('id', 'equalto', current_blueprint)|list %}
                         <li class="nav-item {{ 'menu-open' if open }}">
@@ -138,7 +138,6 @@
                         </li>
                     {% endfor %}
 
-                    <li class="nav-header">AUDITORIA</li>
                     <li class="nav-item">
                         <a href="{{ url_for('registro.index') }}" class="nav-link {{ 'active' if current_blueprint == 'registro' }}">
                             <i class="nav-icon bi bi-clock-history"></i><p>Registro</p>

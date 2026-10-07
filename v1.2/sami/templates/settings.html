@@ -86,7 +86,7 @@
         {# ---------------- Softwares (Módulo 6) ---------------- #}
         <h5 class="fw-semibold mt-4 mb-2" id="softwares"><i class="bi bi-app-indicator me-1"></i>Softwares</h5>
         <p class="small text-secondary">
-            Regras do Módulo 6 (inventário de softwares do Absolute). O nome informado é procurado
+            Regras da tela Dispositivos > Softwares (inventário de softwares do Absolute). O nome informado é procurado
             <strong>dentro</strong> do nome do software instalado, sem diferenciar maiúsculas — "utorrent" pega
             "uTorrent 3.6" e "uTorrent Web". Se um software casar com as duas listas, a blacklist prevalece.
         </p>
@@ -159,9 +159,9 @@
         {% endmacro %}
         <div class="row g-3">
             {{ software_list('blacklist', blacklist, 'Blacklist', 'danger', 'bi-slash-circle',
-                             'Softwares que não deveriam estar instalados. Máquinas com eles aparecem como inconformidade no Módulo 6.') }}
+                             'Softwares que não deveriam estar instalados. Máquinas com eles aparecem como inconformidade em Dispositivos > Softwares.') }}
             {{ software_list('whitelist', whitelist, 'Whitelist', 'success', 'bi-check-circle',
-                             'Softwares que não precisam ser exibidos na lista do Módulo 6 (ex.: pacotes padrão da imagem).') }}
+                             'Softwares que não precisam ser exibidos na lista de Dispositivos > Softwares (ex.: pacotes padrão da imagem).') }}
         </div>
     </div>
 
@@ -290,7 +290,7 @@
                                    placeholder="{{ keep_placeholder if protheus_cred.is_configured() else '' }}">
                         </div>
                     </div>
-                    <p class="small text-secondary mt-3 mb-0">A leitura da view do Protheus será usada pelos Módulos 2 e 3 (em desenvolvimento).</p>
+                    <p class="small text-secondary mt-3 mb-0">A leitura da view do Protheus será usada pelas telas User Login e Active Register (em desenvolvimento).</p>
                 </div>
                 <div class="card-footer">
                     <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais do Protheus</button>

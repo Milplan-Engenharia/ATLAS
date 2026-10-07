@@ -23,7 +23,7 @@ import csv
 import io
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -37,7 +37,15 @@ from sami.block_actions import (
 )
 from sami.emc_lookup import branch_names, build_emc_columns_by_device
 from sami.extensions import db
-from sami.models import AbsoluteCredential, Device, InstalledSoftware, SoftwareRule, SoftwareRuleLog, SyncState
+from sami.models import (
+    AbsoluteCredential,
+    Device,
+    InstalledSoftware,
+    SoftwareFirstSeen,
+    SoftwareRule,
+    SoftwareRuleLog,
+    SyncState,
+)
 from sami.software_rules import (
     LIST_LABELS,
     STATUS_BLACKLIST,
@@ -48,7 +56,7 @@ from sami.software_rules import (
     normalize_name,
     rule_conflict,
 )
-from sami.sync_ui import flash_sync_wait, run_sync_all, run_sync_softwares, sync_blocked_until
+from sami.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 from sami.timezone import format_brasilia
 
@@ -76,6 +84,10 @@ SITUACAO_INCONFORME = "Com inconformidade"
 SITUACAO_OK = "Sem inconformidade"
 SITUACAO_SEM_INVENTARIO = "Sem inventário de software"
 SITUACAO_LABELS = (SITUACAO_INCONFORME, SITUACAO_OK, SITUACAO_SEM_INVENTARIO)
+
+# Seção "Instalados recentemente pela primeira vez no parque": períodos (dias) da tela.
+RECENT_PERIODS = (7, 15, 30, 60, 90)
+RECENT_DEFAULT_DAYS = 30
 
 
 @dataclass
@@ -188,6 +200,69 @@ def _build_listing(visao: str):
     }
 
 
+@dataclass
+class RecentSoftware:
+    """Linha da seção "Instalados recentemente pela primeira vez no parque"."""
+
+    first_seen: SoftwareFirstSeen
+    status: str | None  # STATUS_BLACKLIST | None (os da whitelist não são exibidos)
+    rule: str | None
+    devices: list = field(default_factory=list)  # Device com agente ativo que têm o software
+    versions: set = field(default_factory=set)
+
+
+def _recent_period() -> int:
+    try:
+        days = int(request.args.get("novos_dias", RECENT_DEFAULT_DAYS))
+    except ValueError:
+        days = RECENT_DEFAULT_DAYS
+    return days if days in RECENT_PERIODS else RECENT_DEFAULT_DAYS
+
+
+def _recent_softwares(days: int, classifier: SoftwareClassifier):
+    """([RecentSoftware], escondidos_pela_whitelist): softwares cuja primeira aparição no
+    parque (`software_first_seen`) foi nos últimos `days` dias, mais recentes primeiro."""
+    since = datetime.utcnow() - timedelta(days=days)
+    recent = (
+        SoftwareFirstSeen.query.filter(SoftwareFirstSeen.first_seen_at >= since)
+        .order_by(SoftwareFirstSeen.first_seen_at.desc())
+        .all()
+    )
+    items: dict[str, RecentSoftware] = {}
+    hidden = 0
+    for first_seen in recent:
+        result = classifier.classify(first_seen.name)
+        if result.status == STATUS_WHITELIST:
+            hidden += 1
+            continue
+        items[first_seen.name_key] = RecentSoftware(first_seen, result.status, result.rule)
+    if not items:
+        return [], hidden
+
+    devices_by_uid = {d.device_uid: d for d in Device.active_query().all()}
+    rows = db.session.query(InstalledSoftware.device_uid, InstalledSoftware.app_name, InstalledSoftware.app_version)
+    for device_uid, app_name, app_version in rows:
+        item = items.get(normalize_name(app_name)[:500])
+        device = devices_by_uid.get(device_uid)
+        if item is None or device is None:
+            continue
+        if device not in item.devices:
+            item.devices.append(device)
+        if app_version:
+            item.versions.add(app_version)
+    for item in items.values():
+        item.devices.sort(key=lambda d: (d.device_name or "").lower())
+    return list(items.values()), hidden
+
+
+def _period_url(days: int) -> str:
+    """Mesma tela (visão e filtros mantidos) com outro período na seção de novos softwares."""
+    args = {k: request.args.getlist(k) for k in request.args if k != "novos_dias"}
+    if days != RECENT_DEFAULT_DAYS:
+        args["novos_dias"] = days
+    return url_for("modulo6.index", **args) + "#novos-softwares"
+
+
 def _switch_url(visao: str) -> str:
     """Mesma tela na outra visão, mantendo os filtros comuns às duas."""
     args = {k: request.args.getlist(k) for k in request.args if k not in ("visao", "f_situacao")}
@@ -208,11 +283,19 @@ def index():
     blacklist_count = SoftwareRule.query.filter_by(list_type=SoftwareRule.BLACKLIST).count()
     whitelist_count = SoftwareRule.query.filter_by(list_type=SoftwareRule.WHITELIST).count()
     next_sync_at = sync_blocked_until()
+    recent_days = _recent_period()
+    recent_items, recent_hidden = _recent_softwares(recent_days, listing["classifier"])
+    recent_filial_by_device, _ = build_emc_columns_by_device({d for item in recent_items for d in item.devices})
 
     return render_template(
         "modulo6.html",
         visao=visao,
         **listing,
+        recent_days=recent_days,
+        recent_period_urls={days: _period_url(days) for days in RECENT_PERIODS},
+        recent_items=recent_items,
+        recent_hidden=recent_hidden,
+        recent_filial_by_device=recent_filial_by_device,
         inconformes_count=sum(1 for s in summaries.values() if s.blacklisted),
         blacklisted_installs=sum(len(s.blacklisted) for s in summaries.values()),
         blacklist_count=blacklist_count,
@@ -385,10 +468,9 @@ def sincronizar():
         flash_sync_wait(blocked_until)
         return redirect(target)
 
-    # Dispositivos (Absolute) + EMC primeiro: a lista de máquinas ativas e as colunas
-    # Filial/Patrimônio vêm deles; depois o inventário de softwares.
+    # Só dispositivos (Absolute) + EMC: lista de máquinas ativas e colunas Filial/Patrimônio.
+    # O inventário de softwares é pesado e roda à parte, de madrugada (scripts/sync_softwares.py).
     run_sync_all()
-    run_sync_softwares()
     return redirect(target)
 
 

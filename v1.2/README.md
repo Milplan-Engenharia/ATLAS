@@ -45,10 +45,13 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
 - [x] Tela **Registro** — histórico consolidado de bloqueios/desbloqueios de todos os
       módulos, com os mesmos filtros de texto por coluna + filtro por período (data de/até)
       e exportação CSV
-- [x] Menu lateral (AdminLTE): Início · **Ferramentas** (por categoria: **Bloqueio** com os
-      Módulos 1–6, **Rede** e **Telefonia** marcadas "em breve") · Registro · Usuários ·
-      Configurações. Categorias/módulos definidos num lugar só: `sami/catalog.py`
-      (usado pelo menu, pela tela Início e pelos rótulos da tela Registro)
+- [x] Menu lateral (AdminLTE): Início · **Auditoria** (por categoria: **Dispositivos** com
+      Active Register, Computer Name, Envio à Obra, Geral, Softwares, User Login e Windows 10;
+      **Rede** e **Telefonia** marcadas "em breve"; e o Registro) · Usuários · Configurações.
+      Categorias/módulos definidos num lugar só: `sami/catalog.py` (usado pelo menu, pela
+      tela Início e pelos rótulos da tela Registro), sempre exibidos em ordem alfabética. A
+      tela mostra só o nome (ex.: "Softwares"); o número do módulo (`modulo6`) fica só no
+      código, nas URLs e no `audit_log.module`
 - [x] Tela Início: categorias de ferramentas recolhíveis (estado lembrado no navegador) e
       botão **Atualizar dados** em "Status das integrações" (Absolute + EMC + mapas, mesmo
       intervalo mínimo de 30 min dos módulos). Lógica do botão compartilhada em
@@ -144,6 +147,18 @@ As secrets (Client Secret / senha do Protheus) são cifradas com uma chave gerad
 automaticamente em `instance/secret.key` no primeiro uso. **Esse arquivo não pode
 ser perdido nem versionado** — sem ele as credenciais salvas não podem ser
 decifradas (já está no `.gitignore`).
+
+## Dispositivos > Geral
+
+Todos os dispositivos com agente ativo, sem regra de conformidade — para bloquear ou
+desbloquear qualquer máquina, com a mesma seleção, confirmação e `audit_log`
+(`module="geral"`) dos outros módulos (`sami/blueprints/geral.py`). Cada linha expande ao
+clicar (a caixa de seleção só marca) e mostra, além das colunas, IP local e público,
+última localização (cidade/estado/país, coordenadas com link para o mapa, data e precisão),
+processador (modelo, núcleos, threads, frequência) e memória RAM. Esses dados vêm do mesmo
+`GET /v3/reporting/devices` do "Atualizar dados" (campos `localIp`, `publicIp`, `cpu`,
+`totalPhysicalRamBytes` e `geoData`, gravados em colunas novas de `devices`). Filtro extra
+por IP; CSV com todos os detalhes.
 
 ## Módulo 1 — Computer Name
 
@@ -275,9 +290,20 @@ deveriam estar instalados.
   em 837 máquinas, ~60 s só de API (páginas de 10.000 levam 7–15 s; por isso o cliente usa
   timeout de 120 s nessa consulta). O token do Absolute precisa ter permissão de leitura de
   softwares (Software reporting).
-- **Atualização** — botão **Atualizar dados** do Módulo 6 e da tela Início (mesmo intervalo
-  mínimo de 30 min). Os Módulos 1, 4 e 5 **não** atualizam softwares, para não ficarem
-  ~1 min mais lentos.
+- **Atualização** — só pela tarefa agendada **"SAMI - Softwares"** (diária, 03:00, criada
+  pelo instalador; `-SoftwaresAt` muda o horário), que roda `scripts/sync_softwares.py`
+  (log em `logs/sync_softwares.log`, novas tentativas em falha passageira do Absolute). O
+  botão **Atualizar dados** das telas não atualiza mais os softwares — é a integração mais
+  pesada (~90 s de API em 07/10/2026). Para rodar fora do horário: `Start-ScheduledTask
+  "SAMI - Softwares"` no servidor (ou `scripts\sync_softwares.bat`).
+- **Instalados recentemente pela primeira vez no parque** — seção no topo da tela (períodos
+  de 7 a 90 dias, padrão 30): softwares cuja primeira detecção em qualquer máquina caiu no
+  período, com as máquinas que os têm e os mesmos botões **Blacklist**/**Whitelist**. A data
+  vem da tabela `software_first_seen` (`SoftwareFirstSeen`), mantida pelo `sync_softwares`:
+  uma linha por nome normalizado, com a detecção mais antiga já vista
+  (`firstDetectDateTimeUtc`, ou a data de instalação). Não é podada — software desinstalado
+  de todo o parque e reinstalado depois não volta a aparecer como novo. Softwares da
+  whitelist não aparecem (só a contagem no rodapé).
 - **Regras** — tabela `software_rules` (`SoftwareRule`), editada em Configurações →
   Absolute → Softwares (só administradores). O nome cadastrado é procurado *dentro* do nome
   do software, sem diferenciar maiúsculas (`sami/software_rules.py`). **Blacklist**: não

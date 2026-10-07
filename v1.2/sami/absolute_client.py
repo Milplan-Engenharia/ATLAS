@@ -36,6 +36,12 @@ DEVICE_FIELDS = [
     "deviceStatus",
     "operatingSystem",
     "lastConnectedDateTimeUtc",
+    # Detalhes da tela Geral (nomes conferidos numa resposta real da API em 2026-10-07).
+    "localIp",
+    "publicIp",
+    "cpu",
+    "totalPhysicalRamBytes",
+    "geoData",
 ]
 
 # Campos de GET /v3/reporting/applications (softwares instalados por dispositivo — Módulo 6).

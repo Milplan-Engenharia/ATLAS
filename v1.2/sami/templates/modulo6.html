@@ -2,7 +2,7 @@
 {% from "_filters.html" import text_filter, choice_filter %}
 {% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state, visao_switch with context %}
 {% from "_listagem.html" import sync_info, device_table with context %}
-{% block title %}Módulo 6 — Softwares{% endblock %}
+{% block title %}Softwares{% endblock %}
 {% block page_subtitle %}
 <p class="text-secondary mb-0 small">Softwares instalados nas máquinas (Absolute), conferidos contra a blacklist e a whitelist definidas pela TI.</p>
 {% endblock %}
@@ -11,7 +11,7 @@
     <form method="post" action="{{ url_for('modulo6.sincronizar') }}">
         <input type="hidden" name="visao" value="{{ visao }}">
         <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if not can_sync or not absolute_configured }}
-                title="Absolute (dispositivos e softwares) + EMC">
+                title="Absolute (dispositivos) + EMC. O inventário de softwares é atualizado automaticamente toda madrugada.">
             <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
         </button>
     </form>
@@ -48,6 +48,7 @@
             {% else %}
                 <i class="bi bi-cloud-slash me-1"></i>Softwares: dados ainda não atualizados
             {% endif %}
+            <span class="mx-1">·</span><span title="Tarefa agendada no servidor (scripts/sync_softwares.py)">atualização automática de madrugada</span>
             {% if current_user.is_admin %}
                 <span class="mx-1">·</span><a href="{{ url_for('settings.index') }}#softwares">Editar blacklist/whitelist</a>
             {% endif %}
@@ -57,6 +58,118 @@
     {{ visao_switch(visao, switch_url_inconformidades, switch_url_todos,
                     'Máquinas com software em blacklist.', 'Todas as máquinas — clique em uma para ver os softwares.') }}
 </div>
+
+{% if software_synced %}
+{# Softwares que apareceram pela primeira vez no parque no período (software_first_seen). #}
+<div class="card card-outline card-warning mb-3 {{ '' if recent_items else 'collapsed-card' }}" id="novos-softwares">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-stars me-1"></i>Instalados recentemente pela primeira vez no parque
+            <span class="badge {{ 'text-bg-warning' if recent_items else 'text-bg-secondary' }} ms-1">{{ recent_items|length }}</span>
+        </h3>
+        <div class="card-tools d-flex align-items-center gap-2">
+            <div class="btn-group btn-group-sm" role="group" aria-label="Período">
+                {% for days, url in recent_period_urls.items() %}
+                    <a href="{{ url }}" class="btn {{ 'btn-warning' if days == recent_days else 'btn-outline-secondary' }}"
+                       {{ 'aria-current=true' if days == recent_days }}>{{ days }} dias</a>
+                {% endfor %}
+            </div>
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Recolher">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        {% if recent_items %}
+        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3" style="width:36px;"><span class="visually-hidden">Expandir</span></th>
+                    <th>Software</th>
+                    <th>Editor</th>
+                    <th>Primeira vez no parque</th>
+                    <th class="text-end">Máquinas</th>
+                    <th>Situação</th>
+                    {% if current_user.is_admin %}<th class="text-end pe-3">Marcar para</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in recent_items %}
+                <tr class="m5-day-row {{ 'table-danger' if item.status == 'blacklist' }}" tabindex="0"
+                    aria-expanded="false" aria-controls="novo-sw-{{ loop.index }}">
+                    <td class="ps-3"><i class="bi bi-chevron-right m5-chevron"></i></td>
+                    <td class="fw-semibold">{{ item.first_seen.name }}
+                        {% if item.versions %}<div class="small text-secondary fw-normal">{{ item.versions|sort|join(', ')|truncate(80) }}</div>{% endif %}
+                    </td>
+                    <td>{{ item.first_seen.publisher or '—' }}</td>
+                    <td class="small">{{ item.first_seen.first_seen_at|brt('%d/%m/%Y %H:%M') }}</td>
+                    <td class="text-end">{{ item.devices|length }}</td>
+                    <td>
+                        {% if item.status == 'blacklist' %}
+                            <span class="badge text-bg-danger" title="Regra da blacklist: {{ item.rule }}"><i class="bi bi-shield-exclamation me-1"></i>Blacklist</span>
+                        {% elif not item.devices %}
+                            <span class="badge text-bg-secondary" title="Já foi desinstalado de todas as máquinas com agente ativo">Não instalado mais</span>
+                        {% else %}
+                            <span class="text-secondary">—</span>
+                        {% endif %}
+                    </td>
+                    {% if current_user.is_admin %}
+                    <td class="text-end text-nowrap pe-3">
+                        {% if item.status != 'blacklist' %}
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Marcar {{ item.first_seen.name }}">
+                            <button type="button" class="btn btn-outline-danger m6-mark" data-list="blacklist"
+                                    data-software="{{ item.first_seen.name }}" aria-pressed="false"
+                                    title="Marcar para a blacklist (não deveria estar instalado)">
+                                <i class="bi bi-slash-circle me-1"></i>Blacklist
+                            </button>
+                            <button type="button" class="btn btn-outline-success m6-mark" data-list="whitelist"
+                                    data-software="{{ item.first_seen.name }}" aria-pressed="false"
+                                    title="Marcar para a whitelist (não precisa ser exibido)">
+                                <i class="bi bi-check-circle me-1"></i>Whitelist
+                            </button>
+                        </div>
+                        {% else %}
+                        <span class="small text-secondary">já na blacklist</span>
+                        {% endif %}
+                    </td>
+                    {% endif %}
+                </tr>
+                <tr class="d-none" id="novo-sw-{{ loop.index }}">
+                    <td colspan="{{ 7 if current_user.is_admin else 6 }}" class="p-0">
+                        <div class="m6-detail bg-body-tertiary px-3 py-2">
+                            {% if item.devices %}
+                            <table class="table table-sm table-borderless align-middle mb-0 m6-software-table">
+                                <thead><tr class="small text-secondary"><th>Máquina</th><th>Número de série</th><th>Usuário logado</th><th>Filial</th></tr></thead>
+                                <tbody>
+                                    {% for d in item.devices %}
+                                    <tr>
+                                        <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
+                                        <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
+                                        <td>{{ d.current_username or '—' }}</td>
+                                        <td>{{ recent_filial_by_device.get(d.device_uid) or '—' }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                            {% else %}
+                            <span class="small text-secondary">Nenhuma máquina com agente ativo tem este software instalado hoje.</span>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+            <p class="small text-secondary px-3 py-3 mb-0">Nenhum software novo no parque nos últimos {{ recent_days }} dias.</p>
+        {% endif %}
+    </div>
+    <div class="card-footer small text-secondary">
+        Data da primeira detecção do software em qualquer máquina do parque (Absolute). Clique em um software para ver as máquinas.
+        {% if recent_hidden %} {{ recent_hidden }} novo(s) escondido(s) pela whitelist.{% endif %}
+    </div>
+</div>
+{% endif %}
 
 {% if total_count %}
     {% call filter_card(url_for('modulo6.index'), url_for('modulo6.index', visao=visao if visao == 'todos' else None), filters,
@@ -75,8 +188,11 @@
     {% endcall %}
 {% endif %}
 
-{% if not sync_state or not sync_state.last_synced_at or not software_synced %}
-    {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar as máquinas e os softwares instalados do Absolute.') }}
+{% if not sync_state or not sync_state.last_synced_at %}
+    {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar a lista de máquinas do Absolute.') }}
+
+{% elif not software_synced %}
+    {{ empty_state('bi-moon-stars', 'O inventário de softwares ainda não foi carregado. Ele é atualizado automaticamente toda madrugada pela tarefa agendada "SAMI - Softwares" do servidor.') }}
 
 {% elif visao == 'inconformidades' %}
     {% if devices %}
@@ -156,8 +272,9 @@
     {{ empty_state('bi-laptop', 'Nenhuma máquina com agente ativo no Absolute.') }}
 {% endif %}
 
-{% if visao == 'todos' and current_user.is_admin %}
-{# Softwares marcados para blacklist/whitelist (botões .m6-mark das linhas expandidas).
+{% if current_user.is_admin %}
+{# Softwares marcados para blacklist/whitelist (botões .m6-mark das linhas expandidas e da
+   seção de novos softwares).
    Nada é gravado aqui: "Confirmar" abre a tela de confirmação com as alterações. #}
 <form method="post" action="{{ url_for('modulo6.confirmar_softwares') }}" id="m6-marcas-form"
       class="card shadow position-fixed bottom-0 end-0 m-3 mb-5 d-none m6-marcas-bar" aria-live="polite">
@@ -239,6 +356,7 @@ document.addEventListener("DOMContentLoaded", function () {
             refreshBar();
         });
     }
+    applyMarks();
     refreshBar();
 
     // Visão "todos": clicar na máquina expande a lista de softwares (carregada uma vez).

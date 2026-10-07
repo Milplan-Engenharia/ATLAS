@@ -90,7 +90,33 @@ document.addEventListener("DOMContentLoaded", function () {
     });
 });
 
-// Módulo 5: lista de datas por filial — clicar no dia expande os patrimônios.
+// Tabela de máquinas com detalhes (tela Geral): clicar na linha expande os detalhes.
+// O clique na caixa de seleção só marca/desmarca, sem expandir.
+document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll(".device-row").forEach(function (row) {
+        function toggle() {
+            var detail = document.getElementById(row.getAttribute("aria-controls"));
+            var open = row.getAttribute("aria-expanded") !== "true";
+            row.setAttribute("aria-expanded", open ? "true" : "false");
+            row.classList.toggle("device-row-open", open);
+            detail.classList.toggle("d-none", !open);
+        }
+        row.addEventListener("click", function (e) {
+            if (e.target.closest("input, a, button, label")) return;
+            toggle();
+        });
+        row.addEventListener("keydown", function (e) {
+            if (e.target !== row) return;
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggle();
+            }
+        });
+    });
+});
+
+// Linhas expansíveis .m5-day-row: lista de datas por filial (Envio à Obra) e novos softwares
+// no parque (Softwares) — clicar na linha expande os detalhes.
 document.addEventListener("DOMContentLoaded", function () {
     document.querySelectorAll(".m5-day-row").forEach(function (row) {
         function toggle() {
@@ -101,10 +127,11 @@ document.addEventListener("DOMContentLoaded", function () {
             detail.classList.toggle("d-none", !open);
         }
         row.addEventListener("click", function (e) {
-            if (e.target.closest("a")) return; // link "Abrir no calendário"
+            if (e.target.closest("a, button, input")) return; // "Abrir dia", botões de marcar etc.
             toggle();
         });
         row.addEventListener("keydown", function (e) {
+            if (e.target !== row) return; // Enter num link/botão da linha segue o próprio controle
             if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 toggle();

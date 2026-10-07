@@ -30,6 +30,9 @@
                     </div>
                     <div class="input-group-text"><i class="bi bi-lock"></i></div>
                 </div>
+                <div class="alert alert-warning py-2 small d-none" id="capslock-warning" role="status" aria-live="polite">
+                    <i class="bi bi-capslock-fill me-1"></i>A tecla <strong>Caps Lock</strong> está ativada.
+                </div>
                 <div class="d-grid">
                     <button type="submit" class="btn btn-primary"><i class="bi bi-box-arrow-in-right me-1"></i>Entrar</button>
                 </div>
@@ -37,4 +40,23 @@
         </div>
     </div>
 </main>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Aviso de Caps Lock ativado enquanto digita usuário ou senha.
+document.addEventListener("DOMContentLoaded", function () {
+    var warning = document.getElementById("capslock-warning");
+    function check(e) {
+        if (typeof e.getModifierState !== "function") return;
+        warning.classList.toggle("d-none", !e.getModifierState("CapsLock"));
+    }
+    ["username", "password"].forEach(function (id) {
+        var input = document.getElementById(id);
+        input.addEventListener("keydown", check);
+        input.addEventListener("keyup", check);
+        input.addEventListener("mousedown", check);
+    });
+});
+</script>
 {% endblock %}

@@ -69,6 +69,13 @@ body { font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Robot
 .m5-layout.calendar-hidden .m5-calendar-col { display: none; }
 .m5-layout.calendar-hidden .m5-list-col { flex: 0 0 auto; width: 100%; }
 
+/* Tela Geral: máquina expansível para ver IP, localização, processador e memória. */
+.device-row { cursor: pointer; }
+.device-row .device-chevron { display: inline-block; transition: transform .15s ease-in-out; }
+.device-row[aria-expanded="true"] .device-chevron { transform: rotate(90deg); }
+.device-row-open > td { background-color: var(--bs-tertiary-bg); }
+.device-detail { border-left: 3px solid var(--bs-primary); }
+
 /* Módulo 5 (busca por filial): dia de envio expansível para ver os patrimônios. */
 .m5-day-row { cursor: pointer; }
 .m5-day-row .m5-chevron { display: inline-block; transition: transform .15s ease-in-out; }

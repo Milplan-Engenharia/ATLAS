@@ -5,7 +5,7 @@ from flask import Blueprint, current_app, redirect, render_template, url_for
 
 from sami.models import AbsoluteCredential, AuditLog, EmcCredential, ProtheusCredential, SyncState
 from sami.extensions import db
-from sami.sync_ui import flash_sync_wait, run_sync_all, run_sync_despachos, run_sync_softwares, sync_blocked_until
+from sami.sync_ui import flash_sync_wait, run_sync_all, run_sync_despachos, sync_blocked_until
 
 bp = Blueprint("dashboard", __name__)
 
@@ -38,14 +38,14 @@ def index():
 @bp.route("/sincronizar", methods=["POST"])
 @login_required
 def sincronizar():
-    """Mesmo "Atualizar dados" dos módulos, de uma vez para todas as integrações:
-    Absolute + EMC (intervalo mínimo compartilhado) + softwares + mapas de movimentação."""
+    """Mesmo "Atualizar dados" dos módulos, de uma vez para as integrações rápidas:
+    Absolute + EMC (intervalo mínimo compartilhado) + mapas de movimentação. O inventário
+    de softwares é mais pesado e roda à parte, de madrugada (scripts/sync_softwares.py)."""
     blocked_until = sync_blocked_until()
     if blocked_until:
         flash_sync_wait(blocked_until)
         return redirect(url_for("dashboard.index"))
 
     run_sync_all()
-    run_sync_softwares()
     run_sync_despachos()
     return redirect(url_for("dashboard.index"))

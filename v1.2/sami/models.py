@@ -167,7 +167,29 @@ class Device(db.Model):
     os_build = db.Column(db.String(20), nullable=True)
     # lastConnectedDateTimeUtc — última conexão/sincronização do agente com o Absolute.
     last_connected_at = db.Column(db.DateTime, nullable=True)
+    # Detalhes exibidos na linha expandida da tela Geral (localIp/publicIp, cpu.*,
+    # totalPhysicalRamBytes e geoData.location do Absolute).
+    local_ip = db.Column(db.String(64), nullable=True)
+    public_ip = db.Column(db.String(64), nullable=True)
+    cpu_name = db.Column(db.String(255), nullable=True)
+    cpu_cores = db.Column(db.Integer, nullable=True)  # núcleos físicos
+    cpu_threads = db.Column(db.Integer, nullable=True)  # núcleos lógicos
+    cpu_speed_mhz = db.Column(db.Integer, nullable=True)
+    ram_bytes = db.Column(db.BigInteger, nullable=True)
+    geo_city = db.Column(db.String(120), nullable=True)
+    geo_state = db.Column(db.String(120), nullable=True)
+    geo_country = db.Column(db.String(120), nullable=True)
+    geo_latitude = db.Column(db.Float, nullable=True)
+    geo_longitude = db.Column(db.Float, nullable=True)
+    geo_accuracy_m = db.Column(db.Integer, nullable=True)
+    geo_updated_at = db.Column(db.DateTime, nullable=True)
     last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    @property
+    def geo_label(self) -> str | None:
+        """"Cidade, Estado, País" com o que o Absolute informou."""
+        parts = [p for p in (self.geo_city, self.geo_state, self.geo_country) if p]
+        return ", ".join(parts) or None
 
     @classmethod
     def active_query(cls):
@@ -241,6 +263,27 @@ class InstalledSoftware(db.Model):
     first_detected_at = db.Column(db.DateTime, nullable=True)  # firstDetectDateTimeUtc
     last_scan_at = db.Column(db.DateTime, nullable=True)  # lastScanDateTimeUtc
     last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class SoftwareFirstSeen(db.Model):
+    """Quando cada software apareceu pela primeira vez no parque — seção "Instalados
+    recentemente pela primeira vez" da tela Softwares.
+
+    Uma linha por nome de software normalizado (sem diferenciar maiúsculas/espaços, como
+    as regras), mantida pelo `data_sync.sync_softwares`: `first_seen_at` é a detecção mais
+    antiga já vista (firstDetectDateTimeUtc do Absolute, ou a data de instalação) e nunca
+    avança. Diferente do cache `installed_software`, não é podada: um software desinstalado
+    de todas as máquinas e reinstalado depois não volta a aparecer como novo.
+    """
+
+    __tablename__ = "software_first_seen"
+
+    name_key = db.Column(db.String(500), primary_key=True)  # software_rules.normalize_name(app_name)
+    name = db.Column(db.String(500), nullable=False)  # nome como o Absolute devolveu (o mais recente)
+    publisher = db.Column(db.String(255), nullable=True)
+    first_seen_at = db.Column(db.DateTime, nullable=False, index=True)
+    first_device_uid = db.Column(db.String(64), nullable=True)
+    last_seen_at = db.Column(db.DateTime, nullable=False)  # último sync em que ainda estava instalado
 
 
 class SoftwareRule(db.Model):

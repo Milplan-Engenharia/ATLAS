@@ -58,6 +58,9 @@ param(
     [string]$NssmPath,
     # 0 = não cria/remove a tarefa dos mapas (scripts\despachos_notebooks.py).
     [int]$DespachosIntervalHours = 1,
+    # Horário (HH:mm) da atualização diária do inventário de softwares (scripts\sync_softwares.py).
+    # "0" remove a tarefa.
+    [string]$SoftwaresAt = "03:00",
     [string]$BackupDir,
     [int]$BackupKeep = 30,
     [switch]$SkipFirewall,
@@ -71,6 +74,7 @@ Set-StrictMode -Version 2
 $SourceDir = Split-Path -Parent $PSScriptRoot
 $TaskDespachos = "SAMI - Despachos notebooks"
 $TaskBackup = "SAMI - Backup"
+$TaskSoftwares = "SAMI - Softwares"
 $FirewallRule = "SAMI-HTTP"
 $VirtualAccount = "NT SERVICE\$ServiceName"
 $MinPython = [version]"3.12"
@@ -457,6 +461,18 @@ if ($DespachosIntervalHours -le 0) {
         Register-SamiTask $TaskDespachos $action $trigger
     }
 } else { Write-Info "'$TaskDespachos' mantida." }
+
+# Inventário de softwares do Absolute: pesado demais para o "Atualizar dados" das telas,
+# roda uma vez por dia de madrugada. Não depende de pasta do usuário, então SYSTEM serve.
+$existingSw = Get-ScheduledTask -TaskName $TaskSoftwares -ErrorAction SilentlyContinue
+if ($SoftwaresAt -eq "0") {
+    if ($existingSw) { Unregister-ScheduledTask -TaskName $TaskSoftwares -Confirm:$false; Write-Info "'$TaskSoftwares' removida." }
+} elseif ($recreateTasks -or -not $existingSw -or $PSBoundParameters.ContainsKey("SoftwaresAt")) {
+    if ($SoftwaresAt -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw "-SoftwaresAt deve estar no formato HH:mm (ex.: 03:00) ou ser 0." }
+    $action = New-ScheduledTaskAction -Execute $VenvPythonW -Argument "`"$(Join-Path $InstallDir 'scripts\sync_softwares.py')`"" -WorkingDirectory $InstallDir
+    $trigger = New-ScheduledTaskTrigger -Daily -At $SoftwaresAt
+    Register-SamiTask $TaskSoftwares $action $trigger
+} else { Write-Info "'$TaskSoftwares' mantida." }
 
 $existingBkp = Get-ScheduledTask -TaskName $TaskBackup -ErrorAction SilentlyContinue
 if ($SkipBackupTask) {

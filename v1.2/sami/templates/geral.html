@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state with context %}
+{% from "_listagem.html" import sync_info, device_table with context %}
+{% block title %}Geral{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Todos os dispositivos com agente ativo no Absolute, para bloqueio e desbloqueio. Clique em uma máquina para ver IP, localização, processador e memória.</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex gap-2">
+    <form method="post" action="{{ url_for('geral.sincronizar') }}">
+        <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if not can_sync or not absolute_configured }}>
+            <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
+        </button>
+    </form>
+    <a href="{{ url_for('geral.exportar_csv') }}" class="btn btn-export btn-sm"><i class="bi bi-filetype-csv me-1"></i>Exportar CSV</a>
+</div>
+{% endblock %}
+
+{% block content %}
+{{ absolute_hint(absolute_configured) }}
+
+<div class="row g-3 mb-3">
+    <div class="col-12 col-md-6">{{ info_box('bi-laptop', 'primary', 'Agentes ativos no Absolute',
+                                             absolute_device_counts().active if sync_state and sync_state.last_synced_at else '—') }}</div>
+    <div class="col-12 col-md-6">{{ info_box('bi-funnel', 'secondary', 'Exibidas com os filtros atuais', devices|length) }}</div>
+</div>
+
+<div class="mb-3">{{ sync_info() }}</div>
+
+{% if total_count %}
+    {% call filter_card(url_for('geral.index'), url_for('geral.index'), filters) %}
+        {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
+        {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
+        {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
+        {{ choice_filter('os_name', 'S.O.', filter_options.os_name, filters.os_name) }}
+        {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
+        {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+        {{ text_filter('ip', 'IP (local ou público)', filters.ip) }}
+        {{ choice_filter('last_action', 'Última ação', filter_options.last_action, filters.last_action) }}
+    {% endcall %}
+{% endif %}
+
+{% if devices %}
+    {{ device_table('geral', 'geral-form', devices|length ~ ' de ' ~ total_count ~ ' máquina(s)',
+                    show_os=True, details=True) }}
+{% elif not sync_state or not sync_state.last_synced_at %}
+    {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar a lista de máquinas do Absolute.') }}
+{% elif total_count %}
+    {{ empty_state('bi-search', 'Nenhuma máquina encontrada com os filtros aplicados.') }}
+{% else %}
+    {{ empty_state('bi-laptop', 'Nenhuma máquina com agente ativo no Absolute.') }}
+{% endif %}
+{% endblock %}

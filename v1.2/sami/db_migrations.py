@@ -21,6 +21,20 @@ _COLUMNS = [
     ("users", "is_admin", "BOOLEAN NOT NULL DEFAULT 0"),
     ("audit_log", "reverts_log_id", "INTEGER"),
     ("software_rule_log", "reverts_log_id", "INTEGER"),
+    ("devices", "local_ip", "VARCHAR(64)"),
+    ("devices", "public_ip", "VARCHAR(64)"),
+    ("devices", "cpu_name", "VARCHAR(255)"),
+    ("devices", "cpu_cores", "INTEGER"),
+    ("devices", "cpu_threads", "INTEGER"),
+    ("devices", "cpu_speed_mhz", "INTEGER"),
+    ("devices", "ram_bytes", "BIGINT"),
+    ("devices", "geo_city", "VARCHAR(120)"),
+    ("devices", "geo_state", "VARCHAR(120)"),
+    ("devices", "geo_country", "VARCHAR(120)"),
+    ("devices", "geo_latitude", "FLOAT"),
+    ("devices", "geo_longitude", "FLOAT"),
+    ("devices", "geo_accuracy_m", "INTEGER"),
+    ("devices", "geo_updated_at", "DATETIME"),
 ]
 
 

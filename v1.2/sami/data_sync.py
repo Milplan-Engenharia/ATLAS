@@ -21,9 +21,11 @@ from sami.models import (
     EmcContractItem,
     EmcCredential,
     InstalledSoftware,
+    SoftwareFirstSeen,
     SyncState,
 )
 from sami.security import decrypt_secret
+from sami.software_rules import normalize_name
 
 
 @dataclass
@@ -43,6 +45,47 @@ def _get_or_create_sync_state(source: str) -> SyncState:
         state = SyncState(source=source)
         db.session.add(state)
     return state
+
+
+def _int_or_none(value) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _float_or_none(value) -> float | None:
+    try:
+        return float(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _apply_device_details(device: Device, item: dict) -> None:
+    """IP, processador, memória e última localização (linha expandida da tela Geral)."""
+    device.local_ip = _clip(item.get("localIp"), 64)
+    device.public_ip = _clip(item.get("publicIp"), 64)
+
+    cpu = item.get("cpu") if isinstance(item.get("cpu"), dict) else {}
+    device.cpu_name = _clip(" ".join(str(cpu.get("name") or "").split()), 255)
+    device.cpu_cores = _int_or_none(cpu.get("physicalCores"))
+    device.cpu_threads = _int_or_none(cpu.get("logicalCores"))
+    device.cpu_speed_mhz = _int_or_none(cpu.get("processorSpeed"))
+    device.ram_bytes = _int_or_none(item.get("totalPhysicalRamBytes"))
+
+    geo_data = item.get("geoData") if isinstance(item.get("geoData"), dict) else {}
+    location = geo_data.get("location") if isinstance(geo_data.get("location"), dict) else {}
+    address = location.get("geoAddress") if isinstance(location.get("geoAddress"), dict) else {}
+    point = location.get("point") if isinstance(location.get("point"), dict) else {}
+    coordinates = point.get("coordinates") if isinstance(point.get("coordinates"), list) else []
+    device.geo_city = _clip(address.get("city"), 120)
+    device.geo_state = _clip(address.get("state"), 120)
+    device.geo_country = _clip(address.get("country"), 120)
+    # GeoJSON: coordinates = [longitude, latitude].
+    device.geo_longitude = _float_or_none(coordinates[0]) if len(coordinates) == 2 else None
+    device.geo_latitude = _float_or_none(coordinates[1]) if len(coordinates) == 2 else None
+    device.geo_accuracy_m = _int_or_none(location.get("accuracy"))
+    device.geo_updated_at = parse_absolute_datetime(location.get("lastUpdateDateTimeUtc"))
 
 
 def sync_absolute(performed_by: str) -> tuple[int | None, int, int, str | None]:
@@ -90,6 +133,7 @@ def sync_absolute(performed_by: str) -> tuple[int | None, int, int, str | None]:
         device.os_build = operating_system.get("build")
 
         device.last_connected_at = parse_absolute_datetime(item.get("lastConnectedDateTimeUtc"))
+        _apply_device_details(device, item)
 
         device.last_synced_at = datetime.utcnow()
 
@@ -177,6 +221,46 @@ def _clip(value, size: int) -> str | None:
     return str(value)[:size]
 
 
+def _update_first_seen(rows, now: datetime) -> None:
+    """Mantém `software_first_seen` (primeira aparição de cada software no parque).
+
+    Para cada nome normalizado, a data é a detecção mais antiga entre as instalações
+    atuais (firstDetectDateTimeUtc; sem ela, a data de instalação; sem as duas, agora).
+    Uma data já gravada nunca avança — só recua, se o Absolute informar uma mais antiga.
+    """
+    current: dict[str, dict] = {}
+    for row in rows:
+        key = normalize_name(row["app_name"])[:500]
+        if not key:
+            continue
+        seen_at = row["first_detected_at"] or row["installed_at"] or now
+        entry = current.get(key)
+        if entry is None or seen_at < entry["first_seen_at"]:
+            current[key] = {
+                "name_key": key,
+                "name": row["app_name"],
+                "publisher": row["app_publisher"],
+                "first_seen_at": seen_at,
+                "first_device_uid": row["device_uid"],
+                "last_seen_at": now,
+            }
+
+    existing = {item.name_key: item for item in SoftwareFirstSeen.query.all()}
+    inserts = []
+    for key, entry in current.items():
+        item = existing.get(key)
+        if item is None:
+            inserts.append(entry)
+            continue
+        item.name = entry["name"]
+        item.publisher = entry["publisher"] or item.publisher
+        item.last_seen_at = now
+        if entry["first_seen_at"] < item.first_seen_at:
+            item.first_seen_at = entry["first_seen_at"]
+            item.first_device_uid = entry["first_device_uid"]
+    db.session.bulk_insert_mappings(SoftwareFirstSeen, inserts)
+
+
 def sync_softwares(performed_by: str) -> SoftwaresResult:
     """Softwares instalados por dispositivo (Absolute) — Módulo 6.
 
@@ -242,6 +326,8 @@ def sync_softwares(performed_by: str) -> SoftwaresResult:
             result.removed += InstalledSoftware.query.filter(InstalledSoftware.device_app_id.in_(chunk)).delete(
                 synchronize_session=False
             )
+
+    _update_first_seen(rows.values(), now)
 
     state = _get_or_create_sync_state("softwares")
     state.last_synced_at = now

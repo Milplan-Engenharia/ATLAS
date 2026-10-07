@@ -3,7 +3,7 @@
 {% from "_ui.html" import filter_card, empty_state, registro_tabs, undo_notes with context %}
 {% block title %}Registro{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">Histórico de alterações da blacklist e da whitelist de softwares (Módulo 6 e Configurações).</p>
+<p class="text-secondary mb-0 small">Histórico de alterações da blacklist e da whitelist de softwares (tela Softwares e Configurações).</p>
 {% endblock %}
 {% block page_actions %}
 <a href="{{ url_for('registro.exportar_softwares_csv') }}{% if request.query_string %}?{{ request.query_string.decode() }}{% endif %}"

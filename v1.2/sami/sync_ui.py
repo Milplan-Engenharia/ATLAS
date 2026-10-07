@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from flask import current_app, flash
 from flask_login import current_user
 
-from sami.data_sync import sync_all, sync_despachos, sync_softwares
+from sami.data_sync import sync_all, sync_despachos
 from sami.extensions import db
 from sami.models import SyncState
 
@@ -69,15 +69,3 @@ def run_sync_despachos() -> None:
         nomes = ", ".join(arquivo for arquivo, _exc in result.falhas[:5])
         mais = f" e mais {len(result.falhas) - 5}" if len(result.falhas) > 5 else ""
         flash(f"Mapas não lidos (abertos ou sincronizando?): {nomes}{mais}.", "warning")
-
-
-def run_sync_softwares() -> None:
-    """Softwares instalados (Módulo 6) com as mensagens de resultado."""
-    result = sync_softwares(current_user.username)
-    db.session.commit()
-
-    if result.error:
-        flash(f"Softwares (Absolute): {result.error}", "danger")
-        return
-    suffix = f" ({result.removed} removida(s) do cache)" if result.removed else ""
-    flash(f"Softwares (Absolute): {result.count} instalação(ões) atualizadas.{suffix}", "success")
