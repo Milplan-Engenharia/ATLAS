@@ -151,7 +151,9 @@ function Grant-ServiceLogonRight([string]$account) {
     # "Fazer logon como serviço" (SeServiceLogonRight) — sc.exe/CIM não concedem sozinhos.
     # Se uma GPO definir esse direito, ela sobrescreve isto: incluir a conta na GPO.
     $sid = Get-AccountSid $account
-    $tmp = Join-Path $env:TEMP ("sami-secedit-" + [guid]::NewGuid())
+    # Caminho longo: com o nome curto do perfil (ex. C:\Users\SVC~1.SAM) o Remove-Item do
+    # finally falha com erro terminante e interrompe a instalação (mesmo caso do build_package).
+    $tmp = Join-Path (Get-Item $env:TEMP).FullName ("sami-secedit-" + [guid]::NewGuid())
     New-Item -ItemType Directory $tmp | Out-Null
     try {
         $inf = Join-Path $tmp "export.inf"
@@ -171,7 +173,8 @@ function Grant-ServiceLogonRight([string]$account) {
         Invoke-Native secedit.exe @("/configure", "/db", (Join-Path $tmp "sami.sdb"), "/cfg", $cfg, "/areas", "USER_RIGHTS", "/quiet")
         Write-Info "Concedido 'Fazer logon como serviço' a $account."
     } finally {
-        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+        # Limpeza da pasta temporária nunca deve derrubar a instalação.
+        try { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction Stop } catch { Write-Warn "Não foi possível apagar $tmp (pode ser removida à mão)." }
     }
 }
 
@@ -396,7 +399,12 @@ $grants = @("*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F")
 if ($serviceAccountName -and $serviceAccountName -ine "LocalSystem") {
     $grants += "*$(Get-AccountSid $serviceAccountName):(OI)(CI)M"
 }
-Invoke-Native icacls.exe (@($InstallDir, "/inheritance:r", "/grant:r") + $grants + @("/T", "/C", "/Q"))
+# Só a raiz recebe as permissões explícitas (sem herança de C:\); todo o conteúdo volta a
+# herdar dela. Não usar /T junto com /inheritance:r /grant:r: nos arquivos as entradas
+# (OI)(CI) não se aplicam e eles ficavam sem nenhuma permissão (nem para o serviço —
+# "Acesso negado" ao iniciar o nssm.exe).
+Invoke-Native icacls.exe (@($InstallDir, "/inheritance:r", "/grant:r") + $grants + @("/C", "/Q"))
+Invoke-Native icacls.exe @((Join-Path $InstallDir "*"), "/reset", "/T", "/C", "/Q")
 Write-Info "Acesso restrito a Administradores, SYSTEM e $serviceAccountName."
 
 # --- Firewall ----------------------------------------------------------------------------
