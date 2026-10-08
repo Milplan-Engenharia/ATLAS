@@ -81,6 +81,134 @@ document.addEventListener("DOMContentLoaded", function () {
     refresh();
 });
 
+// Ordenação das tabelas: clicar no cabeçalho de uma coluna ordena crescente (A→Z, menor→maior,
+// mais antiga→mais recente); clicar de novo inverte. Vale para toda tabela com <thead>, inclusive
+// as carregadas depois (ex.: softwares de uma máquina) — exceto o calendário e tabelas/colunas
+// com data-no-sort. Linhas expansíveis (aria-controls) andam junto com a linha de detalhe.
+// Valores vazios ("—") ficam sempre no fim. Ordem só nesta tela (recarregar volta à original).
+(function () {
+    var EMPTY = { "": 1, "—": 1, "-": 1, "–": 1 };
+    var collator = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
+
+    function sortableTable(table) {
+        return table && !table.matches(".calendar, [data-no-sort]") && table.tHead;
+    }
+
+    function sortableHeader(th) {
+        // Sem caixa de seleção e com texto visível (as colunas de seta/expandir ficam de fora).
+        if (th.matches("[data-no-sort]") || th.querySelector("input, button, select")) return false;
+        var text = Array.from(th.childNodes).map(function (n) {
+            return n.nodeType === 1 && n.classList.contains("visually-hidden") ? "" : n.textContent;
+        }).join("");
+        return text.trim() !== "";
+    }
+
+    function mark(root) {
+        (root || document).querySelectorAll("table thead th").forEach(function (th) {
+            if (th.dataset.sortReady) return;
+            var table = th.closest("table");
+            if (!sortableTable(table) || !sortableHeader(th)) return;
+            th.dataset.sortReady = "1";
+            th.classList.add("th-sortable");
+            th.setAttribute("tabindex", "0");
+            th.setAttribute("aria-sort", "none");
+            th.title = "Clique para ordenar";
+            var icon = document.createElement("i");
+            icon.className = "bi bi-arrow-down-up sort-icon";
+            icon.setAttribute("aria-hidden", "true");
+            th.appendChild(icon);
+        });
+    }
+
+    // Converte o texto da célula em algo comparável: data, número ou texto.
+    function sortValue(cell) {
+        if (!cell) return { empty: true };
+        var raw = (cell.dataset.sort !== undefined ? cell.dataset.sort : cell.innerText || "").trim();
+        var text = raw.split("\n")[0].trim();
+        if (EMPTY[text]) return { empty: true };
+        // 07/10/2026 11:56[:00] ou 07/10 11:56 (ano atual)
+        var d = text.match(/^(\d{2})\/(\d{2})(?:\/(\d{4}))?(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+        if (d && (d[3] || d[4])) {
+            var year = d[3] ? +d[3] : new Date().getFullYear();
+            return { num: new Date(year, +d[2] - 1, +d[1], +(d[4] || 0), +(d[5] || 0), +(d[6] || 0)).getTime() };
+        }
+        // 838 · 1.486 · 31,7 GB · 2,40 GHz · +3 na whitelist
+        // (o número precisa terminar em espaço, "%" ou no fim: "1FPKVN2" e "10.0.0.1" são texto)
+        var n = text.match(/^[+-]?\d{1,3}(?:\.\d{3})+(?:,\d+)?(?=\s|$|%)|^[+-]?\d+(?:,\d+)?(?=\s|$|%)/);
+        if (n && text.replace(n[0], "").trim().length <= 20) {
+            return { num: parseFloat(n[0].replace(/\./g, "").replace(",", ".")), text: text };
+        }
+        return { text: text };
+    }
+
+    function compare(a, b) {
+        if (a.num !== undefined && b.num !== undefined) return a.num - b.num;
+        return collator.compare(a.text !== undefined ? a.text : String(a.num), b.text !== undefined ? b.text : String(b.num));
+    }
+
+    function sortBy(th) {
+        var table = th.closest("table");
+        var tbody = table.tBodies[0];
+        if (!tbody) return;
+        var index = Array.from(th.parentNode.children).indexOf(th);
+        var dir = th.getAttribute("aria-sort") === "ascending" ? -1 : 1;
+
+        // Agrupa cada linha com a sua linha de detalhe (aria-controls). Linhas que ocupam a
+        // tabela toda (ex.: "Nenhum software encontrado") ficam no fim, fora da ordenação.
+        var rows = Array.from(tbody.rows);
+        var detailIds = {};
+        rows.forEach(function (r) { if (r.getAttribute("aria-controls")) detailIds[r.getAttribute("aria-controls")] = r; });
+        var groups = [], fixed = [];
+        rows.forEach(function (r) {
+            if (r.id && detailIds[r.id]) return; // vai junto com a linha principal
+            if (r.cells.length === 1 && r.cells[0].colSpan > 1) { fixed.push([r]); return; }
+            var group = [r];
+            var detail = r.getAttribute("aria-controls") && document.getElementById(r.getAttribute("aria-controls"));
+            if (detail && detail.parentNode === tbody) group.push(detail);
+            groups.push({ rows: group, value: sortValue(r.cells[index]), pos: groups.length });
+        });
+
+        groups.sort(function (a, b) {
+            if (a.value.empty || b.value.empty) {
+                if (a.value.empty && b.value.empty) return a.pos - b.pos;
+                return a.value.empty ? 1 : -1; // vazios sempre no fim
+            }
+            return dir * compare(a.value, b.value) || a.pos - b.pos;
+        });
+        groups.concat(fixed).forEach(function (g) {
+            (g.rows || g).forEach(function (r) { tbody.appendChild(r); });
+        });
+
+        th.parentNode.querySelectorAll("th.th-sortable").forEach(function (other) {
+            other.setAttribute("aria-sort", "none");
+            other.querySelector(".sort-icon").className = "bi bi-arrow-down-up sort-icon";
+        });
+        th.setAttribute("aria-sort", dir === 1 ? "ascending" : "descending");
+        th.querySelector(".sort-icon").className = "bi " + (dir === 1 ? "bi-sort-up" : "bi-sort-down") + " sort-icon active";
+    }
+
+    document.addEventListener("click", function (e) {
+        var th = e.target.closest("th.th-sortable");
+        if (th) sortBy(th);
+    });
+    document.addEventListener("keydown", function (e) {
+        var th = e.target.closest && e.target.closest("th.th-sortable");
+        if (th && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            sortBy(th);
+        }
+    });
+    document.addEventListener("DOMContentLoaded", function () {
+        mark();
+        // Tabelas que chegam depois (fragmentos carregados sob demanda).
+        new MutationObserver(function (mutations) {
+            mutations.forEach(function (m) {
+                m.addedNodes.forEach(function (n) { if (n.nodeType === 1 && n.querySelector) mark(n); });
+            });
+        }).observe(document.body, { childList: true, subtree: true });
+    });
+})();
+
 // Chave "Exibir apenas inconformidades" (_ui.html::visao_switch): troca de visão.
 document.addEventListener("DOMContentLoaded", function () {
     document.querySelectorAll("[data-visao-switch]").forEach(function (sw) {

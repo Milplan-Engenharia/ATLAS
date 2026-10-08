@@ -69,6 +69,13 @@ body { font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Robot
 .m5-layout.calendar-hidden .m5-calendar-col { display: none; }
 .m5-layout.calendar-hidden .m5-list-col { flex: 0 0 auto; width: 100%; }
 
+/* Ordenação das tabelas (sami.js): cabeçalho clicável com seta indicando o sentido. */
+th.th-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+th.th-sortable:hover { color: var(--bs-primary); }
+th.th-sortable .sort-icon { margin-left: .3rem; font-size: .75em; opacity: .35; }
+th.th-sortable:hover .sort-icon { opacity: .7; }
+th.th-sortable .sort-icon.active { opacity: 1; color: var(--bs-primary); }
+
 /* Linha de indicadores (info-box) sempre numa linha só: os cards dividem a largura e, em
    telas estreitas, a linha rola para o lado em vez de quebrar. */
 .kpi-row { flex-wrap: nowrap; overflow-x: auto; }

@@ -34,8 +34,8 @@
             <th>Número de série</th>
             <th>Máquina (Absolute)</th>
             <th>Enviada por</th>
-            <th>Termo</th>
-            {% if actions %}<th class="text-end pe-3">Validação do termo</th>{% else %}<th>Situação</th>{% endif %}
+            <th data-no-sort>Termo</th>
+            {% if actions %}<th class="text-end pe-3" data-no-sort>Validação do termo</th>{% else %}<th>Situação</th>{% endif %}
         </tr>
     </thead>
     <tbody>
@@ -86,7 +86,7 @@
             <th>Número de série</th>
             <th>Máquina (Absolute)</th>
             <th>Situação</th>
-            <th>Termo</th>
+            <th data-no-sort>Termo</th>
             <th>Analista</th>
         </tr>
     </thead>
