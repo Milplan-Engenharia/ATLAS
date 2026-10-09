@@ -250,6 +250,20 @@ def process_requests() -> ProcessResult:
     config.last_checked_at = datetime.utcnow()
     config.last_error = None
     db.session.commit()
+
+    if result.unlocked:
+        # E-mail "nova aprovação pendente" (Configurações > Notificações). Falha no envio não
+        # afeta o processamento: fica no email_log e a tarefa "SAMI - E-mails" tenta de novo.
+        from sami.notifications import notify_new_pending
+
+        try:
+            sent = notify_new_pending(triggered_by="SAMI (formulário)")
+        except Exception as exc:  # noqa: BLE001
+            db.session.rollback()
+            sent = None
+            result.messages.append(f"Aviso por e-mail não enviado: {exc}")
+        if sent and not sent.ok:
+            result.messages.append(f"Aviso por e-mail não enviado: {sent.message}")
     return result
 
 

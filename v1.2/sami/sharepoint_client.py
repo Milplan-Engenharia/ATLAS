@@ -58,6 +58,10 @@ class SharePointClient:
         self._token_expires = time.time() + int(body.get("expires_in", 3600))
         return self._token
 
+    def access_token(self) -> str:
+        """Token do Graph para outras chamadas com o mesmo aplicativo (envio de e-mail — sami/mailer.py)."""
+        return self._get_token()
+
     def _get(self, url: str, params: dict | None = None) -> dict:
         if not url.startswith("http"):
             url = GRAPH + url

@@ -1,4 +1,5 @@
 import os
+import socket
 
 from dotenv import load_dotenv
 
@@ -42,3 +43,7 @@ class Config:
     # Módulo 5: pasta dos mapas e data mínima de modificação dos mapas considerados.
     MAPAS_DIR = os.environ.get("SAMI_MAPAS_DIR", DEFAULT_MAPAS_DIR)
     MAPAS_DESDE = os.environ.get("SAMI_MAPAS_DESDE", "2026-01-01")
+
+    # Endereço do SAMI usado nos links dos e-mails automáticos (sami/notifications.py). Sem
+    # SAMI_BASE_URL, usa o nome completo deste servidor e a porta do serviço.
+    BASE_URL = os.environ.get("SAMI_BASE_URL") or f"http://{socket.getfqdn().lower()}:{os.environ.get('SAMI_PORT', '8080')}"

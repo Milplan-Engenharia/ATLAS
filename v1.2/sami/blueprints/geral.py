@@ -268,6 +268,8 @@ def buscar_solicitacoes():
             f"{result.rejected} recusada(s), {result.errors} com erro no desbloqueio.",
             "success" if not result.errors else "warning",
         )
+        for message in result.messages:
+            flash(message, "warning")
     return _back_to(request.form.get("visao"))
 
 

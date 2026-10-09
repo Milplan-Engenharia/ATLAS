@@ -152,7 +152,7 @@
                         </a>
                     </li>
                     <li class="nav-item">
-                        <a href="{{ url_for('settings.index') }}" class="nav-link {{ 'active' if current_blueprint == 'settings' }}">
+                        <a href="{{ url_for('settings.index') }}" class="nav-link {{ 'active' if current_blueprint in ('settings', 'notificacoes') }}">
                             <i class="nav-icon bi bi-gear"></i><p>Configurações</p>
                         </a>
                     </li>

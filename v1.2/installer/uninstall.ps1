@@ -32,7 +32,7 @@ if ($svc) {
     Write-Host "Serviço '$ServiceName' não existe."
 }
 
-foreach ($t in @("SAMI - Despachos notebooks", "SAMI - Backup", "SAMI - Softwares", "SAMI - Solicitacoes")) {
+foreach ($t in @("SAMI - Despachos notebooks", "SAMI - Backup", "SAMI - Softwares", "SAMI - Solicitacoes", "SAMI - E-mails")) {
     if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $t -Confirm:$false
         Write-Host "Tarefa '$t' removida."

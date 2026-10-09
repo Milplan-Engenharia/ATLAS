@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Configurações{% endblock %}
-{% block page_title %}Configurações de credenciais{% endblock %}
+{% block page_title %}Configurações{% endblock %}
 {% block page_subtitle %}<p class="text-secondary mb-0 small">As credenciais ficam salvas de forma permanente (cifradas) e não precisam ser reconfiguradas a cada abertura do SAMI.</p>{% endblock %}
 
 
@@ -27,6 +27,14 @@
     </li>
     <li class="nav-item" role="presentation">
         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-sharepoint" type="button" role="tab"><i class="bi bi-microsoft me-1"></i>SharePoint (solicitações)</button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-email" type="button" role="tab">
+            <i class="bi bi-envelope-at me-1"></i>Contas de e-mail <span class="badge text-bg-secondary ms-1">{{ email_accounts|length }}</span>
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-notificacoes" type="button" role="tab"><i class="bi bi-bell me-1"></i>Notificações</button>
     </li>
 </ul>
 
@@ -446,6 +454,16 @@
             {% endif %}
         </div>
     </div>
+
+    {# ---------------- Contas de e-mail ---------------- #}
+    <div class="tab-pane fade" id="tab-email" role="tabpanel">
+        {% include "_settings_email.html" %}
+    </div>
+
+    {# ---------------- Notificações (e-mails automáticos) ---------------- #}
+    <div class="tab-pane fade" id="tab-notificacoes" role="tabpanel">
+        {% include "_settings_notificacoes.html" %}
+    </div>
 </div>
 {% endblock %}
 
@@ -482,6 +500,17 @@ document.addEventListener("DOMContentLoaded", function () {
             });
             table.querySelector("tr[data-sw-empty]").classList.toggle("d-none", visible > 0);
         });
+    });
+    // Agendamentos (aba Notificações): mostra só os campos da periodicidade escolhida.
+    document.querySelectorAll("[data-schedule]").forEach(function (box) {
+        var select = box.querySelector("[data-schedule-frequency]");
+        function update() {
+            box.querySelectorAll("[data-schedule-show]").forEach(function (el) {
+                el.classList.toggle("d-none", el.dataset.scheduleShow !== select.value);
+            });
+        }
+        select.addEventListener("change", update);
+        update();
     });
     document.querySelectorAll('[data-bs-toggle="tab"]').forEach(function (btn) {
         btn.addEventListener("shown.bs.tab", function () {

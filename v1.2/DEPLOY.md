@@ -67,8 +67,10 @@ em `logs\servico.log`); concede "Fazer logon como serviço" à conta; restringe 
 de `C:\SAMI`; cria a regra de firewall e as tarefas "SAMI - Despachos notebooks" (de hora em
 hora), "SAMI - Backup" (diário, 02:00, em `C:\SAMI\backups`, 30 cópias), "SAMI - Softwares"
 (diário, 03:00: inventário de softwares do Absolute, que não roda mais no "Atualizar dados"
-das telas) e "SAMI - Solicitacoes" (a cada 5 min: lê o formulário de desbloqueio das filiais
-no SharePoint, se ativado em Configurações); inicia o serviço e confere se `/login` responde.
+das telas), "SAMI - Solicitacoes" (a cada 5 min: lê o formulário de desbloqueio das filiais
+no SharePoint, se ativado em Configurações) e "SAMI - E-mails" (a cada 5 min: envia os e-mails
+automáticos que estiverem na hora — Configurações > Notificações); inicia o serviço e confere
+se `/login` responde.
 
 Principais parâmetros (lista completa: `Get-Help .\installer\install.ps1 -Full`):
 
@@ -83,6 +85,7 @@ Principais parâmetros (lista completa: `Get-Help .\installer\install.ps1 -Full`
 | `-DespachosIntervalHours` | `1` | Intervalo da tarefa dos mapas; `0` não cria |
 | `-SoftwaresAt` | `03:00` | Horário diário da tarefa do inventário de softwares; `0` remove |
 | `-SolicitacoesIntervalMinutes` | `5` | Intervalo da leitura do formulário de desbloqueio; `0` remove |
+| `-EmailsIntervalMinutes` | `5` | Intervalo da conferência dos e-mails automáticos; `0` remove |
 | `-BackupDir` | `C:\SAMI\backups` | Destino do backup diário (ex. `\\fileserver\backup\SAMI`) |
 
 Sem `-ServiceAccount`, o serviço roda com a conta virtual `NT SERVICE\SAMI` e as tarefas como
@@ -220,6 +223,10 @@ SAMI_SESSION_IDLE_MINUTES=30
 # Módulo 5 — pasta dos mapas de movimentação (ver passo 10) e data mínima dos mapas
 SAMI_MAPAS_DIR=C:\Users\svc-sami\MILPLAN ENGENHARIA S.A\FIN - TI - Documentos\Documentacao\Registros GAT\MAPA EQUIPAMENTOS SUP
 SAMI_MAPAS_DESDE=2026-01-01
+
+# Endereço do SAMI nos links dos e-mails automáticos (opcional; padrão: http://<nome completo
+# do servidor>:<SAMI_PORT>). Usar o endereço que os analistas abrem, ex. com HTTPS/IIS na frente.
+# SAMI_BASE_URL=https://sami.milplan.local
 ```
 
 Gerar a `SAMI_FLASK_SECRET_KEY`:

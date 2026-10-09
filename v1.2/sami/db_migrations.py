@@ -37,6 +37,7 @@ _COLUMNS = [
     ("devices", "geo_updated_at", "DATETIME"),
     ("sync_state", "unblocked_at", "DATETIME"),
     ("sync_state", "unblocked_by", "VARCHAR(80)"),
+    ("unlock_requests", "notified_at", "DATETIME"),
 ]
 
 

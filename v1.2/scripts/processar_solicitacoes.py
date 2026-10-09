@@ -66,6 +66,8 @@ def run() -> int:
                 result.rejected,
                 result.errors,
             )
+        for message in result.messages:
+            log.warning(message)
     return 0
 
 

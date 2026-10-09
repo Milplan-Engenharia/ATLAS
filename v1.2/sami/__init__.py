@@ -34,11 +34,23 @@ def create_app(config_class=Config):
         run_light_migrations()
 
     from sami import auth
-    from sami.blueprints import dashboard, geral, modulo1, modulo4, modulo5, modulo6, registro, settings, usuarios
+    from sami.blueprints import (
+        dashboard,
+        geral,
+        modulo1,
+        modulo4,
+        modulo5,
+        modulo6,
+        notificacoes,
+        registro,
+        settings,
+        usuarios,
+    )
 
     app.register_blueprint(auth.bp)
     app.register_blueprint(dashboard.bp)
     app.register_blueprint(settings.bp)
+    app.register_blueprint(notificacoes.bp)
     app.register_blueprint(geral.bp)
     app.register_blueprint(modulo1.bp)
     app.register_blueprint(modulo4.bp)

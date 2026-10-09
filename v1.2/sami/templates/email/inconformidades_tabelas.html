@@ -1,0 +1,27 @@
+{%- set th = "text-align:left;padding:6px 8px;background:#f1f3f5;border:1px solid #dee2e6;font-size:13px;" -%}
+{%- set td = "padding:6px 8px;border:1px solid #dee2e6;font-size:13px;vertical-align:top;" -%}
+{% for module_id, rows in report.rows_by_module.items() if rows %}
+<h3 style="font-size:15px;margin:20px 0 8px 0;color:#0d6efd;">{{ module_label(module_id) }} ({{ rows|length }})</h3>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:0 0 18px 0;">
+    <tr>
+        <th style="{{ th }}">Máquina</th>
+        <th style="{{ th }}">Nº de série</th>
+        <th style="{{ th }}">Patrimônio</th>
+        <th style="{{ th }}">Último usuário</th>
+        <th style="{{ th }}">Última conexão</th>
+        <th style="{{ th }}">{{ detail_labels.get(module_id, 'Detalhe') }}</th>
+    </tr>
+    {% for row in rows %}
+    <tr>
+        <td style="{{ td }}">{{ row.device_name or '(sem nome)' }}</td>
+        <td style="{{ td }}">{{ row.serial_number or '' }}</td>
+        <td style="{{ td }}">{{ row.imobilizado or '' }}</td>
+        <td style="{{ td }}">{{ row.current_username or '' }}</td>
+        <td style="{{ td }}">{{ row.last_connected_at|brt('%d/%m/%Y %H:%M') }}</td>
+        <td style="{{ td }}">{{ row.detail }}</td>
+    </tr>
+    {% endfor %}
+</table>
+{% else %}
+<p style="color:#198754;"><strong>Nenhuma inconformidade encontrada nos módulos acompanhados.</strong></p>
+{% endfor %}

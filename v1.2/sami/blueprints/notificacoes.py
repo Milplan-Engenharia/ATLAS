@@ -1,0 +1,470 @@
+"""Configurações > E-mail (contas de envio) e Configurações > Notificações (relatório de
+inconformidades por filial e e-mails de aprovações pendentes) — ver sami/notifications.py.
+
+As abas ficam na própria tela de Configurações (`settings_context` alimenta o template);
+aqui ficam as ações, a tela de cadastro de conta e a de edição do modelo do e-mail.
+"""
+import re
+from datetime import datetime
+
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+
+from sami.auth import require_admin
+from sami.extensions import db
+from sami.inconformidades import DESCRIPTIONS, REPORT_MODULES, branch_report, collect, module_label
+from sami.mailer import EMAIL_RE, invalid_addresses, split_addresses
+from sami.models import (
+    ApprovalNotificationRecipient,
+    EmailAccount,
+    EmailLog,
+    InconformityReportBranch,
+    User,
+)
+from sami.notifications import (
+    DEFAULT_BODY,
+    DEFAULT_SUBJECT,
+    PLACEHOLDERS,
+    WEEKDAY_LABELS,
+    build_inconformity_email,
+    get_approval_config,
+    get_inconformity_config,
+    next_occurrence,
+    pending_approvals,
+    schedule_summary,
+    send_approval_report,
+    send_inconformity_report,
+    send_test,
+    sync_branches,
+)
+from sami.security import encrypt_secret
+from sami.unlock_requests import get_config as get_sharepoint_config
+
+bp = Blueprint("notificacoes", __name__, url_prefix="/configuracoes")
+bp.before_request(require_admin)
+
+EMAIL_TAB = "#email"
+NOTIF_TAB = "#notificacoes"
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _settings(anchor: str):
+    return redirect(url_for("settings.index") + anchor)
+
+
+def settings_context() -> dict:
+    """Dados das abas E-mail e Notificações da tela de Configurações."""
+    inconf = get_inconformity_config()
+    approvals = get_approval_config()
+    branches = sync_branches()
+    collected = collect()
+    counts = {
+        b.id: branch_report(b.filial, b.module_list, collected).total if b.module_list else 0 for b in branches
+    }
+    accounts = EmailAccount.query.order_by(EmailAccount.name).all()
+    return {
+        "email_accounts": accounts,
+        "active_email_accounts": [a for a in accounts if a.active],
+        "inconf_cfg": inconf,
+        "inconf_branches": branches,
+        "inconf_counts": counts,
+        "inconf_schedule": schedule_summary(inconf),
+        "inconf_next": next_occurrence(inconf) if inconf.enabled else None,
+        "report_modules": [(m, module_label(m), DESCRIPTIONS[m]) for m in REPORT_MODULES],
+        "approval_cfg": approvals,
+        "approval_recipients": ApprovalNotificationRecipient.query.order_by(ApprovalNotificationRecipient.email).all(),
+        "approval_schedule": schedule_summary(approvals),
+        "approval_next": next_occurrence(approvals) if approvals.report_enabled else None,
+        "approval_pending_count": len(pending_approvals()),
+        "user_emails": [e for (e,) in db.session.query(User.email).filter(User.email.isnot(None), User.active.is_(True))],
+        "weekday_labels": WEEKDAY_LABELS,
+        "email_logs": EmailLog.query.order_by(EmailLog.id.desc()).limit(25).all(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Contas de e-mail
+# ---------------------------------------------------------------------------
+
+
+def _account_or_404(account_id: int) -> EmailAccount:
+    account = db.session.get(EmailAccount, account_id)
+    if account is None:
+        abort(404)
+    return account
+
+
+def _accounts_in_use(account: EmailAccount) -> list[str]:
+    uses = []
+    if get_inconformity_config().account_id == account.id:
+        uses.append("relatório de inconformidades")
+    if get_approval_config().account_id == account.id:
+        uses.append("aprovações pendentes")
+    return uses
+
+
+@bp.route("/email/contas/nova")
+@bp.route("/email/contas/<int:account_id>")
+@login_required
+def account_form(account_id=None):
+    account = _account_or_404(account_id) if account_id else None
+    return render_template(
+        "email_conta.html",
+        account=account,
+        sp_config=get_sharepoint_config(),
+        in_use=_accounts_in_use(account) if account else [],
+        security_labels=EmailAccount.SECURITY_LABELS,
+    )
+
+
+@bp.route("/email/contas/salvar", methods=["POST"])
+@bp.route("/email/contas/<int:account_id>/salvar", methods=["POST"])
+@login_required
+def save_account(account_id=None):
+    account = _account_or_404(account_id) if account_id else EmailAccount()
+    form = request.form
+    back = redirect(url_for("notificacoes.account_form", account_id=account_id) if account_id else url_for("notificacoes.account_form"))
+
+    name = form.get("name", "").strip()
+    provider = form.get("provider", EmailAccount.PROVIDER_SMTP)
+    from_address = form.get("from_address", "").strip()
+    if not name or not from_address:
+        flash("Informe o nome da conta e o endereço do remetente.", "danger")
+        return back
+    if not EMAIL_RE.match(from_address):
+        flash(f"Endereço do remetente inválido: {from_address}", "danger")
+        return back
+    if provider not in EmailAccount.PROVIDER_LABELS:
+        flash("Tipo de conta inválido.", "danger")
+        return back
+    duplicate = EmailAccount.query.filter(EmailAccount.name == name, EmailAccount.id != (account.id or 0)).first()
+    if duplicate:
+        flash(f"Já existe uma conta chamada \"{name}\".", "danger")
+        return back
+
+    account.name = name
+    account.provider = provider
+    account.from_address = from_address
+    account.from_name = form.get("from_name", "").strip() or None
+    account.active = bool(form.get("active"))
+
+    if provider == EmailAccount.PROVIDER_SMTP:
+        host = form.get("smtp_host", "").strip()
+        security = form.get("smtp_security", "starttls")
+        try:
+            port = int(form.get("smtp_port") or (465 if security == "ssl" else 587))
+        except ValueError:
+            flash("Porta SMTP inválida.", "danger")
+            return back
+        if not host:
+            flash("Informe o servidor SMTP.", "danger")
+            return back
+        account.smtp_host = host
+        account.smtp_port = port
+        account.smtp_security = security if security in EmailAccount.SECURITY_LABELS else "starttls"
+        account.smtp_username = form.get("smtp_username", "").strip() or None
+        password = form.get("smtp_password", "")
+        if password:
+            account.smtp_password_encrypted = encrypt_secret(password)
+        elif not account.smtp_username:
+            account.smtp_password_encrypted = None
+    else:
+        account.graph_use_sharepoint_app = form.get("graph_app") != "own"
+        if not account.graph_use_sharepoint_app:
+            account.graph_tenant_id = form.get("graph_tenant_id", "").strip() or None
+            account.graph_client_id = form.get("graph_client_id", "").strip() or None
+            secret = form.get("graph_client_secret", "")
+            if secret:
+                account.graph_client_secret_encrypted = encrypt_secret(secret)
+            if not (account.graph_tenant_id and account.graph_client_id and account.graph_client_secret_encrypted):
+                flash("Informe o tenant, o client ID e o client secret do aplicativo.", "danger")
+                return back
+
+    account.updated_at = datetime.utcnow()
+    account.updated_by = current_user.username
+    if account.id is None:
+        db.session.add(account)
+    db.session.commit()
+    flash(f"Conta \"{account.name}\" salva. Use \"Enviar e-mail de teste\" para conferir.", "success")
+    return redirect(url_for("notificacoes.account_form", account_id=account.id))
+
+
+@bp.route("/email/contas/<int:account_id>/testar", methods=["POST"])
+@login_required
+def test_account(account_id):
+    account = _account_or_404(account_id)
+    to = request.form.get("to", "").strip()
+    if not EMAIL_RE.match(to):
+        flash("Informe um endereço válido para receber o teste.", "danger")
+    else:
+        result = send_test(account, to, current_user.username)
+        if result.status == "ok":
+            flash(f"E-mail de teste enviado para {to}. Confira a caixa de entrada (e o lixo eletrônico).", "success")
+        else:
+            flash(f"Falha no envio pela conta \"{account.name}\": {result.message}", "danger")
+    if request.form.get("back") == "settings":
+        return _settings(EMAIL_TAB)
+    return redirect(url_for("notificacoes.account_form", account_id=account.id))
+
+
+@bp.route("/email/contas/<int:account_id>/excluir", methods=["POST"])
+@login_required
+def delete_account(account_id):
+    account = _account_or_404(account_id)
+    uses = _accounts_in_use(account)
+    if uses:
+        flash(f"A conta \"{account.name}\" é usada em: {', '.join(uses)}. Escolha outra conta lá antes de excluí-la.", "warning")
+        return _settings(EMAIL_TAB)
+    db.session.delete(account)
+    db.session.commit()
+    flash(f"Conta \"{account.name}\" excluída.", "success")
+    return _settings(EMAIL_TAB)
+
+
+# ---------------------------------------------------------------------------
+# Agendamento (formulários de inconformidades e de aprovações)
+# ---------------------------------------------------------------------------
+
+
+def _read_schedule(cfg, prefix: str) -> str | None:
+    """Lê periodicidade/dia/horário do formulário para `cfg`. Devolve o erro, se houver."""
+    form = request.form
+    frequency = form.get(f"{prefix}frequency", cfg.FREQ_WEEKLY)
+    send_time = form.get(f"{prefix}send_time", "").strip()
+    if frequency not in cfg.FREQ_LABELS:
+        return "Periodicidade inválida."
+    if not TIME_RE.match(send_time):
+        return "Informe o horário do envio no formato HH:MM."
+    weekdays = sorted({int(v) for v in form.getlist(f"{prefix}weekdays") if v.isdigit() and 0 <= int(v) <= 6})
+    if frequency == cfg.FREQ_DAILY and not weekdays:
+        return "Marque ao menos um dia da semana para o envio diário."
+    try:
+        week_day = min(max(int(form.get(f"{prefix}week_day", 0)), 0), 6)
+        month_day = min(max(int(form.get(f"{prefix}month_day", 1)), 1), 31)
+    except ValueError:
+        return "Dia do envio inválido."
+    changed = (frequency, send_time, weekdays, week_day, month_day) != (
+        cfg.frequency, cfg.send_time, cfg.weekday_list, cfg.week_day, cfg.month_day
+    )
+    cfg.frequency = frequency
+    cfg.send_time = send_time
+    if weekdays:
+        cfg.weekdays = ",".join(str(d) for d in weekdays)
+    cfg.week_day = week_day
+    cfg.month_day = month_day
+    if changed or cfg.last_run_at is None:
+        # Agenda nova (ou ligada agora): conta a partir de agora, sem disparar na hora uma
+        # ocorrência que já passou hoje.
+        cfg.last_run_at = datetime.utcnow()
+    return None
+
+
+def _account_from_form() -> tuple[int | None, str | None]:
+    value = request.form.get("account_id", "")
+    if not value:
+        return None, None
+    account = db.session.get(EmailAccount, int(value)) if value.isdigit() else None
+    if account is None:
+        return None, "Conta de envio inválida."
+    return account.id, None
+
+
+# ---------------------------------------------------------------------------
+# Relatório de inconformidades
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/notificacoes/inconformidades", methods=["POST"])
+@login_required
+def save_inconformidades():
+    cfg = get_inconformity_config()
+    error = _read_schedule(cfg, "")
+    account_id, account_error = _account_from_form()
+    if error or account_error:
+        db.session.rollback()
+        flash(error or account_error, "danger")
+        return _settings(NOTIF_TAB)
+
+    was_enabled = cfg.enabled
+    cfg.account_id = account_id
+    cfg.enabled = bool(request.form.get("enabled"))
+    cfg.skip_empty = bool(request.form.get("skip_empty"))
+    if cfg.enabled and not was_enabled:
+        cfg.last_run_at = datetime.utcnow()
+
+    warnings = []
+    for branch in sync_branches():
+        prefix = f"b{branch.id}_"
+        if f"{prefix}present" not in request.form:
+            continue  # filial que entrou no de-para depois de a tela ser aberta
+        addresses = split_addresses(request.form.get(f"{prefix}recipients"))
+        invalid = invalid_addresses(addresses)
+        if invalid:
+            warnings.append(f"{branch.filial}: endereço(s) inválido(s) ignorado(s): {', '.join(invalid)}")
+        branch.recipients = "; ".join(a for a in addresses if a not in invalid) or None
+        branch.modules = ",".join(m for m in REPORT_MODULES if m in request.form.getlist(f"{prefix}modules"))
+        branch.enabled = bool(request.form.get(f"{prefix}enabled"))
+        if branch.enabled and not branch.recipients:
+            warnings.append(f"{branch.filial}: ligada sem destinatário — nada será enviado.")
+        elif branch.enabled and not branch.modules:
+            warnings.append(f"{branch.filial}: ligada sem nenhum módulo marcado — nada será enviado.")
+
+    if cfg.enabled and account_id is None:
+        warnings.append("Envio ligado sem conta de envio escolhida — nada será enviado.")
+    cfg.updated_at = datetime.utcnow()
+    cfg.updated_by = current_user.username
+    db.session.commit()
+    flash("Configuração do relatório de inconformidades salva" + (" (envio automático ligado)." if cfg.enabled else " (envio automático desligado)."), "success")
+    for warning in warnings:
+        flash(warning, "warning")
+    return _settings(NOTIF_TAB)
+
+
+@bp.route("/notificacoes/inconformidades/<int:branch_id>/enviar", methods=["POST"])
+@login_required
+def send_inconformidades_now(branch_id):
+    branch = db.session.get(InconformityReportBranch, branch_id)
+    if branch is None:
+        abort(404)
+    result = send_inconformity_report(branch, current_user.username, manual=True)
+    if result.status == "ok":
+        flash(f"Relatório de inconformidades da filial {branch.filial} {result.message}.", "success")
+    else:
+        flash(f"Relatório da filial {branch.filial} não enviado: {result.message}.", "danger")
+    return _settings(NOTIF_TAB)
+
+
+def _preview_branch(filial: str | None) -> tuple[str, list[str]]:
+    branches = sync_branches()
+    branch = next((b for b in branches if b.filial == filial), None)
+    if branch is None:
+        return (filial or (branches[0].filial if branches else "Filial de exemplo")), list(REPORT_MODULES)
+    return branch.filial, branch.module_list or list(REPORT_MODULES)
+
+
+@bp.route("/notificacoes/inconformidades/modelo", methods=["GET", "POST"])
+@login_required
+def edit_template():
+    cfg = get_inconformity_config()
+    if request.method == "POST":
+        if request.form.get("action") == "restore":
+            cfg.subject_template = None
+            cfg.body_template = None
+            message = "Modelo padrão restaurado."
+        else:
+            subject = " ".join(request.form.get("subject", "").split())
+            body = request.form.get("body", "").strip()
+            if not subject or not body:
+                flash("O assunto e o corpo do e-mail não podem ficar em branco.", "danger")
+                return redirect(url_for("notificacoes.edit_template"))
+            # Igual ao padrão: guarda vazio, para acompanhar melhorias futuras do modelo padrão.
+            cfg.subject_template = None if subject == DEFAULT_SUBJECT else subject[:500]
+            cfg.body_template = None if body == DEFAULT_BODY.strip() else body
+            message = "Modelo do e-mail salvo."
+        cfg.template_updated_at = datetime.utcnow()
+        cfg.template_updated_by = current_user.username
+        db.session.commit()
+        flash(message, "success")
+        return redirect(url_for("notificacoes.edit_template"))
+
+    branches = sync_branches()
+    collected = collect()
+    with_data = [b.filial for b in branches if collected.get(b.filial)]
+    return render_template(
+        "email_modelo.html",
+        cfg=cfg,
+        subject=cfg.subject_template or DEFAULT_SUBJECT,
+        body=cfg.body_template or DEFAULT_BODY,
+        is_default=not cfg.subject_template and not cfg.body_template,
+        placeholders=PLACEHOLDERS,
+        branches=branches,
+        preview_filial=(with_data[0] if with_data else (branches[0].filial if branches else "")),
+    )
+
+
+@bp.route("/notificacoes/inconformidades/modelo/previa", methods=["POST"])
+@login_required
+def preview_template():
+    """Pré-visualização com os dados atuais da filial escolhida (sem salvar)."""
+    filial, modules = _preview_branch(request.form.get("filial"))
+    report = branch_report(filial, modules)
+    subject, html = build_inconformity_email(
+        get_inconformity_config(), report, request.form.get("subject") or " ", request.form.get("body") or " "
+    )
+    return jsonify(subject=subject, html=html, total=report.total)
+
+
+# ---------------------------------------------------------------------------
+# Aprovações pendentes
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/notificacoes/aprovacoes", methods=["POST"])
+@login_required
+def save_aprovacoes():
+    cfg = get_approval_config()
+    error = _read_schedule(cfg, "ap_")
+    account_id, account_error = _account_from_form()
+    if error or account_error:
+        db.session.rollback()
+        flash(error or account_error, "danger")
+        return _settings(NOTIF_TAB)
+
+    notify_on_new = bool(request.form.get("notify_on_new"))
+    if notify_on_new and not cfg.notify_on_new:
+        cfg.notify_since = datetime.utcnow()  # não avisa das solicitações antigas
+    report_enabled = bool(request.form.get("report_enabled"))
+    if report_enabled and not cfg.report_enabled:
+        cfg.last_run_at = datetime.utcnow()
+    cfg.account_id = account_id
+    cfg.notify_on_new = notify_on_new
+    cfg.report_enabled = report_enabled
+    cfg.report_skip_empty = bool(request.form.get("report_skip_empty"))
+    cfg.updated_at = datetime.utcnow()
+    cfg.updated_by = current_user.username
+    db.session.commit()
+    flash("Configuração dos e-mails de aprovações pendentes salva.", "success")
+    if (notify_on_new or report_enabled) and account_id is None:
+        flash("Escolha a conta que envia os e-mails — sem ela nada será enviado.", "warning")
+    if (notify_on_new or report_enabled) and not ApprovalNotificationRecipient.query.count():
+        flash("Adicione ao menos um destinatário — sem ele nada será enviado.", "warning")
+    return _settings(NOTIF_TAB)
+
+
+@bp.route("/notificacoes/aprovacoes/destinatarios", methods=["POST"])
+@login_required
+def add_approval_recipient():
+    addresses = split_addresses(request.form.get("email"))
+    invalid = invalid_addresses(addresses)
+    if not addresses or invalid:
+        flash(f"Endereço inválido: {', '.join(invalid)}" if invalid else "Informe o e-mail do destinatário.", "danger")
+        return _settings(NOTIF_TAB)
+    existing = {r.email.lower() for r in ApprovalNotificationRecipient.query.all()}
+    added = [a for a in addresses if a.lower() not in existing]
+    for address in added:
+        db.session.add(ApprovalNotificationRecipient(email=address, created_by=current_user.username))
+    db.session.commit()
+    flash(f"Destinatário(s) adicionado(s): {', '.join(added)}." if added else "Endereço(s) já cadastrado(s).", "success" if added else "info")
+    return _settings(NOTIF_TAB)
+
+
+@bp.route("/notificacoes/aprovacoes/destinatarios/<int:recipient_id>/excluir", methods=["POST"])
+@login_required
+def delete_approval_recipient(recipient_id):
+    recipient = db.session.get(ApprovalNotificationRecipient, recipient_id)
+    if recipient:
+        db.session.delete(recipient)
+        db.session.commit()
+        flash(f"{recipient.email} não receberá mais os e-mails de aprovações pendentes.", "success")
+    return _settings(NOTIF_TAB)
+
+
+@bp.route("/notificacoes/aprovacoes/enviar", methods=["POST"])
+@login_required
+def send_aprovacoes_now():
+    result = send_approval_report(current_user.username, manual=True)
+    if result.status == "ok":
+        flash(f"Relatório de aprovações pendentes {result.message}.", "success")
+    else:
+        flash(f"Relatório de aprovações pendentes não enviado: {result.message}.", "danger")
+    return _settings(NOTIF_TAB)

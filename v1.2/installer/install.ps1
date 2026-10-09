@@ -64,6 +64,9 @@ param(
     # Intervalo (minutos) da leitura do formulário de desbloqueio (scripts\processar_solicitacoes.py).
     # 0 remove a tarefa. A função em si é ligada/desligada em Configurações > SharePoint.
     [int]$SolicitacoesIntervalMinutes = 5,
+    # Intervalo (minutos) da conferência dos e-mails automáticos (scripts\enviar_emails.py).
+    # 0 remove a tarefa. Os envios em si são ligados/desligados em Configurações > Notificações.
+    [int]$EmailsIntervalMinutes = 5,
     [string]$BackupDir,
     [int]$BackupKeep = 30,
     [switch]$SkipFirewall,
@@ -79,6 +82,7 @@ $TaskDespachos = "SAMI - Despachos notebooks"
 $TaskBackup = "SAMI - Backup"
 $TaskSoftwares = "SAMI - Softwares"
 $TaskSolicitacoes = "SAMI - Solicitacoes"
+$TaskEmails = "SAMI - E-mails"
 $FirewallRule = "SAMI-HTTP"
 $VirtualAccount = "NT SERVICE\$ServiceName"
 $MinPython = [version]"3.12"
@@ -488,6 +492,17 @@ if ($SolicitacoesIntervalMinutes -le 0) {
     $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(2)) -RepetitionInterval (New-TimeSpan -Minutes $SolicitacoesIntervalMinutes)
     Register-SamiTask $TaskSolicitacoes $action $trigger
 } else { Write-Info "'$TaskSolicitacoes' mantida." }
+
+# E-mails automáticos (relatórios de inconformidades e aprovações pendentes): confere a cada
+# poucos minutos se há envio na hora. Sem nada ligado, o script só sai. Só precisa de rede, então SYSTEM serve.
+$existingMail = Get-ScheduledTask -TaskName $TaskEmails -ErrorAction SilentlyContinue
+if ($EmailsIntervalMinutes -le 0) {
+    if ($existingMail) { Unregister-ScheduledTask -TaskName $TaskEmails -Confirm:$false; Write-Info "'$TaskEmails' removida." }
+} elseif ($recreateTasks -or -not $existingMail -or $PSBoundParameters.ContainsKey("EmailsIntervalMinutes")) {
+    $action = New-ScheduledTaskAction -Execute $VenvPythonW -Argument "`"$(Join-Path $InstallDir 'scripts\enviar_emails.py')`"" -WorkingDirectory $InstallDir
+    $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(3)) -RepetitionInterval (New-TimeSpan -Minutes $EmailsIntervalMinutes)
+    Register-SamiTask $TaskEmails $action $trigger
+} else { Write-Info "'$TaskEmails' mantida." }
 
 $existingBkp = Get-ScheduledTask -TaskName $TaskBackup -ErrorAction SilentlyContinue
 if ($SkipBackupTask) {

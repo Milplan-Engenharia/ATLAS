@@ -182,6 +182,8 @@ class UnlockRequest(db.Model):
     unlocked_at = db.Column(db.DateTime, nullable=True)
     decided_at = db.Column(db.DateTime, nullable=True)  # aprovação ou rebloqueio
     decided_by = db.Column(db.String(80), nullable=True)
+    # E-mail "nova aprovação pendente" já enviado (sami/notifications.py) — evita repetir.
+    notified_at = db.Column(db.DateTime, nullable=True)
 
     @property
     def status_label(self) -> str:
@@ -494,3 +496,185 @@ class AuditLog(db.Model):
     error_message = db.Column(db.Text, nullable=True)
     # Preenchido quando esta linha desfaz outra (tela Registro > Desfazer) — ver SoftwareRuleLog.
     reverts_log_id = db.Column(db.Integer, nullable=True, index=True)
+
+
+# ---------------------------------------------------------------------------
+# E-mails automáticos (Configurações > E-mail e Configurações > Notificações)
+# ---------------------------------------------------------------------------
+
+
+class EmailAccount(db.Model):
+    """Conta usada pelo SAMI para enviar e-mails automáticos (sami/mailer.py).
+
+    Dois tipos:
+    - "smtp": servidor SMTP com usuário e senha (no Microsoft 365: smtp.office365.com,
+      porta 587, STARTTLS — exige o SMTP AUTH liberado na caixa do remetente);
+    - "graph": Microsoft 365 pelo Microsoft Graph (POST /users/{remetente}/sendMail) com um
+      aplicativo do Entra ID com a permissão Mail.Send — o próprio aplicativo do SharePoint
+      ou outro. Senha e client secret ficam cifrados.
+    """
+
+    __tablename__ = "email_accounts"
+
+    PROVIDER_SMTP = "smtp"
+    PROVIDER_GRAPH = "graph"
+    PROVIDER_LABELS = {PROVIDER_SMTP: "SMTP", PROVIDER_GRAPH: "Microsoft 365 (Graph)"}
+    SECURITY_LABELS = {"starttls": "STARTTLS", "ssl": "SSL/TLS", "none": "Nenhuma"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), unique=True, nullable=False)  # identificação na tela
+    provider = db.Column(db.String(10), nullable=False, default=PROVIDER_SMTP)
+    from_address = db.Column(db.String(255), nullable=False)
+    from_name = db.Column(db.String(120), nullable=True)
+    smtp_host = db.Column(db.String(255), nullable=True)
+    smtp_port = db.Column(db.Integer, nullable=True)
+    smtp_security = db.Column(db.String(10), nullable=True)  # "starttls" | "ssl" | "none"
+    smtp_username = db.Column(db.String(255), nullable=True)
+    smtp_password_encrypted = db.Column(db.Text, nullable=True)
+    # Graph: usa o aplicativo de Configurações > SharePoint ou um próprio.
+    graph_use_sharepoint_app = db.Column(db.Boolean, nullable=False, default=True)
+    graph_tenant_id = db.Column(db.String(64), nullable=True)
+    graph_client_id = db.Column(db.String(64), nullable=True)
+    graph_client_secret_encrypted = db.Column(db.Text, nullable=True)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    last_test_at = db.Column(db.DateTime, nullable=True)
+    last_test_ok = db.Column(db.Boolean, nullable=True)
+    last_test_error = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def provider_label(self) -> str:
+        return self.PROVIDER_LABELS.get(self.provider, self.provider)
+
+    @property
+    def display(self) -> str:
+        return f"{self.name} <{self.from_address}>"
+
+
+class ScheduleMixin:
+    """Agendamento de um envio periódico (horário de Brasília), conferido a cada poucos
+    minutos pela tarefa "SAMI - E-mails" (sami/notifications.py::due_occurrence)."""
+
+    FREQ_DAILY = "diaria"
+    FREQ_WEEKLY = "semanal"
+    FREQ_MONTHLY = "mensal"
+    FREQ_LABELS = {FREQ_DAILY: "Diária", FREQ_WEEKLY: "Semanal", FREQ_MONTHLY: "Mensal"}
+
+    frequency = db.Column(db.String(10), nullable=False, default=FREQ_WEEKLY)
+    # Diária: dias da semana em que envia ("0,1,2,3,4" = segunda a sexta; 0 = segunda).
+    weekdays = db.Column(db.String(20), nullable=False, default="0,1,2,3,4")
+    week_day = db.Column(db.Integer, nullable=False, default=0)  # semanal: 0 = segunda ... 6 = domingo
+    month_day = db.Column(db.Integer, nullable=False, default=1)  # mensal: 1-31 (último dia se o mês for menor)
+    send_time = db.Column(db.String(5), nullable=False, default="08:00")  # HH:MM, Brasília
+    last_run_at = db.Column(db.DateTime, nullable=True)  # UTC: última execução agendada
+
+    @property
+    def weekday_list(self) -> list[int]:
+        return [int(v) for v in (self.weekdays or "").split(",") if v.strip().isdigit()]
+
+
+class InconformityReportConfig(ScheduleMixin, db.Model):
+    """Relatório de inconformidades por filial/obra — configuração geral. Linha única (id=1)."""
+
+    __tablename__ = "inconformity_report_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)  # chave geral
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    skip_empty = db.Column(db.Boolean, nullable=False, default=True)  # filial sem inconformidade: não envia
+    # Modelo do e-mail (editável); vazio = modelo padrão (sami/notifications.py).
+    subject_template = db.Column(db.String(500), nullable=True)
+    body_template = db.Column(db.Text, nullable=True)
+    template_updated_at = db.Column(db.DateTime, nullable=True)
+    template_updated_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
+
+
+class InconformityReportBranch(db.Model):
+    """Destinatários e módulos do relatório de inconformidades de uma filial/obra
+    (filiais = as do de-para Filiais x contrato da EMC)."""
+
+    __tablename__ = "inconformity_report_branches"
+
+    id = db.Column(db.Integer, primary_key=True)
+    filial = db.Column(db.String(120), unique=True, nullable=False)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    recipients = db.Column(db.Text, nullable=True)  # endereços separados por "; "
+    modules = db.Column(db.String(200), nullable=False, default="")  # ids separados por "," (sami/inconformidades.py)
+    last_sent_at = db.Column(db.DateTime, nullable=True)
+    last_status = db.Column(db.String(10), nullable=True)  # "ok" | "erro" | "vazio"
+    last_error = db.Column(db.Text, nullable=True)
+
+    @property
+    def module_list(self) -> list[str]:
+        return [m for m in (self.modules or "").split(",") if m]
+
+
+class ApprovalNotificationConfig(ScheduleMixin, db.Model):
+    """E-mails das solicitações de desbloqueio aguardando aprovação do termo. Linha única (id=1).
+
+    - notify_on_new: e-mail a cada nova solicitação desbloqueada pelo formulário;
+    - report_enabled: relatório periódico com todas as que ainda aguardam aprovação.
+    """
+
+    __tablename__ = "approval_notification_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    notify_on_new = db.Column(db.Boolean, nullable=False, default=False)
+    # Só avisa das solicitações desbloqueadas depois de ligar o aviso (não manda as antigas).
+    notify_since = db.Column(db.DateTime, nullable=True)
+    report_enabled = db.Column(db.Boolean, nullable=False, default=False)
+    report_skip_empty = db.Column(db.Boolean, nullable=False, default=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
+
+
+class ApprovalNotificationRecipient(db.Model):
+    """Quem recebe os e-mails de aprovações pendentes."""
+
+    __tablename__ = "approval_notification_recipients"
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class EmailLog(db.Model):
+    """Todo e-mail enviado (ou que falhou) pelo SAMI — "Últimos envios" em Notificações."""
+
+    __tablename__ = "email_log"
+
+    KIND_INCONFORMIDADES = "inconformidades"
+    KIND_APROVACAO_NOVA = "aprovacao_nova"
+    KIND_APROVACOES_RELATORIO = "aprovacoes_relatorio"
+    KIND_TESTE = "teste"
+    KIND_LABELS = {
+        KIND_INCONFORMIDADES: "Inconformidades",
+        KIND_APROVACAO_NOVA: "Nova aprovação pendente",
+        KIND_APROVACOES_RELATORIO: "Relatório de aprovações pendentes",
+        KIND_TESTE: "Teste da conta",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    kind = db.Column(db.String(30), nullable=False)
+    filial = db.Column(db.String(120), nullable=True)
+    account = db.Column(db.String(255), nullable=True)  # remetente (texto: a conta pode ser excluída)
+    recipients = db.Column(db.Text, nullable=True)
+    subject = db.Column(db.String(500), nullable=True)
+    status = db.Column(db.String(10), nullable=False)  # "ok" | "erro"
+    error = db.Column(db.Text, nullable=True)
+    triggered_by = db.Column(db.String(80), nullable=False)  # login de quem enviou ou "agendado"
+
+    @property
+    def kind_label(self) -> str:
+        return self.KIND_LABELS.get(self.kind, self.kind)

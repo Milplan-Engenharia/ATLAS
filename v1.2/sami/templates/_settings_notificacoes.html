@@ -1,0 +1,303 @@
+{# Aba Configurações > Notificações (rotas em sami/blueprints/notificacoes.py, envio em sami/notifications.py). #}
+
+{# Periodicidade + horário. `prefix` separa os campos dos dois formulários da aba. #}
+{% macro schedule_fields(cfg, prefix) %}
+<div class="row g-3" data-schedule>
+    <div class="col-sm-6 col-lg-3">
+        <label for="{{ prefix }}frequency" class="form-label">Periodicidade</label>
+        <select class="form-select" id="{{ prefix }}frequency" name="{{ prefix }}frequency" data-schedule-frequency>
+            {% for value, label in cfg.FREQ_LABELS.items() %}
+                <option value="{{ value }}" {{ 'selected' if cfg.frequency == value }}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-sm-6 col-lg-2">
+        <label for="{{ prefix }}send_time" class="form-label">Horário</label>
+        <input type="time" class="form-control" id="{{ prefix }}send_time" name="{{ prefix }}send_time" value="{{ cfg.send_time }}" required>
+    </div>
+    <div class="col-lg-7" data-schedule-show="{{ cfg.FREQ_DAILY }}">
+        <span class="form-label d-block">Dias da semana</span>
+        {% for label in weekday_labels %}
+            <div class="form-check form-check-inline">
+                <input class="form-check-input" type="checkbox" id="{{ prefix }}wd{{ loop.index0 }}" name="{{ prefix }}weekdays"
+                       value="{{ loop.index0 }}" {{ 'checked' if loop.index0 in cfg.weekday_list }}>
+                <label class="form-check-label" for="{{ prefix }}wd{{ loop.index0 }}">{{ label[:3] }}</label>
+            </div>
+        {% endfor %}
+    </div>
+    <div class="col-sm-6 col-lg-3" data-schedule-show="{{ cfg.FREQ_WEEKLY }}">
+        <label for="{{ prefix }}week_day" class="form-label">Dia da semana</label>
+        <select class="form-select" id="{{ prefix }}week_day" name="{{ prefix }}week_day">
+            {% for label in weekday_labels %}
+                <option value="{{ loop.index0 }}" {{ 'selected' if cfg.week_day == loop.index0 }}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-sm-6 col-lg-3" data-schedule-show="{{ cfg.FREQ_MONTHLY }}">
+        <label for="{{ prefix }}month_day" class="form-label">Dia do mês</label>
+        <input type="number" class="form-control" id="{{ prefix }}month_day" name="{{ prefix }}month_day" min="1" max="31" value="{{ cfg.month_day }}">
+        <div class="form-text">Em meses mais curtos, envia no último dia.</div>
+    </div>
+</div>
+{% endmacro %}
+
+{% macro account_select(cfg, id) %}
+    <label for="{{ id }}" class="form-label">Conta que envia os e-mails</label>
+    <select class="form-select" id="{{ id }}" name="account_id">
+        <option value="">— escolha —</option>
+        {% for a in email_accounts if a.active or a.id == cfg.account_id %}
+            <option value="{{ a.id }}" {{ 'selected' if a.id == cfg.account_id }}>{{ a.display }}{{ ' (desativada)' if not a.active }}</option>
+        {% endfor %}
+    </select>
+    {% if not email_accounts %}
+        <div class="form-text text-warning-emphasis">Cadastre uma conta na aba "Contas de e-mail".</div>
+    {% endif %}
+{% endmacro %}
+
+{% macro status_badge(enabled, on='Ligado', off='Desligado') %}
+    {% if enabled %}<span class="badge text-bg-success"><i class="bi bi-play-fill me-1"></i>{{ on }}</span>
+    {% else %}<span class="badge text-bg-secondary">{{ off }}</span>{% endif %}
+{% endmacro %}
+
+<p class="small text-secondary" id="notificacoes">
+    E-mails enviados automaticamente pela tarefa agendada "SAMI - E-mails" do servidor, que confere a cada 5 minutos
+    se há algo na hora de sair. Horários no horário de Brasília. Todo envio fica em "Últimos envios", no fim da página.
+</p>
+
+{# ================= Relatório de inconformidades ================= #}
+<div class="card card-outline {{ 'card-success' if inconf_cfg.enabled else 'card-secondary' }}" id="notif-inconformidades">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-clipboard-x me-1"></i>Relatório de inconformidades por filial/obra</h3>
+        <div class="card-tools d-flex align-items-center gap-2">
+            {{ status_badge(inconf_cfg.enabled) }}
+            <a href="{{ url_for('notificacoes.edit_template') }}" class="btn btn-outline-primary btn-sm">
+                <i class="bi bi-envelope-paper me-1"></i>Modelo do e-mail
+            </a>
+        </div>
+    </div>
+    <form method="post" action="{{ url_for('notificacoes.save_inconformidades') }}">
+        <div class="card-body">
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" role="switch" id="inconf_enabled" name="enabled" value="1"
+                       {{ 'checked' if inconf_cfg.enabled }}>
+                <label class="form-check-label fw-semibold" for="inconf_enabled">Envio automático dos relatórios de inconformidades (chave geral)</label>
+                <div class="form-text mt-0">Desligada, nenhum relatório sai pelo agendamento, mesmo nas filiais ligadas. O envio manual continua disponível.</div>
+            </div>
+            <div class="row g-3 mb-3">
+                <div class="col-md-6 col-lg-5">{{ account_select(inconf_cfg, 'inconf_account') }}</div>
+                <div class="col-md-6 col-lg-7 d-flex align-items-end">
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="inconf_skip" name="skip_empty" value="1" {{ 'checked' if inconf_cfg.skip_empty }}>
+                        <label class="form-check-label" for="inconf_skip">Não enviar para a filial que estiver sem inconformidades</label>
+                    </div>
+                </div>
+            </div>
+            {{ schedule_fields(inconf_cfg, '') }}
+            <p class="small text-secondary mt-2 mb-0">
+                <i class="bi bi-calendar-event me-1"></i>{{ inconf_schedule }}.
+                {% if inconf_next %}Próximo envio: <strong>{{ inconf_next.strftime('%d/%m/%Y %H:%M') }}</strong>.{% endif %}
+            </p>
+        </div>
+
+        <div class="card-body p-0 border-top">
+            {% if inconf_branches %}
+            <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0" data-no-sort>
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3" style="width:1%">Enviar</th>
+                        <th>Filial/obra</th>
+                        <th style="min-width:260px">Destinatários <span class="fw-normal text-secondary small">(separados por ;)</span></th>
+                        {% for module_id, label, description in report_modules %}
+                            <th class="text-center" title="{{ description }}">{{ label }}</th>
+                        {% endfor %}
+                        <th class="text-center" title="Inconformidades atuais nos módulos marcados">Atuais</th>
+                        <th>Última execução</th>
+                        <th class="pe-3"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for b in inconf_branches %}
+                    {% set p = 'b' ~ b.id ~ '_' %}
+                    <tr>
+                        <td class="ps-3">
+                            <input type="hidden" name="{{ p }}present" value="1">
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input" type="checkbox" role="switch" name="{{ p }}enabled" value="1"
+                                       aria-label="Enviar o relatório da filial {{ b.filial }}" {{ 'checked' if b.enabled }}>
+                            </div>
+                        </td>
+                        <td class="fw-semibold">{{ b.filial }}</td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm" name="{{ p }}recipients" value="{{ b.recipients or '' }}"
+                                   placeholder="responsavel@milplan.com.br; ti.obra@milplan.com.br" aria-label="Destinatários da filial {{ b.filial }}">
+                        </td>
+                        {% for module_id, label, description in report_modules %}
+                        <td class="text-center">
+                            <div class="form-check form-switch d-inline-block mb-0">
+                                <input class="form-check-input" type="checkbox" role="switch" name="{{ p }}modules" value="{{ module_id }}"
+                                       aria-label="{{ label }} no relatório da filial {{ b.filial }}" {{ 'checked' if module_id in b.module_list }}>
+                            </div>
+                        </td>
+                        {% endfor %}
+                        <td class="text-center">
+                            {% set n = inconf_counts.get(b.id, 0) %}
+                            <span class="badge {{ 'text-bg-warning' if n else 'text-bg-light border' }}">{{ n }}</span>
+                        </td>
+                        <td class="small text-nowrap">
+                            {% if b.last_sent_at %}
+                                {% if b.last_status == 'ok' %}<i class="bi bi-check-circle-fill text-success me-1"></i>Enviado
+                                {% elif b.last_status == 'vazio' %}<i class="bi bi-dash-circle text-secondary me-1"></i>Sem inconformidades
+                                {% else %}<i class="bi bi-x-circle-fill text-danger me-1" title="{{ b.last_error }}"></i><span title="{{ b.last_error }}">Falhou</span>{% endif %}
+                                <div class="text-secondary">{{ b.last_sent_at|brt }}</div>
+                            {% else %}<span class="text-secondary">—</span>{% endif %}
+                        </td>
+                        <td class="pe-3 text-end">
+                            <button type="submit" form="send-branch-{{ b.id }}" class="btn btn-outline-primary btn-sm text-nowrap"
+                                    title="Envia agora o relatório desta filial com a configuração salva">
+                                <i class="bi bi-send me-1"></i>Enviar agora
+                            </button>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+            {% else %}
+                <p class="text-secondary p-3 mb-0">Nenhuma filial cadastrada. Cadastre as filiais em EMC &gt; Filiais x contrato.</p>
+            {% endif %}
+        </div>
+        <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+            <span class="small text-secondary ms-auto">
+                "Enviar agora" usa a configuração salva: salve antes as alterações da linha.
+                Máquinas sem filial mapeada não entram em nenhum relatório.
+            </span>
+        </div>
+    </form>
+    {% for b in inconf_branches %}
+        <form method="post" action="{{ url_for('notificacoes.send_inconformidades_now', branch_id=b.id) }}" id="send-branch-{{ b.id }}"
+              onsubmit="return confirm('Enviar agora o relatório de inconformidades desta filial?');"></form>
+    {% endfor %}
+</div>
+
+{# ================= Aprovações pendentes ================= #}
+<div class="card card-outline {{ 'card-success' if approval_cfg.notify_on_new or approval_cfg.report_enabled else 'card-secondary' }}" id="notif-aprovacoes">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-hourglass-split me-1"></i>Solicitações de desbloqueio aguardando aprovação</h3>
+        <div class="card-tools d-flex align-items-center gap-2">
+            <span class="badge {{ 'text-bg-warning' if approval_pending_count else 'text-bg-light border' }}" title="Aguardando aprovação agora">{{ approval_pending_count }} pendente(s)</span>
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="row g-4">
+            <div class="col-xl-8">
+                <form method="post" action="{{ url_for('notificacoes.save_aprovacoes') }}" id="form-aprovacoes">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-8">{{ account_select(approval_cfg, 'ap_account') }}</div>
+                    </div>
+
+                    <h4 class="h6 fw-semibold">Aviso de nova aprovação pendente</h4>
+                    <div class="form-check form-switch mb-3">
+                        <input class="form-check-input" type="checkbox" role="switch" id="ap_notify" name="notify_on_new" value="1"
+                               {{ 'checked' if approval_cfg.notify_on_new }}>
+                        <label class="form-check-label" for="ap_notify">Enviar e-mail sempre que houver nova solicitação aguardando aprovação</label>
+                        <div class="form-text mt-0">Sai assim que o SAMI desbloqueia a máquina pelo formulário das filiais (com o link do termo).
+                            Só vale para solicitações recebidas depois de ligar o aviso.</div>
+                    </div>
+
+                    <h4 class="h6 fw-semibold">Relatório de aprovações pendentes</h4>
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" role="switch" id="ap_report" name="report_enabled" value="1"
+                               {{ 'checked' if approval_cfg.report_enabled }}>
+                        <label class="form-check-label" for="ap_report">Enviar automaticamente o relatório com todas as solicitações ainda aguardando aprovação</label>
+                    </div>
+                    {{ schedule_fields(approval_cfg, 'ap_') }}
+                    <div class="form-check mt-2">
+                        <input class="form-check-input" type="checkbox" id="ap_skip" name="report_skip_empty" value="1" {{ 'checked' if approval_cfg.report_skip_empty }}>
+                        <label class="form-check-label" for="ap_skip">Não enviar o relatório quando não houver nada aguardando aprovação</label>
+                    </div>
+                    <p class="small text-secondary mt-2 mb-0">
+                        <i class="bi bi-calendar-event me-1"></i>{{ approval_schedule }}.
+                        {% if approval_next %}Próximo envio: <strong>{{ approval_next.strftime('%d/%m/%Y %H:%M') }}</strong>.{% endif %}
+                    </p>
+                </form>
+            </div>
+
+            <div class="col-xl-4">
+                <h4 class="h6 fw-semibold">Quem recebe <span class="badge text-bg-secondary">{{ approval_recipients|length }}</span></h4>
+                <form method="post" action="{{ url_for('notificacoes.add_approval_recipient') }}" class="mb-2">
+                    <div class="input-group input-group-sm">
+                        <input type="text" class="form-control" name="email" list="sami-user-emails" autocomplete="off"
+                               placeholder="analista@milplan.com.br" aria-label="E-mail do destinatário" required>
+                        <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>Adicionar</button>
+                    </div>
+                    <datalist id="sami-user-emails">
+                        {% for e in user_emails %}<option value="{{ e }}">{% endfor %}
+                    </datalist>
+                </form>
+                {% if approval_recipients %}
+                <ul class="list-group list-group-flush border rounded">
+                    {% for r in approval_recipients %}
+                    <li class="list-group-item d-flex align-items-center py-1">
+                        <span class="text-truncate">{{ r.email }}</span>
+                        <form method="post" action="{{ url_for('notificacoes.delete_approval_recipient', recipient_id=r.id) }}" class="ms-auto">
+                            <button type="submit" class="btn btn-link btn-sm text-danger p-0" title="Remover"><i class="bi bi-x-lg"></i></button>
+                        </form>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                    <p class="small text-secondary mb-0">Nenhum destinatário cadastrado.</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    <div class="card-footer d-flex flex-wrap gap-2">
+        <button type="submit" form="form-aprovacoes" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+        <button type="submit" form="send-approvals" class="btn btn-outline-primary"><i class="bi bi-send me-1"></i>Enviar relatório agora</button>
+    </div>
+    <form method="post" action="{{ url_for('notificacoes.send_aprovacoes_now') }}" id="send-approvals"
+          onsubmit="return confirm('Enviar agora o relatório de aprovações pendentes?');"></form>
+</div>
+
+{# ================= Registro de envios ================= #}
+<div class="card card-outline card-secondary collapsed-card">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-clock-history me-1"></i>Últimos envios</h3>
+        <div class="card-tools">
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0">
+        {% if email_logs %}
+        <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+            <thead class="table-light">
+                <tr><th class="ps-3">Data</th><th>Tipo</th><th>Filial</th><th>Destinatários</th><th>Resultado</th><th>Por</th></tr>
+            </thead>
+            <tbody>
+                {% for e in email_logs %}
+                <tr>
+                    <td class="ps-3 small text-nowrap">{{ e.created_at|brt }}</td>
+                    <td class="small">{{ e.kind_label }}</td>
+                    <td class="small">{{ e.filial or '—' }}</td>
+                    <td class="small text-break" title="{{ e.subject }}">{{ e.recipients }}</td>
+                    <td class="small">
+                        {% if e.status == 'ok' %}<span class="badge text-bg-success">Enviado</span>
+                        {% else %}<span class="badge text-bg-danger">Falhou</span> <span class="text-danger">{{ e.error }}</span>{% endif %}
+                    </td>
+                    <td class="small">{{ e.triggered_by }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+        {% else %}
+            <p class="text-secondary p-3 mb-0 small">Nenhum e-mail enviado ainda.</p>
+        {% endif %}
+    </div>
+</div>

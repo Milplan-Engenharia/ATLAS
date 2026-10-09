@@ -7,6 +7,7 @@ from flask_login import current_user, login_required
 
 from sami.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
 from sami.auth import require_admin
+from sami.blueprints.notificacoes import settings_context as notificacoes_context
 from sami.emc_client import EmcApiError, EmcClient
 from sami.emc_lookup import build_emc_info_by_serial, normalize_serial_key
 from sami.extensions import db
@@ -94,6 +95,7 @@ def index():
         whitelist=[r for r in software_rules if r.list_type == SoftwareRule.WHITELIST],
         known_software=known_software,
         matches_by_rule=matches_by_rule,
+        **notificacoes_context(),
     )
 
 
