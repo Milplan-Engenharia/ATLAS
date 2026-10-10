@@ -32,10 +32,18 @@ class ToolCategory:
     label: str
     description: str = ""
     modules: tuple[ToolModule, ...] = field(default_factory=tuple)
+    # Tela aberta ao clicar na própria categoria no menu (ex.: Dispositivos -> lista de todos
+    # os dispositivos) e o id usado por ela no blueprint/audit_log.
+    endpoint: str | None = None
+    landing_id: str | None = None
 
     @property
     def available(self) -> bool:
-        return any(m.available for m in self.modules)
+        return self.endpoint is not None or any(m.available for m in self.modules)
+
+    def contains(self, blueprint: str) -> bool:
+        """A tela atual (blueprint) é a da categoria ou de um dos seus módulos (menu aberto/ativo)."""
+        return bool(blueprint) and (blueprint == self.landing_id or any(m.id == blueprint for m in self.modules))
 
 
 def alphabetical_key(text: str) -> str:
@@ -44,8 +52,16 @@ def alphabetical_key(text: str) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
 
 
-def _category(id: str, label: str, description: str = "", modules: tuple[ToolModule, ...] = ()) -> ToolCategory:
-    return ToolCategory(id, label, description, tuple(sorted(modules, key=lambda m: alphabetical_key(m.label))))
+def _category(
+    id: str,
+    label: str,
+    description: str = "",
+    modules: tuple[ToolModule, ...] = (),
+    endpoint: str | None = None,
+    landing_id: str | None = None,
+) -> ToolCategory:
+    sorted_modules = tuple(sorted(modules, key=lambda m: alphabetical_key(m.label)))
+    return ToolCategory(id, label, description, sorted_modules, endpoint, landing_id)
 
 
 _CATEGORIES = (
@@ -55,19 +71,13 @@ _CATEGORIES = (
         "Auditoria e bloqueio remoto de notebooks e desktops via Absolute.",
         (
             ToolModule(
-                "geral",
-                "Geral",
-                "geral.index",
-                "Todos os dispositivos com agente ativo, para bloqueio e desbloqueio.",
-            ),
-            ToolModule(
                 "modulo1",
-                "Computer Name",
+                "Nome do Dispositivo",
                 "modulo1.index",
                 "Nome da máquina fora do padrão EMC + patrimônio.",
             ),
             ToolModule("modulo2", "User Login", None, "Usuário logado x colaborador responsável."),
-            ToolModule("modulo3", "Active Register", None, "Máquina sem registro ativo no Protheus."),
+            ToolModule("modulo3", "Registros Ativo", None, "Máquina sem registro ativo no Protheus."),
             ToolModule(
                 "modulo4",
                 "Windows 10",
@@ -87,6 +97,9 @@ _CATEGORIES = (
                 "Softwares instalados x blacklist/whitelist definidas pela TI.",
             ),
         ),
+        # Clicar em "Dispositivos" abre todos os dispositivos com agente ativo (blueprint "geral").
+        endpoint="geral.index",
+        landing_id="geral",
     ),
     _category("rede", "Rede", "Ferramentas de infraestrutura de rede."),
     _category("telefonia", "Telefonia", "Ferramentas de telefonia móvel."),
@@ -94,4 +107,7 @@ _CATEGORIES = (
 
 TOOL_CATEGORIES: tuple[ToolCategory, ...] = tuple(sorted(_CATEGORIES, key=lambda c: alphabetical_key(c.label)))
 
-MODULE_LABELS: dict[str, str] = {m.id: m.label for c in TOOL_CATEGORIES for m in c.modules}
+MODULE_LABELS: dict[str, str] = {
+    **{c.landing_id: c.label for c in TOOL_CATEGORIES if c.landing_id},
+    **{m.id: m.label for c in TOOL_CATEGORIES for m in c.modules},
+}

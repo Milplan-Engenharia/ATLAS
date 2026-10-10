@@ -4,12 +4,12 @@ inconformidades por filial e e-mails de aprovações pendentes) — ver sami/not
 As abas ficam na própria tela de Configurações (`settings_context` alimenta o template);
 aqui ficam as ações, a tela de cadastro de conta e a de edição do modelo do e-mail.
 """
-import re
 from datetime import datetime
 
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
+from sami.agendamento import next_occurrence, read_schedule_form, schedule_summary
 from sami.auth import require_admin
 from sami.extensions import db
 from sami.inconformidades import DESCRIPTIONS, REPORT_MODULES, branch_report, collect, module_label
@@ -25,13 +25,10 @@ from sami.notifications import (
     DEFAULT_BODY,
     DEFAULT_SUBJECT,
     PLACEHOLDERS,
-    WEEKDAY_LABELS,
     build_inconformity_email,
     get_approval_config,
     get_inconformity_config,
-    next_occurrence,
     pending_approvals,
-    schedule_summary,
     send_approval_report,
     send_inconformity_report,
     send_test,
@@ -45,7 +42,6 @@ bp.before_request(require_admin)
 
 EMAIL_TAB = "#email"
 NOTIF_TAB = "#notificacoes"
-TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 def _settings(anchor: str):
@@ -77,7 +73,6 @@ def settings_context() -> dict:
         "approval_next": next_occurrence(approvals) if approvals.report_enabled else None,
         "approval_pending_count": len(pending_approvals()),
         "user_emails": [e for (e,) in db.session.query(User.email).filter(User.email.isnot(None), User.active.is_(True))],
-        "weekday_labels": WEEKDAY_LABELS,
         "email_logs": EmailLog.query.order_by(EmailLog.id.desc()).limit(25).all(),
     }
 
@@ -226,39 +221,6 @@ def delete_account(account_id):
 # ---------------------------------------------------------------------------
 
 
-def _read_schedule(cfg, prefix: str) -> str | None:
-    """Lê periodicidade/dia/horário do formulário para `cfg`. Devolve o erro, se houver."""
-    form = request.form
-    frequency = form.get(f"{prefix}frequency", cfg.FREQ_WEEKLY)
-    send_time = form.get(f"{prefix}send_time", "").strip()
-    if frequency not in cfg.FREQ_LABELS:
-        return "Periodicidade inválida."
-    if not TIME_RE.match(send_time):
-        return "Informe o horário do envio no formato HH:MM."
-    weekdays = sorted({int(v) for v in form.getlist(f"{prefix}weekdays") if v.isdigit() and 0 <= int(v) <= 6})
-    if frequency == cfg.FREQ_DAILY and not weekdays:
-        return "Marque ao menos um dia da semana para o envio diário."
-    try:
-        week_day = min(max(int(form.get(f"{prefix}week_day", 0)), 0), 6)
-        month_day = min(max(int(form.get(f"{prefix}month_day", 1)), 1), 31)
-    except ValueError:
-        return "Dia do envio inválido."
-    changed = (frequency, send_time, weekdays, week_day, month_day) != (
-        cfg.frequency, cfg.send_time, cfg.weekday_list, cfg.week_day, cfg.month_day
-    )
-    cfg.frequency = frequency
-    cfg.send_time = send_time
-    if weekdays:
-        cfg.weekdays = ",".join(str(d) for d in weekdays)
-    cfg.week_day = week_day
-    cfg.month_day = month_day
-    if changed or cfg.last_run_at is None:
-        # Agenda nova (ou ligada agora): conta a partir de agora, sem disparar na hora uma
-        # ocorrência que já passou hoje.
-        cfg.last_run_at = datetime.utcnow()
-    return None
-
-
 def _account_from_form() -> tuple[int | None, str | None]:
     value = request.form.get("account_id", "")
     if not value:
@@ -278,7 +240,7 @@ def _account_from_form() -> tuple[int | None, str | None]:
 @login_required
 def save_inconformidades():
     cfg = get_inconformity_config()
-    error = _read_schedule(cfg, "")
+    error = read_schedule_form(cfg, request.form, "")
     account_id, account_error = _account_from_form()
     if error or account_error:
         db.session.rollback()
@@ -403,7 +365,7 @@ def preview_template():
 @login_required
 def save_aprovacoes():
     cfg = get_approval_config()
-    error = _read_schedule(cfg, "ap_")
+    error = read_schedule_form(cfg, request.form, "ap_")
     account_id, account_error = _account_from_form()
     if error or account_error:
         db.session.rollback()

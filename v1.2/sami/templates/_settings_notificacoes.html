@@ -1,45 +1,6 @@
 {# Aba Configurações > Notificações (rotas em sami/blueprints/notificacoes.py, envio em sami/notifications.py). #}
 
-{# Periodicidade + horário. `prefix` separa os campos dos dois formulários da aba. #}
-{% macro schedule_fields(cfg, prefix) %}
-<div class="row g-3" data-schedule>
-    <div class="col-sm-6 col-lg-3">
-        <label for="{{ prefix }}frequency" class="form-label">Periodicidade</label>
-        <select class="form-select" id="{{ prefix }}frequency" name="{{ prefix }}frequency" data-schedule-frequency>
-            {% for value, label in cfg.FREQ_LABELS.items() %}
-                <option value="{{ value }}" {{ 'selected' if cfg.frequency == value }}>{{ label }}</option>
-            {% endfor %}
-        </select>
-    </div>
-    <div class="col-sm-6 col-lg-2">
-        <label for="{{ prefix }}send_time" class="form-label">Horário</label>
-        <input type="time" class="form-control" id="{{ prefix }}send_time" name="{{ prefix }}send_time" value="{{ cfg.send_time }}" required>
-    </div>
-    <div class="col-lg-7" data-schedule-show="{{ cfg.FREQ_DAILY }}">
-        <span class="form-label d-block">Dias da semana</span>
-        {% for label in weekday_labels %}
-            <div class="form-check form-check-inline">
-                <input class="form-check-input" type="checkbox" id="{{ prefix }}wd{{ loop.index0 }}" name="{{ prefix }}weekdays"
-                       value="{{ loop.index0 }}" {{ 'checked' if loop.index0 in cfg.weekday_list }}>
-                <label class="form-check-label" for="{{ prefix }}wd{{ loop.index0 }}">{{ label[:3] }}</label>
-            </div>
-        {% endfor %}
-    </div>
-    <div class="col-sm-6 col-lg-3" data-schedule-show="{{ cfg.FREQ_WEEKLY }}">
-        <label for="{{ prefix }}week_day" class="form-label">Dia da semana</label>
-        <select class="form-select" id="{{ prefix }}week_day" name="{{ prefix }}week_day">
-            {% for label in weekday_labels %}
-                <option value="{{ loop.index0 }}" {{ 'selected' if cfg.week_day == loop.index0 }}>{{ label }}</option>
-            {% endfor %}
-        </select>
-    </div>
-    <div class="col-sm-6 col-lg-3" data-schedule-show="{{ cfg.FREQ_MONTHLY }}">
-        <label for="{{ prefix }}month_day" class="form-label">Dia do mês</label>
-        <input type="number" class="form-control" id="{{ prefix }}month_day" name="{{ prefix }}month_day" min="1" max="31" value="{{ cfg.month_day }}">
-        <div class="form-text">Em meses mais curtos, envia no último dia.</div>
-    </div>
-</div>
-{% endmacro %}
+{% from "_agenda.html" import schedule_fields %}
 
 {% macro account_select(cfg, id) %}
     <label for="{{ id }}" class="form-label">Conta que envia os e-mails</label>
@@ -50,7 +11,7 @@
         {% endfor %}
     </select>
     {% if not email_accounts %}
-        <div class="form-text text-warning-emphasis">Cadastre uma conta na aba "Contas de e-mail".</div>
+        <div class="form-text text-warning-emphasis">Cadastre uma conta em Geral &gt; Contas de E-mail.</div>
     {% endif %}
 {% endmacro %}
 

@@ -2,12 +2,14 @@
 
 É a parte mais pesada das integrações (dezenas de milhares de linhas dispositivo x
 software), por isso não roda no botão "Atualizar dados" das telas: o instalador registra
-a tarefa agendada "SAMI - Softwares", que executa este script de madrugada. Grava o
-cache `installed_software` e a tabela `software_first_seen` (primeira aparição de cada
-software no parque) pelo mesmo `data_sync.sync_softwares` de sempre, no sami.db do SAMI.
+a tarefa agendada "SAMI - Softwares", que chama este script com `--agendado` a cada poucos
+minutos — e ele só atualiza no horário configurado em Configurações > Conexões > Absolute.
+Grava o cache `installed_software` e a tabela `software_first_seen` (primeira aparição de
+cada software no parque) pelo mesmo `data_sync.sync_softwares` de sempre, no sami.db do SAMI.
 
 Uso:
-    venv\\Scripts\\python.exe scripts\\sync_softwares.py
+    venv\\Scripts\\python.exe scripts\\sync_softwares.py              (atualiza agora)
+    venv\\Scripts\\python.exe scripts\\sync_softwares.py --agendado   (só se estiver na hora)
 
 Execução agendada (Agendador de Tarefas): chamar o python.exe/pythonw.exe do venv com o
 caminho absoluto deste arquivo — não depende do diretório de trabalho nem de console.
@@ -26,6 +28,7 @@ from logging.handlers import RotatingFileHandler
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from sami import create_app  # noqa: E402
+from sami.agendamento import claim, finish  # noqa: E402
 from sami.config import BASE_DIR  # noqa: E402
 from sami.data_sync import sync_softwares  # noqa: E402
 from sami.extensions import db  # noqa: E402
@@ -64,39 +67,48 @@ def setup_logging() -> None:
     log.setLevel(logging.INFO)
 
 
-def run() -> int:
+def run() -> tuple[int, str]:
+    """(código de saída, resumo). Chamado dentro do app_context."""
     performed_by = f"tarefa agendada ({os.environ.get('USERNAME', '?')})"
-    app = create_app()
-    with app.app_context():
-        for attempt, wait in enumerate((*RETRY_WAITS, None), start=1):
-            started = time.monotonic()
-            result = sync_softwares(performed_by)
-            if not result.error:
-                db.session.commit()
-                log.info(
-                    "%d instalação(ões) atualizadas, %d removida(s) do cache, em %.0f s.",
-                    result.count,
-                    result.removed,
-                    time.monotonic() - started,
-                )
-                return 0
-            db.session.rollback()
-            if wait is None or any(p in result.error for p in PERMANENT_ERRORS):
-                log.error("Falha ao consultar o Absolute: %s", result.error)
-                return 1
-            log.warning("Falha ao consultar o Absolute (tentativa %d): %s; nova tentativa em %ds.", attempt, result.error, wait)
-            time.sleep(wait)
-    return 1
+    for attempt, wait in enumerate((*RETRY_WAITS, None), start=1):
+        started = time.monotonic()
+        result = sync_softwares(performed_by)
+        if not result.error:
+            db.session.commit()
+            message = (
+                f"{result.count} instalação(ões) atualizadas, {result.removed} removida(s) do cache, "
+                f"em {time.monotonic() - started:.0f} s."
+            )
+            log.info(message)
+            return 0, message
+        db.session.rollback()
+        if wait is None or any(p in result.error for p in PERMANENT_ERRORS):
+            message = f"Falha ao consultar o Absolute: {result.error}"
+            log.error(message)
+            return 1, message
+        log.warning("Falha ao consultar o Absolute (tentativa %d): %s; nova tentativa em %ds.", attempt, result.error, wait)
+        time.sleep(wait)
+    return 1, "Falha ao consultar o Absolute."
 
 
 def main() -> int:
+    # --agendado (tarefa "SAMI - Softwares", a cada poucos minutos): só roda na hora configurada
+    # em Configurações > Conexões > Absolute. Sem ele (à mão), roda na hora.
+    agendado = "--agendado" in sys.argv[1:]
     setup_logging()
-    log.info("Início (pid %d, usuário %s).", os.getpid(), os.environ.get("USERNAME", "?"))
-    try:
-        rc = run()
-    except Exception:
-        log.exception("Erro inesperado.")
-        rc = 1
+    app = create_app()
+    with app.app_context():
+        if agendado and not claim("softwares"):
+            return 0
+        log.info("Início (pid %d, usuário %s).", os.getpid(), os.environ.get("USERNAME", "?"))
+        try:
+            rc, message = run()
+        except Exception as exc:
+            log.exception("Erro inesperado.")
+            db.session.rollback()
+            rc, message = 1, f"Erro inesperado: {exc}"
+        if agendado:
+            finish("softwares", rc == 0, message)
     log.info("Fim, código de saída %d.", rc)
     return rc
 

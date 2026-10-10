@@ -58,11 +58,12 @@ param(
     [string]$NssmPath,
     # 0 = não cria/remove a tarefa dos mapas (scripts\despachos_notebooks.py).
     [int]$DespachosIntervalHours = 1,
-    # Horário (HH:mm) da atualização diária do inventário de softwares (scripts\sync_softwares.py).
-    # "0" remove a tarefa.
-    [string]$SoftwaresAt = "03:00",
-    # Intervalo (minutos) da leitura do formulário de desbloqueio (scripts\processar_solicitacoes.py).
-    # 0 remove a tarefa. A função em si é ligada/desligada em Configurações > SharePoint.
+    # Intervalo (minutos) em que as tarefas "SAMI - Absolute", "SAMI - EMC" e "SAMI - Softwares"
+    # conferem se está na hora de atualizar (a periodicidade em si fica em Configurações > Conexões).
+    # 0 remove as três tarefas.
+    [int]$FontesIntervalMinutes = 5,
+    # Intervalo (minutos) da conferência do formulário de desbloqueio (scripts\processar_solicitacoes.py).
+    # 0 remove a tarefa. Função e periodicidade em Configurações > Conexões > SharePoint.
     [int]$SolicitacoesIntervalMinutes = 5,
     # Intervalo (minutos) da conferência dos e-mails automáticos (scripts\enviar_emails.py).
     # 0 remove a tarefa. Os envios em si são ligados/desligados em Configurações > Notificações.
@@ -80,6 +81,8 @@ Set-StrictMode -Version 2
 $SourceDir = Split-Path -Parent $PSScriptRoot
 $TaskDespachos = "SAMI - Despachos notebooks"
 $TaskBackup = "SAMI - Backup"
+$TaskAbsolute = "SAMI - Absolute"
+$TaskEmc = "SAMI - EMC"
 $TaskSoftwares = "SAMI - Softwares"
 $TaskSolicitacoes = "SAMI - Solicitacoes"
 $TaskEmails = "SAMI - E-mails"
@@ -470,28 +473,30 @@ if ($DespachosIntervalHours -le 0) {
     }
 } else { Write-Info "'$TaskDespachos' mantida." }
 
-# Inventário de softwares do Absolute: pesado demais para o "Atualizar dados" das telas,
-# roda uma vez por dia de madrugada. Não depende de pasta do usuário, então SYSTEM serve.
-$existingSw = Get-ScheduledTask -TaskName $TaskSoftwares -ErrorAction SilentlyContinue
-if ($SoftwaresAt -eq "0") {
-    if ($existingSw) { Unregister-ScheduledTask -TaskName $TaskSoftwares -Confirm:$false; Write-Info "'$TaskSoftwares' removida." }
-} elseif ($recreateTasks -or -not $existingSw -or $PSBoundParameters.ContainsKey("SoftwaresAt")) {
-    if ($SoftwaresAt -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw "-SoftwaresAt deve estar no formato HH:mm (ex.: 03:00) ou ser 0." }
-    $action = New-ScheduledTaskAction -Execute $VenvPythonW -Argument "`"$(Join-Path $InstallDir 'scripts\sync_softwares.py')`"" -WorkingDirectory $InstallDir
-    $trigger = New-ScheduledTaskTrigger -Daily -At $SoftwaresAt
-    Register-SamiTask $TaskSoftwares $action $trigger
-} else { Write-Info "'$TaskSoftwares' mantida." }
-
-# Formulário de desbloqueio das filiais (lista do SharePoint): leitura a cada poucos minutos.
-# Sem nada configurado/ativado, o script só sai (código 0). Só precisa de internet, então SYSTEM serve.
-$existingSol = Get-ScheduledTask -TaskName $TaskSolicitacoes -ErrorAction SilentlyContinue
-if ($SolicitacoesIntervalMinutes -le 0) {
-    if ($existingSol) { Unregister-ScheduledTask -TaskName $TaskSolicitacoes -Confirm:$false; Write-Info "'$TaskSolicitacoes' removida." }
-} elseif ($recreateTasks -or -not $existingSol -or $PSBoundParameters.ContainsKey("SolicitacoesIntervalMinutes")) {
-    $action = New-ScheduledTaskAction -Execute $VenvPythonW -Argument "`"$(Join-Path $InstallDir 'scripts\processar_solicitacoes.py')`"" -WorkingDirectory $InstallDir
-    $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(2)) -RepetitionInterval (New-TimeSpan -Minutes $SolicitacoesIntervalMinutes)
-    Register-SamiTask $TaskSolicitacoes $action $trigger
-} else { Write-Info "'$TaskSolicitacoes' mantida." }
+# Atualização automática das fontes (Configurações > Conexões): cada tarefa roda o script com
+# --agendado a cada poucos minutos e ele só trabalha na periodicidade configurada no SAMI
+# (sami/agendamento.py). Sem nada ligado, o script só sai. Só precisam de rede, então SYSTEM serve.
+function Set-SourceTask([string]$name, [string]$scriptArgs, [int]$minutes, [bool]$paramGiven, [int]$startDelay) {
+    $existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+    if ($minutes -le 0) {
+        if ($existing) { Unregister-ScheduledTask -TaskName $name -Confirm:$false; Write-Info "'$name' removida." }
+        return
+    }
+    # Versões anteriores chamavam os scripts sem --agendado (ex.: softwares às 03:00 fixo na tarefa).
+    $outdated = $existing -and -not ($existing.Actions | Where-Object { $_.Arguments -like "*--agendado*" })
+    if ($recreateTasks -or -not $existing -or $outdated -or $paramGiven) {
+        $action = New-ScheduledTaskAction -Execute $VenvPythonW -Argument $scriptArgs -WorkingDirectory $InstallDir
+        $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes($startDelay)) -RepetitionInterval (New-TimeSpan -Minutes $minutes)
+        Register-SamiTask $name $action $trigger
+    } else { Write-Info "'$name' mantida." }
+}
+$fontesGiven = $PSBoundParameters.ContainsKey("FontesIntervalMinutes")
+$scriptsDir = Join-Path $InstallDir "scripts"
+Set-SourceTask $TaskAbsolute "`"$scriptsDir\sync_fontes.py`" absolute --agendado" $FontesIntervalMinutes $fontesGiven 1
+Set-SourceTask $TaskEmc "`"$scriptsDir\sync_fontes.py`" emc --agendado" $FontesIntervalMinutes $fontesGiven 2
+Set-SourceTask $TaskSoftwares "`"$scriptsDir\sync_softwares.py`" --agendado" $FontesIntervalMinutes $fontesGiven 4
+Set-SourceTask $TaskSolicitacoes "`"$scriptsDir\processar_solicitacoes.py`" --agendado" $SolicitacoesIntervalMinutes `
+    $PSBoundParameters.ContainsKey("SolicitacoesIntervalMinutes") 2
 
 # E-mails automáticos (relatórios de inconformidades e aprovações pendentes): confere a cada
 # poucos minutos se há envio na hora. Sem nada ligado, o script só sai. Só precisa de rede, então SYSTEM serve.

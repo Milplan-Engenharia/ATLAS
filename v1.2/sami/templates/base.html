@@ -16,7 +16,7 @@
 
 {# Ícones (Bootstrap Icons) das categorias e módulos de sami/catalog.py. #}
 {% set category_icons = {'pc_lock': 'bi-laptop', 'rede': 'bi-diagram-3', 'telefonia': 'bi-phone'} %}
-{% set module_icons = {'geral': 'bi-pc-display', 'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
+{% set module_icons = {'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
                        'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
                        'modulo6': 'bi-app-indicator'} %}
 {% set current_blueprint = request.blueprint or '' %}
@@ -103,9 +103,11 @@
 
                     <li class="nav-header">AUDITORIA</li>
                     {% for category in tool_categories %}
-                        {% set open = category.modules|selectattr('id', 'equalto', current_blueprint)|list %}
+                        {% set open = category.contains(current_blueprint) %}
                         <li class="nav-item {{ 'menu-open' if open }}">
-                            <a href="#" class="nav-link {{ 'active' if open }}">
+                            {# Categoria com tela própria (Dispositivos): o clique abre a tela e o submenu. #}
+                            <a href="{{ url_for(category.endpoint) if category.endpoint else '#' }}"
+                               class="nav-link {{ 'active' if open }}">
                                 <i class="nav-icon bi {{ category_icons.get(category.id, 'bi-folder') }}"></i>
                                 <p>
                                     {{ category.label }}

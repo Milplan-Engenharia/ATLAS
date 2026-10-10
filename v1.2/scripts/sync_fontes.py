@@ -1,0 +1,101 @@
+"""Atualiza o cache de uma fonte de dados: dispositivos do Absolute ou itens de contrato da EMC.
+
+Mesma sincronização do botão "Atualizar dados" das telas (`data_sync.sync_absolute` /
+`data_sync.sync_emc`), uma fonte por vez. O instalador registra as tarefas agendadas
+"SAMI - Absolute" e "SAMI - EMC", que chamam este script com `--agendado` a cada poucos
+minutos — e ele só atualiza na periodicidade configurada em Configurações > Conexões.
+
+Uso:
+    venv\\Scripts\\python.exe scripts\\sync_fontes.py absolute              (atualiza agora)
+    venv\\Scripts\\python.exe scripts\\sync_fontes.py emc --agendado        (só se estiver na hora)
+
+Registro em logs/sync_fontes.log (só as execuções que atualizaram algo ou deram erro).
+Códigos de saída: 0 ok (ou fora da hora); 1 erro; 2 fonte inválida.
+"""
+import logging
+import os
+import sys
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from sami import create_app  # noqa: E402
+from sami.agendamento import SOURCES, claim, finish  # noqa: E402
+from sami.config import BASE_DIR  # noqa: E402
+from sami.data_sync import sync_absolute, sync_emc  # noqa: E402
+from sami.extensions import db  # noqa: E402
+from sami.timezone import BRASILIA  # noqa: E402
+
+LOG_PATH = os.path.join(BASE_DIR, "logs", "sync_fontes.log")
+FONTES = ("absolute", "emc")
+
+log = logging.getLogger("sync_fontes")
+
+
+def setup_logging() -> None:
+    os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")
+    fmt.converter = lambda ts: datetime.fromtimestamp(ts, BRASILIA).timetuple()
+    file_handler = RotatingFileHandler(LOG_PATH, maxBytes=1_000_000, backupCount=5, encoding="utf-8")
+    file_handler.setFormatter(fmt)
+    log.addHandler(file_handler)
+    if sys.stderr is not None:
+        try:
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+        console = logging.StreamHandler(sys.stderr)
+        console.setFormatter(logging.Formatter("%(message)s"))
+        log.addHandler(console)
+    log.setLevel(logging.INFO)
+
+
+def sync(fonte: str) -> tuple[bool, str]:
+    performed_by = f"tarefa agendada ({os.environ.get('USERNAME', '?')})"
+    if fonte == "absolute":
+        count, _inactive, removed, error = sync_absolute(performed_by)
+        message = error or f"{count} dispositivo(s) com agente ativo atualizados, {removed} removido(s) do cache."
+    else:
+        count, removed, error = sync_emc(performed_by)
+        message = error or f"{count} item(ns) de contrato atualizados, {removed} removido(s) do cache."
+    if error:
+        db.session.rollback()
+    else:
+        db.session.commit()
+    return error is None, message
+
+
+def run(fonte: str, agendado: bool) -> int:
+    app = create_app()
+    with app.app_context():
+        if agendado and not claim(fonte):
+            return 0
+        label = SOURCES[fonte].label
+        try:
+            ok, message = sync(fonte)
+        except Exception as exc:
+            db.session.rollback()
+            log.exception("%s: erro inesperado.", label)
+            ok, message = False, f"Erro inesperado: {exc}"
+        (log.info if ok else log.error)("%s: %s", label, message)
+        if agendado:
+            finish(fonte, ok, message)
+    return 0 if ok else 1
+
+
+def main() -> int:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if len(args) != 1 or args[0] not in FONTES:
+        print(f"Uso: sync_fontes.py {{{'|'.join(FONTES)}}} [--agendado]", file=sys.stderr)
+        return 2
+    setup_logging()
+    try:
+        return run(args[0], "--agendado" in sys.argv[1:])
+    except Exception:
+        log.exception("Erro inesperado.")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

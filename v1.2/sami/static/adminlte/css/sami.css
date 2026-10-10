@@ -117,3 +117,24 @@ th.th-sortable .sort-icon.active { opacity: 1; color: var(--bs-primary); }
 .m6-detail { border-left: 3px solid var(--bs-primary); }
 .m6-software-table { font-size: .85rem; --bs-table-bg: transparent; }
 .m6-marcas-bar { z-index: 1040; max-width: calc(100vw - 2rem); }
+
+/* Configurações: menu vertical de seções (grupos Geral / Conexões com as sub-abas recuadas). */
+.settings-menu .settings-menu-group {
+    display: flex; align-items: center; gap: .5rem;
+    padding: .65rem .75rem .3rem;
+    font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--bs-secondary-color);
+}
+.settings-menu .settings-menu-group:first-child { padding-top: .25rem; }
+.settings-menu .nav-link {
+    display: flex; align-items: center; gap: .6rem;
+    padding: .45rem .75rem .45rem 1.6rem;
+    text-align: left; color: var(--bs-body-color);
+}
+.settings-menu .nav-link > span { white-space: nowrap; }
+.settings-menu .nav-link:hover:not(.active) { background-color: var(--bs-tertiary-bg); }
+.settings-menu .nav-link.active { color: #fff; }
+.settings-menu .nav-link.active .badge { background-color: rgba(255, 255, 255, .25) !important; }
+@media (min-width: 992px) {
+    .settings-menu-col { width: 16rem; }
+}

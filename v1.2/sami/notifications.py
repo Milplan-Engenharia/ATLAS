@@ -12,11 +12,10 @@
 Agendamento: a tarefa "SAMI - E-mails" (scripts/enviar_emails.py) roda `run_scheduled` a cada
 poucos minutos; cada envio periódico sai uma vez por ocorrência do agendamento (horário de
 Brasília). Se o servidor estava desligado no horário, sai assim que voltar, desde que ainda
-dentro de CATCH_UP — senão espera a próxima ocorrência.
+dentro de agendamento.CATCH_UP — senão espera a próxima ocorrência (sami/agendamento.py).
 
 Todo envio (ok ou erro) vai para `email_log`.
 """
-import calendar
 import logging
 import re
 from dataclasses import dataclass
@@ -25,6 +24,7 @@ from datetime import datetime, timedelta
 from flask import current_app, render_template
 from markupsafe import Markup, escape
 
+from sami.agendamento import due_occurrence
 from sami.emc_lookup import branch_names
 from sami.extensions import db
 from sami.inconformidades import DESCRIPTIONS, DETAIL_LABELS, REPORT_MODULES, branch_report, collect, module_label
@@ -38,17 +38,13 @@ from sami.models import (
     InconformityReportConfig,
     UnlockRequest,
 )
-from sami.timezone import now_brasilia, to_brasilia
+from sami.timezone import now_brasilia
 
 log = logging.getLogger(__name__)
 
 SCHEDULED = "agendado"
-CATCH_UP = timedelta(hours=12)
 # Aviso de nova aprovação que falhou: a tarefa tenta de novo só depois deste intervalo.
 RETRY_AFTER_ERROR = timedelta(minutes=30)
-
-WEEKDAY_LABELS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
-WEEKDAY_SHORT = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
 
 # --- modelo do e-mail de inconformidades -----------------------------------------------
 
@@ -127,78 +123,6 @@ def sync_branches() -> list[InconformityReportBranch]:
 
 def approval_recipients() -> list[str]:
     return [r.email for r in ApprovalNotificationRecipient.query.order_by(ApprovalNotificationRecipient.email).all()]
-
-
-# --- agendamento -----------------------------------------------------------------------
-
-
-def _parse_time(value: str) -> tuple[int, int]:
-    hour, _, minute = (value or "08:00").partition(":")
-    return int(hour), int(minute or 0)
-
-
-def _runs_on(cfg, day) -> bool:
-    if cfg.frequency == cfg.FREQ_DAILY:
-        return day.weekday() in cfg.weekday_list
-    if cfg.frequency == cfg.FREQ_MONTHLY:
-        last_day = calendar.monthrange(day.year, day.month)[1]
-        return day.day == min(cfg.month_day or 1, last_day)
-    return day.weekday() == (cfg.week_day or 0)
-
-
-def _occurrence(cfg, day) -> datetime:
-    hour, minute = _parse_time(cfg.send_time)
-    return datetime(day.year, day.month, day.day, hour, minute)
-
-
-def last_occurrence(cfg, now_local: datetime) -> datetime | None:
-    """Ocorrência mais recente (Brasília) até agora."""
-    for back in range(0, 63):
-        day = (now_local - timedelta(days=back)).date()
-        if _runs_on(cfg, day):
-            occurrence = _occurrence(cfg, day)
-            if occurrence <= now_local:
-                return occurrence
-    return None
-
-
-def next_occurrence(cfg, now_local: datetime | None = None) -> datetime | None:
-    now_local = now_local or now_brasilia()
-    for ahead in range(0, 63):
-        day = (now_local + timedelta(days=ahead)).date()
-        if _runs_on(cfg, day):
-            occurrence = _occurrence(cfg, day)
-            if occurrence > now_local:
-                return occurrence
-    return None
-
-
-def due_occurrence(cfg, now_local: datetime | None = None) -> datetime | None:
-    """Ocorrência que ainda não foi executada (dentro de CATCH_UP), ou None."""
-    now_local = now_local or now_brasilia()
-    occurrence = last_occurrence(cfg, now_local)
-    if occurrence is None or now_local - occurrence > CATCH_UP:
-        return None
-    last_run = to_brasilia(cfg.last_run_at)
-    if last_run and last_run >= occurrence:
-        return None
-    return occurrence
-
-
-def schedule_summary(cfg) -> str:
-    time = cfg.send_time or "08:00"
-    if cfg.frequency == cfg.FREQ_DAILY:
-        days = cfg.weekday_list
-        if days == [0, 1, 2, 3, 4]:
-            label = "de segunda a sexta"
-        elif len(days) == 7:
-            label = "todos os dias"
-        else:
-            label = ", ".join(WEEKDAY_SHORT[d] for d in days) or "nenhum dia marcado"
-        return f"Diária ({label}) às {time}"
-    if cfg.frequency == cfg.FREQ_MONTHLY:
-        return f"Mensal, dia {cfg.month_day} às {time}"
-    return f"Semanal, {WEEKDAY_LABELS[cfg.week_day or 0].lower()} às {time}"
 
 
 # --- registro e envio ------------------------------------------------------------------

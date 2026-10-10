@@ -1,13 +1,15 @@
 """Lê as respostas do formulário de desbloqueio (lista do SharePoint) e processa as novas.
 
-Mesmo processamento do botão "Buscar solicitações agora" da tela Dispositivos > Geral
+Mesmo processamento do botão "Buscar solicitações agora" da tela Dispositivos
 (`sami/unlock_requests.py::process_requests`): confere patrimônio x número de série,
 desbloqueia a máquina e deixa a solicitação "Aguardando aprovação" para um analista
 validar o termo. O instalador registra a tarefa agendada "SAMI - Solicitações", que roda
-este script a cada poucos minutos.
+este script com `--agendado` a cada poucos minutos — e ele só lê a lista no intervalo
+configurado em Configurações > Conexões > SharePoint.
 
 Uso:
-    venv\\Scripts\\python.exe scripts\\processar_solicitacoes.py
+    venv\\Scripts\\python.exe scripts\\processar_solicitacoes.py              (lê agora)
+    venv\\Scripts\\python.exe scripts\\processar_solicitacoes.py --agendado   (só se estiver na hora)
 
 Registro em logs/processar_solicitacoes.log (só as execuções em que algo aconteceu ou deu
 erro, para o log não crescer a cada poucos minutos sem necessidade).
@@ -22,7 +24,9 @@ from logging.handlers import RotatingFileHandler
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from sami import create_app  # noqa: E402
+from sami.agendamento import claim, finish  # noqa: E402
 from sami.config import BASE_DIR  # noqa: E402
+from sami.extensions import db  # noqa: E402
 from sami.timezone import BRASILIA  # noqa: E402
 from sami.unlock_requests import get_config, process_requests  # noqa: E402
 
@@ -49,32 +53,42 @@ def setup_logging() -> None:
     log.setLevel(logging.INFO)
 
 
-def run() -> int:
+def run(agendado: bool) -> int:
     app = create_app()
     with app.app_context():
         if not get_config().enabled:
             return 0  # função desativada em Configurações: nada a fazer, sem poluir o log
-        result = process_requests()
+        if agendado and not claim("sharepoint"):
+            return 0  # fora do intervalo configurado em Configurações > Conexões > SharePoint
+        try:
+            result = process_requests()
+        except Exception as exc:
+            db.session.rollback()
+            if agendado:
+                finish("sharepoint", False, f"Erro inesperado: {exc}")
+            raise
         if result.error:
             log.error("Solicitações: %s", result.error)
+            if agendado:
+                finish("sharepoint", False, result.error)
             return 1
+        summary = (
+            f"{result.read} resposta(s) na lista: {result.unlocked} desbloqueada(s), "
+            f"{result.rejected} recusada(s), {result.errors} com erro no desbloqueio."
+        )
         if result.unlocked or result.rejected or result.errors:
-            log.info(
-                "%d resposta(s) na lista: %d desbloqueada(s), %d recusada(s), %d com erro no desbloqueio.",
-                result.read,
-                result.unlocked,
-                result.rejected,
-                result.errors,
-            )
+            log.info(summary)
         for message in result.messages:
             log.warning(message)
+        if agendado:
+            finish("sharepoint", True, summary)
     return 0
 
 
 def main() -> int:
     setup_logging()
     try:
-        return run()
+        return run("--agendado" in sys.argv[1:])
     except Exception:
         log.exception("Erro inesperado.")
         return 1

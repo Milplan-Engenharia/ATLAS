@@ -65,11 +65,12 @@ O instalador: copia o código para `C:\SAMI`; cria o venv e instala as dependên
 registra o serviço `SAMI` no NSSM (início automático, reinício em caso de queda, log rotativo
 em `logs\servico.log`); concede "Fazer logon como serviço" à conta; restringe as permissões
 de `C:\SAMI`; cria a regra de firewall e as tarefas "SAMI - Despachos notebooks" (de hora em
-hora), "SAMI - Backup" (diário, 02:00, em `C:\SAMI\backups`, 30 cópias), "SAMI - Softwares"
-(diário, 03:00: inventário de softwares do Absolute, que não roda mais no "Atualizar dados"
-das telas), "SAMI - Solicitacoes" (a cada 5 min: lê o formulário de desbloqueio das filiais
-no SharePoint, se ativado em Configurações) e "SAMI - E-mails" (a cada 5 min: envia os e-mails
-automáticos que estiverem na hora — Configurações > Notificações); inicia o serviço e confere
+hora), "SAMI - Backup" (diário, 02:00, em `C:\SAMI\backups`, 30 cópias), "SAMI - Absolute",
+"SAMI - EMC", "SAMI - Softwares" e "SAMI - Solicitacoes" (a cada 5 min conferem se está na hora
+de atualizar cada fonte — a periodicidade de cada uma é configurada no SAMI, em Configurações >
+Conexões; padrão: inventário de softwares todo dia às 03:00, formulário de desbloqueio a cada
+5 min, Absolute e EMC desligados) e "SAMI - E-mails" (a cada 5 min: envia os e-mails
+automáticos que estiverem na hora — Configurações > Geral > Notificações); inicia o serviço e confere
 se `/login` responde.
 
 Principais parâmetros (lista completa: `Get-Help .\installer\install.ps1 -Full`):
@@ -83,7 +84,7 @@ Principais parâmetros (lista completa: `Get-Help .\installer\install.ps1 -Full`
 | `-AllowFrom` | qualquer origem (perfil Domínio) | Sub-redes liberadas no firewall |
 | `-ImportInstance` | — | Pasta com `sami.db` e `secret.key` da instalação atual (passo 6A) |
 | `-DespachosIntervalHours` | `1` | Intervalo da tarefa dos mapas; `0` não cria |
-| `-SoftwaresAt` | `03:00` | Horário diário da tarefa do inventário de softwares; `0` remove |
+| `-FontesIntervalMinutes` | `5` | Intervalo em que as tarefas do Absolute, da EMC e dos softwares conferem a agenda; `0` remove |
 | `-SolicitacoesIntervalMinutes` | `5` | Intervalo da leitura do formulário de desbloqueio; `0` remove |
 | `-EmailsIntervalMinutes` | `5` | Intervalo da conferência dos e-mails automáticos; `0` remove |
 | `-BackupDir` | `C:\SAMI\backups` | Destino do backup diário (ex. `\\fileserver\backup\SAMI`) |

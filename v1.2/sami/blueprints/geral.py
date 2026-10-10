@@ -1,4 +1,4 @@
-"""Dispositivos > Geral.
+"""Dispositivos (tela aberta pelo menu "Dispositivos"; blueprint "geral").
 
 Todos os dispositivos com agente ativo no Absolute, sem regra de conformidade: serve
 para o bloqueio/desbloqueio avulso de qualquer máquina, com a mesma seleção, tela de

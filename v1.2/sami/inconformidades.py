@@ -5,7 +5,7 @@ Usa a mesma regra de cada módulo (as funções das próprias telas), as mesmas 
 (só agente ativo no Absolute) e a mesma filial (contrato da EMC -> de-para Filiais x
 contrato). Máquinas sem filial mapeada não entram em nenhum relatório.
 
-Módulos com inconformidade por máquina: Computer Name (1), Windows 10 (4) e Softwares (6).
+Módulos com inconformidade por máquina: Nome do Dispositivo (1), Windows 10 (4) e Softwares (6).
 O Envio à Obra (5) não tem inconformidade — é a liberação das máquinas despachadas.
 """
 from dataclasses import dataclass, field

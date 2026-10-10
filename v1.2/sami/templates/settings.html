@@ -15,32 +15,41 @@
     {% endif %}
 {% endmacro %}
 {% set keep_placeholder = '(deixe em branco para manter a atual)' %}
-<ul class="nav nav-tabs mb-3" role="tablist">
-    <li class="nav-item" role="presentation">
-        <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-absolute" type="button" role="tab"><i class="bi bi-shield-lock me-1"></i>Absolute</button>
-    </li>
-    <li class="nav-item" role="presentation">
-        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-emc" type="button" role="tab"><i class="bi bi-file-earmark-text me-1"></i>EMC</button>
-    </li>
-    <li class="nav-item" role="presentation">
-        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-protheus" type="button" role="tab"><i class="bi bi-database me-1"></i>Protheus</button>
-    </li>
-    <li class="nav-item" role="presentation">
-        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-sharepoint" type="button" role="tab"><i class="bi bi-microsoft me-1"></i>SharePoint (solicitações)</button>
-    </li>
-    <li class="nav-item" role="presentation">
-        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-email" type="button" role="tab">
-            <i class="bi bi-envelope-at me-1"></i>Contas de e-mail <span class="badge text-bg-secondary ms-1">{{ email_accounts|length }}</span>
-        </button>
-    </li>
-    <li class="nav-item" role="presentation">
-        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-notificacoes" type="button" role="tab"><i class="bi bi-bell me-1"></i>Notificações</button>
-    </li>
-</ul>
+{% from "_agenda.html" import source_schedule_card %}
+{% macro menu_item(target, icon, label, badge=None, active=False) %}
+    <button class="nav-link {{ 'active' if active }}" data-bs-toggle="tab" data-bs-target="#{{ target }}" type="button" role="tab"
+            aria-controls="{{ target }}" aria-selected="{{ 'true' if active else 'false' }}">
+        <i class="bi {{ icon }}"></i><span class="flex-grow-1">{{ label }}</span>
+        {% if badge is not none %}<span class="badge text-bg-secondary">{{ badge }}</span>{% endif %}
+    </button>
+{% endmacro %}
+{% macro pane_title(group, label) %}
+    <h2 class="h5 fw-semibold mb-3"><span class="text-secondary fw-normal">{{ group }} ›</span> {{ label }}</h2>
+{% endmacro %}
+<div class="row g-3">
+    {# Menu vertical das configurações; a aba aberta fica guardada no navegador (script no fim). #}
+    <div class="col-lg-auto settings-menu-col">
+        <div class="card settings-menu mb-0">
+            <div class="card-body p-2">
+                <div class="nav nav-pills flex-column" role="tablist" aria-orientation="vertical" aria-label="Seções das configurações">
+                    <div class="settings-menu-group"><i class="bi bi-sliders"></i>Geral</div>
+                    {{ menu_item('tab-notificacoes', 'bi-bell', 'Notificações', active=True) }}
+                    {{ menu_item('tab-email', 'bi-envelope-at', 'Contas de E-mail', email_accounts|length) }}
+                    <div class="settings-menu-group"><i class="bi bi-plug"></i>Conexões</div>
+                    {{ menu_item('tab-absolute', 'bi-shield-lock', 'Absolute') }}
+                    {{ menu_item('tab-emc', 'bi-file-earmark-text', 'EMC') }}
+                    {{ menu_item('tab-protheus', 'bi-database', 'Protheus') }}
+                    {{ menu_item('tab-sharepoint', 'bi-microsoft', 'SharePoint') }}
+                </div>
+            </div>
+        </div>
+    </div>
 
+    <div class="col-lg" style="min-width:0;">
 <div class="tab-content">
     {# ---------------- Absolute ---------------- #}
-    <div class="tab-pane fade show active" id="tab-absolute" role="tabpanel">
+    <div class="tab-pane fade" id="tab-absolute" role="tabpanel">
+        {{ pane_title('Conexões', 'Absolute') }}
         <div class="card card-primary card-outline">
             <div class="card-header">
                 <h3 class="card-title fw-semibold">Absolute (API)</h3>
@@ -93,6 +102,9 @@
                 <form method="post" action="{{ url_for('settings.test_absolute') }}" id="test-absolute"></form>
             {% endif %}
         </div>
+
+        {{ source_schedule_card(source_schedules['absolute']) }}
+        {{ source_schedule_card(source_schedules['softwares']) }}
 
         {# ---------------- Softwares (Módulo 6) ---------------- #}
         <h5 class="fw-semibold mt-4 mb-2" id="softwares"><i class="bi bi-app-indicator me-1"></i>Softwares</h5>
@@ -178,6 +190,7 @@
 
     {# ---------------- EMC ---------------- #}
     <div class="tab-pane fade" id="tab-emc" role="tabpanel">
+        {{ pane_title('Conexões', 'EMC') }}
         <div class="card card-primary card-outline">
             <div class="card-header">
                 <h3 class="card-title fw-semibold">EMC (API de Itens de Contrato)</h3>
@@ -213,6 +226,8 @@
                 <form method="post" action="{{ url_for('settings.test_emc') }}" id="test-emc"></form>
             {% endif %}
         </div>
+
+        {{ source_schedule_card(source_schedules['emc']) }}
 
         {# ---------------- Filiais x contrato ---------------- #}
         <h5 class="fw-semibold mt-4 mb-3">
@@ -274,6 +289,7 @@
 
     {# ---------------- Protheus ---------------- #}
     <div class="tab-pane fade" id="tab-protheus" role="tabpanel">
+        {{ pane_title('Conexões', 'Protheus') }}
         <div class="card card-primary card-outline">
             <div class="card-header">
                 <h3 class="card-title fw-semibold">Protheus (SQL Server)</h3>
@@ -301,21 +317,23 @@
                                    placeholder="{{ keep_placeholder if protheus_cred.is_configured() else '' }}">
                         </div>
                     </div>
-                    <p class="small text-secondary mt-3 mb-0">A leitura da view do Protheus será usada pelas telas User Login e Active Register (em desenvolvimento).</p>
+                    <p class="small text-secondary mt-3 mb-0">A leitura da view do Protheus será usada pelas telas User Login e Registros Ativo (em desenvolvimento).</p>
                 </div>
                 <div class="card-footer">
                     <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais do Protheus</button>
                 </div>
             </form>
         </div>
+        {{ source_schedule_card(source_schedules['protheus']) }}
     </div>
 
     {# ---------------- SharePoint (solicitações de desbloqueio) ---------------- #}
     <div class="tab-pane fade" id="tab-sharepoint" role="tabpanel">
+        {{ pane_title('Conexões', 'SharePoint') }}
         <p class="small text-secondary" id="sharepoint">
             O formulário das filiais grava as respostas numa lista do SharePoint. O SAMI lê essa lista (Microsoft Graph,
             somente leitura), confere patrimônio x número de série, desbloqueia a máquina e deixa a solicitação
-            "Aguardando aprovação" na tela Dispositivos > Geral. O termo anexado não é copiado para o SAMI — só o link
+            "Aguardando aprovação" na tela Dispositivos. O termo anexado não é copiado para o SAMI — só o link
             para o item da lista.
         </p>
 
@@ -453,16 +471,22 @@
             </form>
             {% endif %}
         </div>
+
+        {{ source_schedule_card(source_schedules['sharepoint']) }}
     </div>
 
     {# ---------------- Contas de e-mail ---------------- #}
     <div class="tab-pane fade" id="tab-email" role="tabpanel">
+        {{ pane_title('Geral', 'Contas de E-mail') }}
         {% include "_settings_email.html" %}
     </div>
 
     {# ---------------- Notificações (e-mails automáticos) ---------------- #}
-    <div class="tab-pane fade" id="tab-notificacoes" role="tabpanel">
+    <div class="tab-pane fade show active" id="tab-notificacoes" role="tabpanel">
+        {{ pane_title('Geral', 'Notificações') }}
         {% include "_settings_notificacoes.html" %}
+    </div>
+</div>
     </div>
 </div>
 {% endblock %}
@@ -507,6 +531,9 @@ document.addEventListener("DOMContentLoaded", function () {
         function update() {
             box.querySelectorAll("[data-schedule-show]").forEach(function (el) {
                 el.classList.toggle("d-none", el.dataset.scheduleShow !== select.value);
+            });
+            box.querySelectorAll("[data-schedule-hide]").forEach(function (el) {
+                el.classList.toggle("d-none", el.dataset.scheduleHide === select.value);
             });
         }
         select.addEventListener("change", update);

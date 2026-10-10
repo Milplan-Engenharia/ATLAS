@@ -2,10 +2,11 @@ import csv
 import io
 from datetime import datetime
 
-from flask import Blueprint, Response, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from sami.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
+from sami.agendamento import SOURCES, get_schedule, last_sync_at, next_run, read_schedule_form, schedule_summary
 from sami.auth import require_admin
 from sami.blueprints.notificacoes import settings_context as notificacoes_context
 from sami.emc_client import EmcApiError, EmcClient
@@ -95,8 +96,59 @@ def index():
         whitelist=[r for r in software_rules if r.list_type == SoftwareRule.WHITELIST],
         known_software=known_software,
         matches_by_rule=matches_by_rule,
+        source_schedules=_source_schedule_items(),
         **notificacoes_context(),
     )
+
+
+def _source_schedule_items() -> dict:
+    """Card "Atualização automática" de cada fonte (templates/_agenda.html::source_schedule_card)."""
+    items = {}
+    for key, source in SOURCES.items():
+        schedule = get_schedule(key)
+        items[key] = {
+            "source": source,
+            "schedule": schedule,
+            "summary": schedule_summary(schedule),
+            "next_run": next_run(schedule),
+            "last_sync": last_sync_at(key),
+        }
+    return items
+
+
+# Aba de Configurações > Conexões de cada fonte (âncora do redirect depois de salvar).
+SOURCE_TABS = {"absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
+               "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint"}
+
+
+@bp.route("/agenda/<source>", methods=["POST"])
+@login_required
+def save_source_schedule(source):
+    """Periodicidade da atualização automática de uma fonte (Configurações > Conexões)."""
+    if source not in SOURCES:
+        abort(404)
+    target = redirect(url_for("settings.index") + SOURCE_TABS[source])
+    schedule = get_schedule(source)
+    label = SOURCES[source].label
+    if request.form.get("action") == "run_now":
+        schedule.run_requested_at = datetime.utcnow()
+        schedule.run_requested_by = current_user.username
+        db.session.commit()
+        flash(f"{label}: execução pedida. A tarefa \"{SOURCES[source].task}\" atualiza na próxima verificação (em até 5 min).", "success")
+        return target
+
+    error = read_schedule_form(schedule, request.form, f"src_{source}_", SOURCES[source].min_interval)
+    if error:
+        db.session.rollback()
+        flash(f"{label}: {error}", "danger")
+        return target
+    schedule.enabled = bool(request.form.get("enabled"))
+    schedule.updated_at = datetime.utcnow()
+    schedule.updated_by = current_user.username
+    db.session.commit()
+    state = f"ligada — {schedule_summary(schedule).lower()}" if schedule.enabled else "desligada"
+    flash(f"{label}: atualização automática {state}.", "success")
+    return target
 
 
 @bp.route("/absolute", methods=["POST"])

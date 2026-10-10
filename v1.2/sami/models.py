@@ -678,3 +678,27 @@ class EmailLog(db.Model):
     @property
     def kind_label(self) -> str:
         return self.KIND_LABELS.get(self.kind, self.kind)
+
+
+class SourceSchedule(ScheduleMixin, db.Model):
+    """Atualização automática de uma fonte de dados (Configurações > Conexões): uma linha por
+    fonte ("absolute", "softwares", "emc", "protheus", "sharepoint"). Regras em
+    sami/agendamento.py; quem executa são as tarefas agendadas com `--agendado`."""
+
+    __tablename__ = "source_schedules"
+
+    FREQ_INTERVAL = "intervalo"
+    FREQ_LABELS = {FREQ_INTERVAL: "A cada intervalo", **ScheduleMixin.FREQ_LABELS}
+
+    id = db.Column(db.Integer, primary_key=True)
+    source = db.Column(db.String(20), unique=True, nullable=False)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    interval_minutes = db.Column(db.Integer, nullable=False, default=60)  # modo "a cada intervalo"
+    # "Executar agora": a tarefa roda na próxima verificação, mesmo fora do horário/desligada.
+    run_requested_at = db.Column(db.DateTime, nullable=True)
+    run_requested_by = db.Column(db.String(80), nullable=True)
+    last_status = db.Column(db.String(10), nullable=True)  # "ok" | "erro" (última execução agendada)
+    last_message = db.Column(db.Text, nullable=True)
+    last_finished_at = db.Column(db.DateTime, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
