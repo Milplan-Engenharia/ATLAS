@@ -6,7 +6,7 @@ semanal, mensal ou — só nas fontes de dados — "a cada N minutos". As tarefa
 Windows rodam a cada poucos minutos e só executam quando está na hora:
 
 - fontes: cada tarefa ("SAMI - Absolute", "SAMI - EMC", "SAMI - Softwares",
-  "SAMI - Solicitacoes") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
+  "SAMI - Solicitacoes", "SAMI - Comprovantes") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
   trabalhar. Rodado à mão (sem `--agendado`), o script executa na hora, como sempre;
 - e-mails: "SAMI - E-mails" (scripts/enviar_emails.py -> notifications.run_scheduled).
 
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from sami.extensions import db
-from sami.models import SharePointConfig, SourceSchedule, SyncState
+from sami.models import EmcReceiptConfig, SharePointConfig, SourceSchedule, SyncState
 from sami.timezone import now_brasilia, to_brasilia
 
 CATCH_UP = timedelta(hours=12)
@@ -226,6 +226,15 @@ SOURCES: dict[str, Source] = {
             "a leitura é leve e só registra no log quando chega solicitação nova ou dá erro.",
             check_minutes=1,
         ),
+        Source(
+            "comprovantes",
+            "Comprovantes de entrega da EMC (e-mail)",
+            "SAMI - Comprovantes",
+            5,
+            {"enabled": False, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 30},
+            help="Lê a caixa de e-mail e registra no Envio à Obra os desktops (\"COMPUTADOR\") dos comprovantes novos. "
+            "Leve: só baixa os anexos dos e-mails que ainda não foram lidos.",
+        ),
     )
 }
 
@@ -244,6 +253,9 @@ def last_sync_at(key: str) -> datetime | None:
     if key == "sharepoint":
         config = db.session.get(SharePointConfig, 1)
         return config.last_checked_at if config else None
+    if key == "comprovantes":
+        config = db.session.get(EmcReceiptConfig, 1)
+        return config.last_checked_at if config and not config.last_error else None
     state = SyncState.query.filter_by(source=key).first()
     return state.last_synced_at if state else None
 

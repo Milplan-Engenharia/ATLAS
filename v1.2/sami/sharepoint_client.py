@@ -25,6 +25,9 @@ class SharePointError(Exception):
 
 
 class SharePointClient:
+    # Dica acrescentada aos erros 401/403 do Graph (sobrescrita por quem reusa o cliente).
+    PERMISSION_HINT = "o aplicativo tem permissão de leitura neste site? Sites.Selected/Sites.Read.All"
+
     def __init__(self, tenant_id: str, client_id: str, client_secret: str, timeout: int = 30):
         self.tenant_id = tenant_id.strip()
         self.client_id = client_id.strip()
@@ -76,7 +79,7 @@ class SharePointClient:
             error = body.get("error") or {}
             message = error.get("message") or f"HTTP {response.status_code}"
             if response.status_code in (401, 403):
-                message += " (o aplicativo tem permissão de leitura neste site? Sites.Selected/Sites.Read.All)"
+                message += f" ({self.PERMISSION_HINT})"
             raise SharePointError(f"Microsoft Graph: {message}")
         return body
 

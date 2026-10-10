@@ -289,7 +289,24 @@ Absolute mas **não têm nenhum item de contrato correspondente na EMC**
 ## Módulo 5 — Envio à Obra
 
 Objetivo: máquinas recém-enviadas pela sede às filiais ficam bloqueadas até a TI da sede
-liberar. Fonte: os mapas de movimentação de equipamento da logística (planilhas `.xls`).
+liberar. Fontes: os mapas de movimentação de equipamento da logística (planilhas `.xls`) para
+os notebooks e os comprovantes de entrega da EMC (e-mail) para os desktops.
+
+- **Desktops (comprovantes da EMC)** — os desktops não passam pela TI: a EMC entrega direto na
+  obra e manda o e-mail "Comprovante de Entrega" (de `naoresponda@emc.com.br` para
+  `automation@milplan.com.br`) com um PDF dos itens. `sami/comprovantes_emc.py` lê a Caixa de
+  Entrada pelo Microsoft Graph (permissão de aplicativo **Mail.Read**, somente leitura — nada é
+  movido nem marcado como lido), e `sami/comprovante_pdf.py` (pdfplumber) extrai O.S., contrato,
+  data e a tabela "Nº | ITEM | MODELO" (ITEM = patrimônio, MODELO = descrição). Os itens cuja
+  descrição tem uma das palavras-chave (padrão `COMPUTADOR`) entram em `dispatch_items` com
+  `origem="comprovante"` e a data/hora de recebimento do e-mail como data do envio; série e
+  contrato vêm do cache da EMC pelo patrimônio (itens ainda fora do cache são conferidos de
+  novo a cada leitura). Cada e-mail é lido uma vez (`emc_receipts`; os com erro de leitura são
+  tentados até 5 vezes). A leitura dos mapas só regrava os itens `origem="mapa"`.
+  Configuração em **Configurações → Conexões → Comprovantes EMC** (caixa, remetente, assunto,
+  palavras-chave, data inicial e o aplicativo — o mesmo do SharePoint ou outro); roda pela
+  tarefa **"SAMI - Comprovantes"** (`scripts/sync_fontes.py comprovantes --agendado`, na
+  periodicidade configurada) e pelo botão **Ler comprovantes da EMC** da tela.
 
 - **Dados** — tabela `dispatch_items` (`DispatchItem` em `sami/models.py`), uma linha por
   patrimônio encontrado nos mapas. Preenchida por `sami/data_sync.py::sync_despachos`, que

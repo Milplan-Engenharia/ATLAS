@@ -352,7 +352,8 @@ def sync_despachos(performed_by: str, pasta: str, desde: datetime) -> DespachosR
 
     Número de série e contrato vêm do cache local da EMC (`emc_contract_items`), pelo
     `imobilizado` — quem chama deve rodar `sync_emc` antes se quiser a EMC atualizada.
-    A tabela é regerada por inteiro (não há chave estável na fonte). Salvaguarda igual à
+    Os itens de mapa são regerados por inteiro (não há chave estável na fonte); os desktops
+    vindos dos comprovantes de entrega da EMC (origem "comprovante") não são tocados. Salvaguarda igual à
     poda dos outros syncs: se havia mapas mas nenhum pôde ser lido (ex.: SharePoint não
     sincronizado), a tabela anterior é mantida em vez de ser apagada.
     Não faz commit — quem chama decide (igual a sync_absolute/sync_emc).
@@ -372,7 +373,7 @@ def sync_despachos(performed_by: str, pasta: str, desde: datetime) -> DespachosR
         for item in EmcContractItem.query.filter(EmcContractItem.imobilizado != "").all()
     }
 
-    DispatchItem.query.delete(synchronize_session=False)
+    DispatchItem.query.filter(DispatchItem.origem == DispatchItem.ORIGEM_MAPA).delete(synchronize_session=False)
     now = datetime.utcnow()
     for entry in entries:
         emc_item = emc_by_patrimonio.get(normalize_patrimonio(entry.patrimonio))
@@ -380,6 +381,7 @@ def sync_despachos(performed_by: str, pasta: str, desde: datetime) -> DespachosR
             result.not_in_emc += 1
         db.session.add(
             DispatchItem(
+                origem=DispatchItem.ORIGEM_MAPA,
                 patrimonio=entry.patrimonio,
                 numero_serie=emc_item.serial_key if emc_item else None,
                 numero_contrato=emc_item.numero_contrato if emc_item else None,

@@ -4,7 +4,7 @@
 {% from "_listagem.html" import sync_info, device_table with context %}
 {% block title %}Envio à Obra{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">Máquinas recém-enviadas às filiais pelos mapas de movimentação. Escolha o dia do despacho e bloqueie até a TI da sede liberar o uso.</p>
+<p class="text-secondary mb-0 small">Máquinas recém-enviadas às filiais: notebooks pelos mapas de movimentação e desktops pelos comprovantes de entrega da EMC. Escolha o dia do envio e bloqueie até a TI da sede liberar o uso.</p>
 {% endblock %}
 {% block page_actions %}
 <div class="d-flex flex-wrap gap-2">
@@ -21,6 +21,14 @@
             <i class="bi bi-file-earmark-spreadsheet me-1"></i>Reimportar mapas
         </button>
     </form>
+    {% if receipt_ready %}
+    <form method="post" action="{{ url_for('modulo5.ler_comprovantes') }}">
+        {% for name, value in form_hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+        <button type="submit" class="btn btn-export btn-sm" title="Lê agora os e-mails &quot;Comprovante de Entrega&quot; da EMC (desktops)">
+            <i class="bi bi-envelope-paper me-1"></i>Ler comprovantes da EMC
+        </button>
+    </form>
+    {% endif %}
     {% if selected %}
         <a href="{{ url_for('modulo5.exportar_csv', **form_hidden) }}" class="btn btn-export btn-sm">
             <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
@@ -40,6 +48,16 @@
             por {{ despachos_state.last_synced_by }} — {{ despachos_state.device_count }} patrimônio(s)
         {% else %}
             <i class="bi bi-file-earmark-x me-1"></i>Mapas de movimentação ainda não importados
+        {% endif %}
+    </div>
+    <div class="small text-secondary">
+        {% if receipt_config.last_checked_at %}
+            <i class="bi bi-envelope-paper me-1"></i>Comprovantes da EMC (desktops): última leitura em {{ receipt_config.last_checked_at|brt }}
+            — {{ receipt_desktops }} desktop(s) registrado(s)
+            {% if receipt_config.last_error %}<span class="text-danger"> — erro: {{ receipt_config.last_error }}</span>{% endif %}
+        {% else %}
+            <i class="bi bi-envelope-x me-1"></i>Comprovantes de entrega da EMC (desktops) ainda não lidos
+            {% if current_user.is_admin %}— <a href="{{ url_for('settings.index') }}#comprovantes">configurar</a>{% endif %}
         {% endif %}
     </div>
 </div>
@@ -189,7 +207,7 @@
                                 <div class="m6-detail bg-body-tertiary px-3 py-2">
                                     <table class="table table-sm table-borderless align-middle mb-0 m6-software-table">
                                         <thead>
-                                            <tr><th>Patrimônio</th><th>Número de série (EMC)</th><th>Descrição no mapa</th><th>Máquina no Absolute</th><th>Mapa</th></tr>
+                                            <tr><th>Patrimônio</th><th>Número de série (EMC)</th><th>Descrição</th><th>Máquina no Absolute</th><th>Origem</th></tr>
                                         </thead>
                                         <tbody>
                                             {% for item, device in entry['items'] %}
@@ -271,7 +289,7 @@
                     <div class="table-responsive">
                         <table class="table table-sm table-striped align-middle mb-0 table-sami">
                             <thead class="table-light">
-                                <tr><th class="ps-3">Patrimônio</th><th>Número de série (EMC)</th><th>Descrição no mapa</th><th>Mapa</th><th>Motivo</th></tr>
+                                <tr><th class="ps-3">Patrimônio</th><th>Número de série (EMC)</th><th>Descrição</th><th>Origem</th><th>Motivo</th></tr>
                             </thead>
                             <tbody>
                                 {% for item, reason in unmatched %}

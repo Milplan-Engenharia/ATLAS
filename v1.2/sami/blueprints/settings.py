@@ -17,6 +17,7 @@ from sami.models import (
     Device,
     EmcContractBranch,
     EmcCredential,
+    EmcReceipt,
     InstalledSoftware,
     ProtheusCredential,
     SoftwareRule,
@@ -26,6 +27,9 @@ from sami.software_rules import LIST_LABELS, add_rule, clean_rule_name, normaliz
 from sami.security import decrypt_secret, encrypt_secret
 from sami.sharepoint_client import SharePointError
 from sami.timezone import brasilia_day_start_utc, format_brasilia
+from sami.comprovantes_emc import client_for as receipt_client_for
+from sami.comprovantes_emc import get_config as get_receipt_config
+from sami.comprovantes_emc import is_ready as receipts_ready
 from sami.unlock_requests import client_for
 from sami.unlock_requests import get_config as get_sharepoint_config
 
@@ -83,6 +87,9 @@ def index():
     sp_lists, sp_columns, sp_error = _sharepoint_choices(sp_config)
     return render_template(
         "settings.html",
+        cr_config=get_receipt_config(),
+        cr_receipts=EmcReceipt.query.order_by(EmcReceipt.received_at.desc()).limit(15).all(),
+        cr_ready=receipts_ready(get_receipt_config()),
         sp_config=sp_config,
         sp_lists=sp_lists,
         sp_columns=sp_columns,
@@ -118,7 +125,8 @@ def _source_schedule_items() -> dict:
 
 # Aba de Configurações > Conexões de cada fonte (âncora do redirect depois de salvar).
 SOURCE_TABS = {"absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
-               "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint"}
+               "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint",
+               "comprovantes": "#agenda-comprovantes"}
 
 
 @bp.route("/agenda/<source>", methods=["POST"])
@@ -435,6 +443,78 @@ def save_sharepoint_list():
     db.session.commit()
     flash("Configuração das solicitações de desbloqueio salva" + (" e ativada." if enabled else " (desativada)."), "success")
     return _sp_redirect()
+
+
+# ---------------------------------------------------------------------------
+# Comprovantes de entrega da EMC (e-mail -> desktops no Envio à Obra)
+# ---------------------------------------------------------------------------
+
+CR_TAB = "#comprovantes"
+
+
+@bp.route("/comprovantes", methods=["POST"])
+@login_required
+def save_comprovantes():
+    config = get_receipt_config()
+    mailbox = request.form.get("mailbox", "").strip()
+    sender = request.form.get("sender", "").strip()
+    if "@" not in mailbox or "@" not in sender:
+        flash("Informe a caixa de e-mail e o remetente (endereços completos).", "danger")
+        return redirect(url_for("settings.index") + CR_TAB)
+    keywords = ", ".join(k.strip().upper() for k in request.form.get("keywords", "").split(",") if k.strip())
+    if not keywords:
+        flash("Informe ao menos uma palavra para procurar na descrição dos itens (ex.: COMPUTADOR).", "danger")
+        return redirect(url_for("settings.index") + CR_TAB)
+
+    config.mailbox = mailbox
+    config.sender = sender
+    config.subject_contains = request.form.get("subject_contains", "").strip()
+    config.keywords = keywords[:255]
+    config.use_sharepoint_app = request.form.get("app") != "proprio"
+    if not config.use_sharepoint_app:
+        config.tenant_id = request.form.get("tenant_id", "").strip() or None
+        config.client_id = request.form.get("client_id", "").strip() or None
+        if request.form.get("client_secret"):
+            config.client_secret_encrypted = encrypt_secret(request.form["client_secret"])
+    since = request.form.get("process_since", "")
+    try:
+        config.process_since = brasilia_day_start_utc(datetime.strptime(since, "%Y-%m-%d").date()) if since else None
+    except ValueError:
+        flash("Data inicial inválida.", "danger")
+        return redirect(url_for("settings.index") + CR_TAB)
+    config.updated_at = datetime.utcnow()
+    config.updated_by = current_user.username
+    db.session.commit()
+    if not receipts_ready(config):
+        flash("Configuração salva, mas falta o login do aplicativo (Conexões > SharePoint ou os campos do aplicativo próprio).", "warning")
+    else:
+        flash("Configuração dos comprovantes da EMC salva. Use \"Testar conexão\" para conferir o acesso à caixa.", "success")
+    return redirect(url_for("settings.index") + CR_TAB)
+
+
+@bp.route("/comprovantes/testar", methods=["POST"])
+@login_required
+def test_comprovantes():
+    config = get_receipt_config()
+    client = receipt_client_for(config)
+    if client is None:
+        flash("Configure o login do aplicativo antes de testar.", "warning")
+        return redirect(url_for("settings.index") + CR_TAB)
+    try:
+        messages = client.messages_from(config.mailbox, config.sender, max_pages=5)
+    except SharePointError as exc:
+        flash(f"Falha ao ler a caixa {config.mailbox}: {exc}", "danger")
+    except Exception as exc:
+        flash(f"Erro inesperado ao testar a conexão: {exc}", "danger")
+    else:
+        subject = (config.subject_contains or "").lower()
+        matching = [m for m in messages if subject in (m.get("subject") or "").lower()]
+        flash(
+            f"Caixa {config.mailbox} acessada: {len(messages)} e-mail(s) de {config.sender} na Caixa de Entrada"
+            f" (até 250 conferidos), {len(matching)} com \"{config.subject_contains}\" no assunto.",
+            "success",
+        )
+    return redirect(url_for("settings.index") + CR_TAB)
 
 
 @bp.route("/protheus", methods=["POST"])

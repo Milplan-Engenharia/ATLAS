@@ -36,6 +36,9 @@ from sami.block_actions import (
     latest_audit_by_device,
     remove_freeze,
 )
+from sami.comprovantes_emc import get_config as get_receipt_config
+from sami.comprovantes_emc import is_ready as receipts_ready
+from sami.comprovantes_emc import process_receipts
 from sami.emc_lookup import branch_names, build_emc_columns_by_device, normalize_serial_key
 from sami.extensions import db
 from sami.models import AbsoluteCredential, Device, DispatchItem, EmcContractBranch, SyncState
@@ -312,6 +315,9 @@ def index():
         "absolute_configured": bool(absolute_cred and absolute_cred.is_configured()),
         "sync_state": sync_state,
         "despachos_state": despachos_state,
+        "receipt_config": get_receipt_config(),
+        "receipt_ready": receipts_ready(get_receipt_config()),
+        "receipt_desktops": DispatchItem.query.filter_by(origem=DispatchItem.ORIGEM_COMPROVANTE).count(),
         "next_sync_at": sync_blocked_until(),
         "min_sync_minutes": current_app.config["MIN_SYNC_INTERVAL_MINUTES"],
     }
@@ -377,6 +383,21 @@ def sincronizar():
 def reimportar_mapas():
     """Só relê os mapas (arquivos locais, sem API) — sem o intervalo mínimo do Absolute."""
     run_sync_despachos()
+    return redirect(_index_url(_selected_date_from_form(), Busca.from_values(request.form)))
+
+
+@bp.route("/ler-comprovantes", methods=["POST"])
+@login_required
+def ler_comprovantes():
+    """Lê agora os comprovantes de entrega da EMC (desktops) — a tarefa agendada faz o mesmo."""
+    result = process_receipts()
+    if result.error:
+        flash(f"Comprovantes da EMC: {result.error}", "danger")
+    else:
+        flash(
+            f"Comprovantes da EMC: {result.summary}" + (f" ({'; '.join(result.details[:5])})" if result.details else ""),
+            "warning" if result.errors else "success",
+        )
     return redirect(_index_url(_selected_date_from_form(), Busca.from_values(request.form)))
 
 

@@ -7,3 +7,5 @@ python-dotenv==1.0.1
 xlrd==2.0.1
 tzdata==2026.4
 waitress==3.0.2
+# Leitura dos PDFs "Comprovante de Entrega" da EMC (sami/comprovante_pdf.py).
+pdfplumber==0.11.10

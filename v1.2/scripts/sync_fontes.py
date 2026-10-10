@@ -1,13 +1,17 @@
-"""Atualiza o cache de uma fonte de dados: dispositivos do Absolute ou itens de contrato da EMC.
+"""Atualiza uma fonte de dados: dispositivos do Absolute, itens de contrato da EMC ou
+comprovantes de entrega da EMC (e-mail -> desktops no Envio à Obra).
 
 Mesma sincronização do botão "Atualizar dados" das telas (`data_sync.sync_absolute` /
-`data_sync.sync_emc`), uma fonte por vez. O instalador registra as tarefas agendadas
-"SAMI - Absolute" e "SAMI - EMC", que chamam este script com `--agendado` a cada poucos
-minutos — e ele só atualiza na periodicidade configurada em Configurações > Conexões.
+`data_sync.sync_emc`) e do "Ler comprovantes agora" do Envio à Obra
+(`comprovantes_emc.process_receipts`), uma fonte por vez. O instalador registra as tarefas
+agendadas "SAMI - Absolute", "SAMI - EMC" e "SAMI - Comprovantes", que chamam este script
+com `--agendado` a cada poucos minutos — e ele só atualiza na periodicidade configurada em
+Configurações > Conexões.
 
 Uso:
     venv\\Scripts\\python.exe scripts\\sync_fontes.py absolute              (atualiza agora)
     venv\\Scripts\\python.exe scripts\\sync_fontes.py emc --agendado        (só se estiver na hora)
+    venv\\Scripts\\python.exe scripts\\sync_fontes.py comprovantes
 
 Registro em logs/sync_fontes.log (só as execuções que atualizaram algo ou deram erro).
 Códigos de saída: 0 ok (ou fora da hora); 1 erro; 2 fonte inválida.
@@ -22,13 +26,14 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from sami import create_app  # noqa: E402
 from sami.agendamento import SOURCES, claim, finish  # noqa: E402
+from sami.comprovantes_emc import process_receipts  # noqa: E402
 from sami.config import BASE_DIR  # noqa: E402
 from sami.data_sync import sync_absolute, sync_emc  # noqa: E402
 from sami.extensions import db  # noqa: E402
 from sami.timezone import BRASILIA  # noqa: E402
 
 LOG_PATH = os.path.join(BASE_DIR, "logs", "sync_fontes.log")
-FONTES = ("absolute", "emc")
+FONTES = ("absolute", "emc", "comprovantes")
 
 log = logging.getLogger("sync_fontes")
 
@@ -53,6 +58,12 @@ def setup_logging() -> None:
 
 def sync(fonte: str) -> tuple[bool, str]:
     performed_by = f"tarefa agendada ({os.environ.get('USERNAME', '?')})"
+    if fonte == "comprovantes":
+        result = process_receipts()
+        if result.error:
+            db.session.rollback()
+            return False, result.error
+        return True, result.summary
     if fonte == "absolute":
         count, _inactive, removed, error = sync_absolute(performed_by)
         message = error or f"{count} dispositivo(s) com agente ativo atualizados, {removed} removido(s) do cache."

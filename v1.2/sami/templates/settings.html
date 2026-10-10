@@ -40,6 +40,7 @@
                     {{ menu_item('tab-emc', 'bi-file-earmark-text', 'EMC') }}
                     {{ menu_item('tab-protheus', 'bi-database', 'Protheus') }}
                     {{ menu_item('tab-sharepoint', 'bi-microsoft', 'SharePoint') }}
+                    {{ menu_item('tab-comprovantes', 'bi-envelope-paper', 'Comprovantes EMC') }}
                 </div>
             </div>
         </div>
@@ -475,6 +476,129 @@
         {{ source_schedule_card(source_schedules['sharepoint']) }}
     </div>
 
+    {# ---------------- Comprovantes de entrega da EMC (e-mail) ---------------- #}
+    <div class="tab-pane fade" id="tab-comprovantes" role="tabpanel">
+        {{ pane_title('Conexões', 'Comprovantes EMC') }}
+        <p class="small text-secondary" id="comprovantes">
+            Os desktops não passam pela TI: a EMC entrega direto na obra e manda por e-mail o "Comprovante de Entrega" (PDF).
+            O SAMI lê esses e-mails (Microsoft Graph, somente leitura — nada é movido nem marcado como lido) e registra no
+            Envio à Obra, como enviados na data/hora do e-mail, os itens cuja descrição tem uma das palavras abaixo.
+            Os notebooks continuam vindo dos mapas de movimentação.
+        </p>
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Caixa de e-mail e regras</h3>
+                <div class="card-tools">{{ configured_note(cr_config) }}</div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_comprovantes') }}">
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="cr_mailbox" class="form-label">Caixa de e-mail lida</label>
+                            <input type="email" class="form-control" id="cr_mailbox" name="mailbox" value="{{ cr_config.mailbox }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cr_sender" class="form-label">Remetente dos comprovantes</label>
+                            <input type="email" class="form-control" id="cr_sender" name="sender" value="{{ cr_config.sender }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cr_subject" class="form-label">Assunto contém</label>
+                            <input type="text" class="form-control" id="cr_subject" name="subject_contains" value="{{ cr_config.subject_contains }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cr_keywords" class="form-label">Registrar itens cuja descrição tenha</label>
+                            <input type="text" class="form-control" id="cr_keywords" name="keywords" value="{{ cr_config.keywords }}" required>
+                            <div class="form-text">Separadas por vírgula, sem diferenciar maiúsculas/acentos. Ex.: COMPUTADOR</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cr_since" class="form-label">Ler e-mails recebidos a partir de</label>
+                            <input type="date" class="form-control" id="cr_since" name="process_since"
+                                   value="{{ cr_config.process_since|brt('%Y-%m-%d') if cr_config.process_since else '' }}">
+                            <div class="form-text">Em branco = todos os comprovantes que estão na Caixa de Entrada.</div>
+                        </div>
+                        <div class="col-12">
+                            <span class="form-label d-block">Login (aplicativo do Microsoft Entra ID com a permissão de aplicativo <strong>Mail.Read</strong>)</span>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="app" id="cr_app_sp" value="sharepoint"
+                                       {{ 'checked' if cr_config.use_sharepoint_app }} data-cr-app>
+                                <label class="form-check-label" for="cr_app_sp">Usar o mesmo aplicativo de Conexões &gt; SharePoint
+                                    {% if not sp_config.is_configured() %}<span class="text-danger small">(ainda não configurado)</span>{% endif %}</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="app" id="cr_app_own" value="proprio"
+                                       {{ 'checked' if not cr_config.use_sharepoint_app }} data-cr-app>
+                                <label class="form-check-label" for="cr_app_own">Usar outro aplicativo</label>
+                            </div>
+                        </div>
+                        <div class="col-12 {{ 'd-none' if cr_config.use_sharepoint_app }}" id="cr_own_app">
+                            <div class="row g-3">
+                                <div class="col-md-4">
+                                    <label for="cr_tenant" class="form-label">ID do locatário (tenant)</label>
+                                    <input type="text" class="form-control" id="cr_tenant" name="tenant_id" value="{{ cr_config.tenant_id or '' }}">
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="cr_client" class="form-label">ID do aplicativo (client)</label>
+                                    <input type="text" class="form-control" id="cr_client" name="client_id" value="{{ cr_config.client_id or '' }}">
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="cr_secret" class="form-label">Segredo (client secret)</label>
+                                    <input type="password" class="form-control" id="cr_secret" name="client_secret" autocomplete="new-password"
+                                           placeholder="{{ keep_placeholder if cr_config.client_secret_encrypted else '' }}">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+                    {% if cr_ready %}
+                        <button type="submit" form="test-comprovantes" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+                    {% endif %}
+                    {% if cr_config.last_checked_at %}
+                        <span class="small text-secondary ms-auto">
+                            Última leitura: {{ cr_config.last_checked_at|brt }}
+                            {% if cr_config.last_error %}<span class="text-danger"> — erro: {{ cr_config.last_error }}</span>{% endif %}
+                        </span>
+                    {% endif %}
+                </div>
+            </form>
+            {% if cr_ready %}
+                <form method="post" action="{{ url_for('settings.test_comprovantes') }}" id="test-comprovantes"></form>
+            {% endif %}
+        </div>
+
+        {% if cr_receipts %}
+        <div class="card card-outline card-secondary">
+            <div class="card-header"><h3 class="card-title fw-semibold">Últimos comprovantes lidos</h3></div>
+            <div class="card-body p-0 table-scroll">
+                <table class="table table-sm table-hover align-middle mb-0 table-sami">
+                    <thead class="table-light">
+                        <tr><th class="ps-3">Recebido em</th><th>O.S.</th><th>Contrato</th><th class="text-end">Itens</th>
+                            <th class="text-end">Desktops registrados</th><th>Situação</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for r in cr_receipts %}
+                        <tr>
+                            <td class="ps-3 small text-nowrap">{{ r.received_at|brt }}</td>
+                            <td>{{ r.os_numero or '—' }}</td>
+                            <td>{{ r.contrato or '—' }}</td>
+                            <td class="text-end">{{ r.items_total }}</td>
+                            <td class="text-end fw-semibold">{{ r.items_registered }}</td>
+                            <td>
+                                <span class="badge {{ 'text-bg-success' if r.status == 'ok' else ('text-bg-danger' if r.status == 'erro' else 'text-bg-secondary') }}">{{ r.status_label }}</span>
+                                {% if r.error %}<div class="small text-danger text-wrap">{{ r.error }}</div>{% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% endif %}
+
+        {{ source_schedule_card(source_schedules['comprovantes']) }}
+    </div>
+
     {# ---------------- Contas de e-mail ---------------- #}
     <div class="tab-pane fade" id="tab-email" role="tabpanel">
         {{ pane_title('Geral', 'Contas de E-mail') }}
@@ -538,6 +662,12 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         select.addEventListener("change", update);
         update();
+    });
+    // Comprovantes EMC: campos do aplicativo próprio só quando ele é escolhido.
+    document.querySelectorAll("[data-cr-app]").forEach(function (radio) {
+        radio.addEventListener("change", function () {
+            document.getElementById("cr_own_app").classList.toggle("d-none", radio.value !== "proprio" || !radio.checked);
+        });
     });
     document.querySelectorAll('[data-bs-toggle="tab"]').forEach(function (btn) {
         btn.addEventListener("shown.bs.tab", function () {

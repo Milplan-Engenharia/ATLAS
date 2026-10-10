@@ -173,7 +173,12 @@ def run(args) -> int:
         db.session.commit()
         log.info("%d mapa(s) de Notebook modificados desde %s.", result.map_count, f"{desde:%d/%m/%Y}")
 
-        items = DispatchItem.query.order_by(DispatchItem.arquivo, DispatchItem.linha, DispatchItem.id).all()
+        # Só os notebooks dos mapas: os desktops dos comprovantes EMC não entram neste CSV.
+        items = (
+            DispatchItem.query.filter(DispatchItem.origem == DispatchItem.ORIGEM_MAPA)
+            .order_by(DispatchItem.arquivo, DispatchItem.linha, DispatchItem.id)
+            .all()
+        )
         rows = [csv_row(item) for item in items]
 
     try:

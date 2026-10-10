@@ -36,6 +36,8 @@ _COLUMNS = [
     ("devices", "geo_accuracy_m", "INTEGER"),
     ("devices", "geo_updated_at", "DATETIME"),
     ("sync_state", "unblocked_at", "DATETIME"),
+    ("dispatch_items", "origem", "VARCHAR(20) NOT NULL DEFAULT 'mapa'"),
+    ("dispatch_items", "receipt_id", "INTEGER"),
     ("sync_state", "unblocked_by", "VARCHAR(80)"),
     ("unlock_requests", "notified_at", "DATETIME"),
 ]

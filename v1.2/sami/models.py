@@ -369,7 +369,14 @@ class DispatchItem(db.Model):
     STATUS_OK = "OK"
     STATUS_ERRO = "Erro"  # patrimônio não existe na EMC
 
+    # De onde veio o item. Os mapas (notebooks) são regravados por inteiro a cada leitura;
+    # os desktops dos comprovantes de entrega da EMC (sami/comprovantes_emc.py) ficam.
+    ORIGEM_MAPA = "mapa"
+    ORIGEM_COMPROVANTE = "comprovante"
+    ORIGEM_LABELS = {ORIGEM_MAPA: "Mapa de movimentação", ORIGEM_COMPROVANTE: "Comprovante de entrega EMC"}
+
     id = db.Column(db.Integer, primary_key=True)
+    origem = db.Column(db.String(20), nullable=False, default=ORIGEM_MAPA, index=True)
     patrimonio = db.Column(db.String(50), nullable=False, index=True)
     # Últimos 8 dígitos do `serie` da EMC (mesma chave de série do resto do SAMI);
     # vazio quando o patrimônio não existe na EMC.
@@ -384,6 +391,79 @@ class DispatchItem(db.Model):
     arquivo = db.Column(db.String(500), nullable=False)
     linha = db.Column(db.Integer, nullable=False)
     last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+    receipt_id = db.Column(db.Integer, nullable=True, index=True)  # EmcReceipt, quando origem = comprovante
+
+    @property
+    def origem_label(self) -> str:
+        return self.ORIGEM_LABELS.get(self.origem, self.origem)
+
+
+class EmcReceiptConfig(db.Model):
+    """Leitura dos comprovantes de entrega da EMC por e-mail (Configurações > Conexões >
+    Comprovantes EMC). Linha única (id=1).
+
+    A caixa é lida pelo Microsoft Graph com permissão de aplicativo Mail.Read (somente
+    leitura: nada é movido nem marcado como lido). Login: o mesmo aplicativo de
+    Configurações > SharePoint ou um próprio (segredo cifrado).
+    """
+
+    __tablename__ = "emc_receipt_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    mailbox = db.Column(db.String(255), nullable=False, default="automation@milplan.com.br")
+    sender = db.Column(db.String(255), nullable=False, default="naoresponda@emc.com.br")
+    subject_contains = db.Column(db.String(255), nullable=False, default="Comprovante de Entrega")
+    # Palavras (separadas por vírgula) procuradas na descrição do item: as linhas que contêm
+    # alguma entram no Envio à Obra. Notebooks chegam pelos mapas de movimentação.
+    keywords = db.Column(db.String(255), nullable=False, default="COMPUTADOR")
+    use_sharepoint_app = db.Column(db.Boolean, nullable=False, default=True)
+    tenant_id = db.Column(db.String(64), nullable=True)
+    client_id = db.Column(db.String(64), nullable=True)
+    client_secret_encrypted = db.Column(db.Text, nullable=True)
+    # Só e-mails recebidos a partir desta data (UTC) — evita importar o histórico inteiro ao ligar.
+    # Ligar/desligar e periodicidade: atualização automática da fonte "comprovantes" (SourceSchedule).
+    process_since = db.Column(db.DateTime, nullable=True)
+    last_checked_at = db.Column(db.DateTime, nullable=True)
+    last_error = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.mailbox and self.sender and self.updated_at)
+
+    @property
+    def keyword_list(self) -> list[str]:
+        return [k.strip() for k in (self.keywords or "").split(",") if k.strip()]
+
+
+class EmcReceipt(db.Model):
+    """Um e-mail "Comprovante de Entrega" da EMC já processado (não é lido de novo)."""
+
+    __tablename__ = "emc_receipts"
+
+    STATUS_OK = "ok"  # lido; desktops (se houver) registrados no Envio à Obra
+    STATUS_ERROR = "erro"  # anexo não pôde ser lido (nova tentativa até MAX_ATTEMPTS)
+    STATUS_NO_PDF = "sem_pdf"  # e-mail sem anexo PDF
+    STATUS_LABELS = {STATUS_OK: "Lido", STATUS_ERROR: "Erro na leitura", STATUS_NO_PDF: "Sem PDF anexado"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(db.String(512), unique=True, nullable=False)  # id da mensagem no Graph
+    received_at = db.Column(db.DateTime, nullable=True, index=True)  # UTC
+    subject = db.Column(db.String(500), nullable=True)
+    attachments = db.Column(db.String(1000), nullable=True)  # nomes dos PDFs, separados por "; "
+    os_numero = db.Column(db.String(50), nullable=True)  # O.S. da EMC
+    contrato = db.Column(db.String(50), nullable=True)
+    data_documento = db.Column(db.Date, nullable=True)  # campo "Data:" do comprovante
+    items_total = db.Column(db.Integer, nullable=False, default=0)  # itens do comprovante
+    items_registered = db.Column(db.Integer, nullable=False, default=0)  # desktops registrados
+    status = db.Column(db.String(10), nullable=False)
+    error = db.Column(db.Text, nullable=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    processed_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
 
 
 class InstalledSoftware(db.Model):

@@ -110,7 +110,7 @@
                 </thead>
                 <tbody>
                     {% for d in devices %}
-                    <tr {% if mapa_by_device %}title="Mapa: {{ mapa_by_device.get(d.device_uid) }}"{% endif %}
+                    <tr {% if mapa_by_device %}title="Origem: {{ mapa_by_device.get(d.device_uid) }}"{% endif %}
                         {% if details %}class="device-row" tabindex="0" aria-expanded="false" aria-controls="device-detail-{{ loop.index }}"{% endif %}>
                         <td class="ps-3"><input class="form-check-input row-check" type="checkbox" name="device_uids" value="{{ d.device_uid }}"
                                                 aria-label="Selecionar {{ d.device_name }}"></td>
