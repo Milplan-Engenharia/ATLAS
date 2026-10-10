@@ -63,8 +63,9 @@ param(
     # 0 remove as três tarefas.
     [int]$FontesIntervalMinutes = 5,
     # Intervalo (minutos) da conferência do formulário de desbloqueio (scripts\processar_solicitacoes.py).
-    # 0 remove a tarefa. Função e periodicidade em Configurações > Conexões > SharePoint.
-    [int]$SolicitacoesIntervalMinutes = 5,
+    # 1 = a leitura pode ser configurada a cada 1 min no SAMI. 0 remove a tarefa. Função e
+    # periodicidade da leitura em Configurações > Conexões > SharePoint.
+    [int]$SolicitacoesIntervalMinutes = 1,
     # Intervalo (minutos) da conferência dos e-mails automáticos (scripts\enviar_emails.py).
     # 0 remove a tarefa. Os envios em si são ligados/desligados em Configurações > Notificações.
     [int]$EmailsIntervalMinutes = 5,
@@ -482,8 +483,11 @@ function Set-SourceTask([string]$name, [string]$scriptArgs, [int]$minutes, [bool
         if ($existing) { Unregister-ScheduledTask -TaskName $name -Confirm:$false; Write-Info "'$name' removida." }
         return
     }
-    # Versões anteriores chamavam os scripts sem --agendado (ex.: softwares às 03:00 fixo na tarefa).
-    $outdated = $existing -and -not ($existing.Actions | Where-Object { $_.Arguments -like "*--agendado*" })
+    # Versões anteriores chamavam os scripts sem --agendado (ex.: softwares às 03:00 fixo na tarefa)
+    # ou conferiam em outro intervalo (ex.: solicitações a cada 5 min, hoje a cada 1).
+    $outdated = $existing -and (
+        -not ($existing.Actions | Where-Object { $_.Arguments -like "*--agendado*" }) -or
+        -not ($existing.Triggers | Where-Object { $_.Repetition.Interval -and [System.Xml.XmlConvert]::ToTimeSpan($_.Repetition.Interval).TotalMinutes -eq $minutes }))
     if ($recreateTasks -or -not $existing -or $outdated -or $paramGiven) {
         $action = New-ScheduledTaskAction -Execute $VenvPythonW -Argument $scriptArgs -WorkingDirectory $InstallDir
         $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes($startDelay)) -RepetitionInterval (New-TimeSpan -Minutes $minutes)

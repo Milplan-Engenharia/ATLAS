@@ -134,7 +134,7 @@ def save_source_schedule(source):
         schedule.run_requested_at = datetime.utcnow()
         schedule.run_requested_by = current_user.username
         db.session.commit()
-        flash(f"{label}: execução pedida. A tarefa \"{SOURCES[source].task}\" atualiza na próxima verificação (em até 5 min).", "success")
+        flash(f"{label}: execução pedida. A tarefa \"{SOURCES[source].task}\" atualiza na próxima verificação (em até {SOURCES[source].check_minutes} min).", "success")
         return target
 
     error = read_schedule_form(schedule, request.form, f"src_{source}_", SOURCES[source].min_interval)

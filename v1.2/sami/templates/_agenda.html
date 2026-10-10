@@ -100,7 +100,7 @@
             <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
             {% if src.implemented %}
                 <button type="submit" name="action" value="run_now" class="btn btn-outline-secondary"
-                        title="A tarefa &quot;{{ src.task }}&quot; executa na próxima verificação (em até 5 min), mesmo com a atualização desligada">
+                        title="A tarefa &quot;{{ src.task }}&quot; executa na próxima verificação (em até {{ src.check_minutes }} min), mesmo com a atualização desligada">
                     <i class="bi bi-play me-1"></i>Executar agora
                 </button>
                 {% if s.run_requested_at %}

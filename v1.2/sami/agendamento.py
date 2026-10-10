@@ -23,9 +23,10 @@ from sami.models import SharePointConfig, SourceSchedule, SyncState
 from sami.timezone import now_brasilia, to_brasilia
 
 CATCH_UP = timedelta(hours=12)
-# As tarefas rodam a cada 5 min e não exatamente no mesmo segundo: intervalo de 60 min com
-# última execução às 10:00:20 ainda deve rodar no tique das 11:00:05.
-INTERVAL_TOLERANCE = timedelta(minutes=1)
+# As tarefas não rodam exatamente no mesmo segundo (o Python leva alguns segundos para subir):
+# intervalo de 60 min com última execução às 10:00:20 ainda deve rodar no tique das 11:00:05.
+# Menor que o tique mais curto (1 min, SharePoint), senão um intervalo de 2 min rodaria a cada 1.
+INTERVAL_TOLERANCE = timedelta(seconds=20)
 
 WEEKDAY_LABELS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
 WEEKDAY_SHORT = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
@@ -175,6 +176,7 @@ class Source:
     defaults: dict = field(default_factory=dict)
     implemented: bool = True
     help: str = ""
+    check_minutes: int = 5  # de quanto em quanto tempo a tarefa confere a agenda (instalador)
 
 
 SOURCES: dict[str, Source] = {
@@ -218,9 +220,11 @@ SOURCES: dict[str, Source] = {
             "sharepoint",
             "Solicitações de desbloqueio (lista do SharePoint)",
             "SAMI - Solicitacoes",
-            5,
+            1,
             {"enabled": True, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 5},
-            help="Só lê a lista se o desbloqueio automático estiver ativado acima.",
+            help="Só lê a lista se o desbloqueio automático estiver ativado acima. Pode ser a cada 1 minuto: "
+            "a leitura é leve e só registra no log quando chega solicitação nova ou dá erro.",
+            check_minutes=1,
         ),
     )
 }

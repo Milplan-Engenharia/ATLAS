@@ -66,10 +66,10 @@ registra o serviço `SAMI` no NSSM (início automático, reinício em caso de qu
 em `logs\servico.log`); concede "Fazer logon como serviço" à conta; restringe as permissões
 de `C:\SAMI`; cria a regra de firewall e as tarefas "SAMI - Despachos notebooks" (de hora em
 hora), "SAMI - Backup" (diário, 02:00, em `C:\SAMI\backups`, 30 cópias), "SAMI - Absolute",
-"SAMI - EMC", "SAMI - Softwares" e "SAMI - Solicitacoes" (a cada 5 min conferem se está na hora
-de atualizar cada fonte — a periodicidade de cada uma é configurada no SAMI, em Configurações >
-Conexões; padrão: inventário de softwares todo dia às 03:00, formulário de desbloqueio a cada
-5 min, Absolute e EMC desligados) e "SAMI - E-mails" (a cada 5 min: envia os e-mails
+"SAMI - EMC", "SAMI - Softwares" e "SAMI - Solicitacoes" (conferem se está na hora de atualizar
+cada fonte — a cada 5 min, e a do formulário de desbloqueio a cada 1 min; a periodicidade de
+cada uma é configurada no SAMI, em Configurações > Conexões; padrão: inventário de softwares
+todo dia às 03:00, formulário de desbloqueio a cada 5 min, Absolute e EMC desligados) e "SAMI - E-mails" (a cada 5 min: envia os e-mails
 automáticos que estiverem na hora — Configurações > Geral > Notificações); inicia o serviço e confere
 se `/login` responde.
 
@@ -85,7 +85,7 @@ Principais parâmetros (lista completa: `Get-Help .\installer\install.ps1 -Full`
 | `-ImportInstance` | — | Pasta com `sami.db` e `secret.key` da instalação atual (passo 6A) |
 | `-DespachosIntervalHours` | `1` | Intervalo da tarefa dos mapas; `0` não cria |
 | `-FontesIntervalMinutes` | `5` | Intervalo em que as tarefas do Absolute, da EMC e dos softwares conferem a agenda; `0` remove |
-| `-SolicitacoesIntervalMinutes` | `5` | Intervalo da leitura do formulário de desbloqueio; `0` remove |
+| `-SolicitacoesIntervalMinutes` | `1` | De quanto em quanto tempo a tarefa do formulário de desbloqueio confere a agenda (a leitura em si segue Configurações > Conexões > SharePoint); `0` remove |
 | `-EmailsIntervalMinutes` | `5` | Intervalo da conferência dos e-mails automáticos; `0` remove |
 | `-BackupDir` | `C:\SAMI\backups` | Destino do backup diário (ex. `\\fileserver\backup\SAMI`) |
 
