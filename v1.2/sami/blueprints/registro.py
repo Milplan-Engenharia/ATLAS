@@ -14,7 +14,16 @@ from sami.emc_lookup import (
     get_emc_info_for_serial,
 )
 from sami.extensions import db
-from sami.models import AuditLog, Device, SoftwareRule, SoftwareRuleLog, UnlockRequestLog, User
+from sami.models import (
+    AuditLog,
+    Device,
+    LicenseLog,
+    SoftwareLicense,
+    SoftwareRule,
+    SoftwareRuleLog,
+    UnlockRequestLog,
+    User,
+)
 from sami.software_rules import LIST_LABELS, add_rule, normalize_name, remove_rule, rule_conflict
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 from sami.timezone import brasilia_day_start_utc, format_brasilia
@@ -572,3 +581,75 @@ def exportar_solicitacoes_csv():
         mimetype="text/csv",
         headers={"Content-Disposition": "attachment; filename=sami_registro_solicitacoes.csv"},
     )
+
+
+# ---------------------------------------------------------------------------
+# Licenças de software (Softwares > Contratados): chaves exibidas e alterações no SAMI,
+# em /registro/licencas.
+# ---------------------------------------------------------------------------
+
+LICENSE_FILTER_COLUMNS = ["action", "codigo", "descricao", "performed_by"]
+LICENSE_CHOICE_COLUMNS = ("action", "performed_by")
+
+
+def _filtered_license_logs():
+    logs = LicenseLog.query.order_by(LicenseLog.created_at.desc(), LicenseLog.id.desc()).limit(MAX_ROWS).all()
+    total_count = len(logs)
+    filters = read_filters_from_args(LICENSE_FILTER_COLUMNS, LICENSE_CHOICE_COLUMNS)
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+    filter_options = {
+        "action": choice_options(LicenseLog.ACTION_LABELS, LicenseLog.ACTION_LABELS),
+        "performed_by": choice_options([*(u.username for u in User.query.all()), *(log.performed_by for log in logs)]),
+    }
+    getters = {col: (lambda log, col=col: getattr(log, col)) for col in LICENSE_FILTER_COLUMNS}
+    logs = apply_filters(logs, filters, getters)
+    logs = _apply_date_filters(logs, date_from, date_to)
+    return logs, total_count, filters, date_from, date_to, filter_options
+
+
+@bp.route("/licencas")
+@login_required
+def licencas():
+    logs, total_count, filters, date_from, date_to, filter_options = _filtered_license_logs()
+    return render_template(
+        "registro_licencas.html",
+        logs=logs,
+        total_count=total_count,
+        filters=filters,
+        filter_options=filter_options,
+        date_from=date_from,
+        date_to=date_to,
+        action_labels=LicenseLog.ACTION_LABELS,
+        origin_labels=SoftwareLicense.ORIGIN_LABELS,
+        max_rows=MAX_ROWS,
+    )
+
+
+@bp.route("/licencas/exportar.csv")
+@login_required
+def exportar_licencas_csv():
+    logs, *_ = _filtered_license_logs()
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";")
+    writer.writerow(["data_hora_brasilia", "acao", "codigo", "software", "origem", "detalhes", "performed_by"])
+    for log in logs:
+        writer.writerow(
+            [
+                format_brasilia(log.created_at, "%Y-%m-%d %H:%M:%S"),
+                LicenseLog.ACTION_LABELS.get(log.action, log.action),
+                log.codigo,
+                log.descricao,
+                SoftwareLicense.ORIGIN_LABELS.get(log.origin, log.origin or ""),
+                log.detail,
+                log.performed_by,
+            ]
+        )
+
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=sami_registro_licencas.csv"},
+    )
+

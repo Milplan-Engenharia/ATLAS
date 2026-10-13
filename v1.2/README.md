@@ -406,6 +406,48 @@ deveriam estar instalados.
   listas, pelo Módulo 6 ou por Configurações. Tela **Registro → aba "Listas de softwares"**
   (`/registro/softwares`), com filtros e CSV próprios, separada do log de bloqueios.
 
+## Softwares > Contratados (licenças de software)
+
+Controle das licenças de software contratadas e dos colaboradores que as utilizam
+(`sami/licencas.py`, `sami/blueprints/contratados.py`, URL `/softwares/contratados/`).
+
+- **Dados** — tabela `software_licenses` (`SoftwareLicense`), duas origens:
+  - **Protheus**: view da funcionalidade "Softwares contratados" em Configurações > Conexões >
+    Protheus (padrão `VIEW_BI_TI_SOFT`, tabela ZZY). `sync_from_protheus` faz upsert por
+    `ZZY_CODIGO` + poda (não apaga se a view vier vazia). Só leitura no SAMI. Atualizada pelo
+    botão **Atualizar dados** e pela fonte agendada "View do Protheus" (tarefa
+    `SAMI - Protheus` → `scripts/sync_fontes.py protheus`, diária às 06:00 por padrão).
+  - **SAMI**: importação de planilha .xlsx/.csv (colunas da view ou nomes da tela; modelo em
+    `/softwares/contratados/modelo.csv`) e cadastro na tela. Código já cadastrado no SAMI é
+    atualizado; colunas ausentes na planilha não são alteradas; qualquer linha com erro cancela
+    a importação inteira. A atualização do Protheus nunca mexe nessas licenças.
+  - `IDENT` ("centro de custo - matrícula - nome") é separado em três colunas. Datas aceitas:
+    AAAAMMDD (Protheus), dd/mm/aaaa e células de data.
+- **Tela** — indicadores (licenças, em uso, sem colaborador, vencendo em até 30 dias, vencidas),
+  resumo por software, lista com todas as colunas da view, filtros no padrão dos módulos e
+  exportação CSV (sem chaves).
+- **Chave de ativação** — cifrada no banco e nunca enviada no HTML. O olho (só
+  administradores) busca a chave em `POST /softwares/contratados/chaves`; o olho do cabeçalho
+  mostra/oculta todas da lista. Cada chave exibida e cada cadastro/alteração/exclusão/importação
+  vai para `license_log` (Registro → aba **Licenças**).
+- **Tela Início** — card "Licenças de software vencendo" quando há licença vencendo em até 30 dias.
+- **Avisos por e-mail** — Configurações > Notificações > "Licenças de software vencendo":
+  conta de envio, destinatários, horário da conferência diária e antecedências 30/15/10/5 dias
+  (várias ao mesmo tempo). Cada licença recebe um aviso por antecedência (`license_alerts_sent`,
+  por licença x data de vencimento: renovou, avisa de novo). Enviado pela tarefa "SAMI - E-mails".
+  O e-mail não leva chaves.
+- Dependência nova: `openpyxl` (leitura de .xlsx).
+- **Envio ao Protheus (próxima etapa)** — Configurações > Conexões > Protheus > "API REST do
+  Protheus (envio de dados)" (`ProtheusApiConfig`, `sami/protheus_api.py`): URL do REST,
+  endpoint das licenças (padrão `/api/sami/v1/softwares`), autenticação Basic ou OAuth2
+  (`/api/oauth2/v1/token`, grant_type=password), cabeçalho `tenantId` (empresa,filial), tempo
+  limite, validação do certificado e chave de envio. "Testar conexão" pede o token (OAuth2) ou
+  faz um GET autenticado no endpoint (Basic). O formato do POST está em
+  `protheus_api.license_payload`: lote com as colunas da ZZY (datas AAAAMMDD, Locado S/N),
+  operação `upsert` por `ZZY_CODIGO`. IDENT não é enviado (vem da junção com outra tabela no
+  Protheus; o vínculo com o colaborador será tratado à parte). O envio em si ainda não
+  está ligado a nenhuma tela/tarefa.
+
 ## Script: notebooks despachados (mapas de movimentação x EMC)
 
 Execução avulsa/agendada do mesmo sincronismo do Módulo 5, que também gera a tabela para o

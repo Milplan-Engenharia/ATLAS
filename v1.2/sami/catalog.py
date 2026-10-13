@@ -96,12 +96,20 @@ _CATEGORIES = (
         endpoint="geral.index",
         landing_id="geral",
     ),
-    # Softwares é uma seção própria (sem submódulos): o clique abre direto a tela. O id
-    # interno continua "modulo6" (blueprint, URLs e audit_log de bloqueios já gravados).
+    # Softwares: o clique na seção abre o inventário (softwares instalados x blacklist/whitelist;
+    # id interno "modulo6" — blueprint, URLs e audit_log já gravados); submódulo Contratados.
     _category(
         "softwares",
         "Softwares",
         "Softwares instalados nas máquinas (Absolute) x blacklist/whitelist definidas pela TI.",
+        (
+            ToolModule(
+                "contratados",
+                "Contratados",
+                "contratados.index",
+                "Licenças de software contratadas, colaboradores que as usam e vencimentos.",
+            ),
+        ),
         endpoint="modulo6.index",
         landing_id="modulo6",
     ),

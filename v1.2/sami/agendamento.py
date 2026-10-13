@@ -6,7 +6,7 @@ semanal, mensal ou — só nas fontes de dados — "a cada N minutos". As tarefa
 Windows rodam a cada poucos minutos e só executam quando está na hora:
 
 - fontes: cada tarefa ("SAMI - Absolute", "SAMI - EMC", "SAMI - Softwares",
-  "SAMI - Solicitacoes", "SAMI - Comprovantes") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
+  "SAMI - Solicitacoes", "SAMI - Comprovantes", "SAMI - Protheus") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
   trabalhar. Rodado à mão (sem `--agendado`), o script executa na hora, como sempre;
 - e-mails: "SAMI - E-mails" (scripts/enviar_emails.py -> notifications.run_scheduled).
 
@@ -208,13 +208,12 @@ SOURCES: dict[str, Source] = {
         ),
         Source(
             "protheus",
-            "View do Protheus",
-            "",
+            "View do Protheus (softwares contratados)",
+            "SAMI - Protheus",
             30,
-            {"enabled": False, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 60},
-            implemented=False,
-            help="A leitura do Protheus ainda não foi implementada (telas User Login e Registros Ativo, em desenvolvimento): "
-            "o agendamento fica salvo e passa a valer quando ela existir.",
+            {"enabled": True, "frequency": SourceSchedule.FREQ_DAILY, "weekdays": "0,1,2,3,4,5,6", "send_time": "06:00"},
+            help="Lê as licenças de software (view da funcionalidade \"Softwares contratados\" em Protheus > Views). "
+            "User Login e Registros Ativo passam a usar esta mesma atualização quando forem implementados.",
         ),
         Source(
             "sharepoint",

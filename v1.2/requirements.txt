@@ -11,3 +11,5 @@ waitress==3.0.2
 pdfplumber==0.11.10
 # SQL Server do Protheus (sami/protheus.py) — driver embutido, sem ODBC no servidor.
 pymssql==2.4.4
+# Importação de planilhas .xlsx de licenças de software (sami/licencas.py).
+openpyxl==3.1.5

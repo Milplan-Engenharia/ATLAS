@@ -3,6 +3,10 @@
 1. Relatório de inconformidades por filial/obra: periodicidade + horário, conta remetente,
    destinatários e módulos por filial, chave por filial e chave geral. Modelo do e-mail
    editável (assunto e corpo HTML com marcadores {{ ... }}).
+3. Licenças de software vencendo (Softwares > Contratados): uma conferência por dia, no
+   horário configurado; cada licença recebe um aviso por antecedência marcada (30, 15, 10,
+   5 dias — `LicenseAlertSent`). Se a licença já passou de uma antecedência quando o aviso
+   foi ligado (ex.: faltam 12 dias), sai só o aviso da menor antecedência alcançada.
 2. Solicitações de desbloqueio aguardando aprovação do termo:
    - aviso a cada nova solicitação desbloqueada pelo formulário (`notify_new_pending`,
      chamado ao fim de `unlock_requests.process_requests` e pela tarefa agendada, que
@@ -36,6 +40,10 @@ from sami.models import (
     EmailLog,
     InconformityReportBranch,
     InconformityReportConfig,
+    LicenseAlertSent,
+    LicenseNotificationConfig,
+    LicenseNotificationRecipient,
+    SoftwareLicense,
     UnlockRequest,
 )
 from sami.timezone import now_brasilia
@@ -314,6 +322,89 @@ def send_approval_report(triggered_by: str = SCHEDULED, manual: bool = False) ->
     return _send_logged(EmailLog.KIND_APROVACOES_RELATORIO, cfg.account, to, subject, html, triggered_by)
 
 
+# --- licenças de software vencendo ----------------------------------------------------
+
+
+def get_license_config() -> LicenseNotificationConfig:
+    cfg = _singleton(LicenseNotificationConfig)
+    # Conferência diária, todos os dias (só o horário é editável na tela).
+    if cfg.frequency != cfg.FREQ_DAILY or cfg.weekdays != "0,1,2,3,4,5,6":
+        cfg.frequency = cfg.FREQ_DAILY
+        cfg.weekdays = "0,1,2,3,4,5,6"
+        db.session.commit()
+    return cfg
+
+
+def license_recipients() -> list[str]:
+    return [r.email for r in LicenseNotificationRecipient.query.order_by(LicenseNotificationRecipient.email).all()]
+
+
+def licenses_to_alert(cfg: LicenseNotificationConfig, today=None) -> list[tuple[SoftwareLicense, int, list[int]]]:
+    """[(licença, dias que faltam, antecedências a marcar como avisadas)] que ainda não
+    receberam o aviso da antecedência em que estão."""
+    from sami.licencas import days_left
+
+    today = today or now_brasilia().date()
+    thresholds = cfg.day_list
+    if not thresholds:
+        return []
+    horizon = max(thresholds)
+    sent = {(a.license_id, a.data_fim, a.days) for a in LicenseAlertSent.query.all()}
+    alerts = []
+    rows = SoftwareLicense.query.filter(SoftwareLicense.data_fim.isnot(None), SoftwareLicense.data_fim >= today).all()
+    for lic in rows:
+        left = days_left(lic, today)
+        if left > horizon:
+            continue
+        reached = [d for d in thresholds if left <= d]  # ex.: faltam 12 -> [30, 15]
+        if (lic.id, lic.data_fim, min(reached)) in sent:
+            continue
+        alerts.append((lic, left, reached))
+    return sorted(alerts, key=lambda a: (a[1], a[0].descricao or "", a[0].codigo))
+
+
+def send_license_alerts(triggered_by: str = SCHEDULED, manual: bool = False) -> SendResult:
+    """Agendado: avisa as licenças que alcançaram uma antecedência ainda não avisada.
+    Manual ("Enviar agora"): lista todas as que vencem dentro da maior antecedência marcada,
+    sem marcar nada como avisado."""
+    from sami.licencas import expiring
+
+    cfg = get_license_config()
+    to = license_recipients()
+    if not cfg.day_list:
+        return SendResult("ignorado", "marque ao menos uma antecedência (30, 15, 10 ou 5 dias)")
+    if not to:
+        return SendResult("ignorado", "nenhum destinatário cadastrado")
+    if manual:
+        today = now_brasilia().date()
+        items = [(lic, (lic.data_fim - today).days, []) for lic in expiring(max(cfg.day_list), today)]
+    else:
+        items = licenses_to_alert(cfg)
+    if not items:
+        reason = "nenhuma licença vencendo" if manual else "nenhuma licença com aviso pendente"
+        return SendResult("vazio", f"{reason}: e-mail não enviado")
+    count = len(items)
+    subject = (
+        f"SAMI | Licença de software vencendo em {items[0][1]} dia(s): {items[0][0].descricao or items[0][0].codigo}"
+        if count == 1
+        else f"SAMI | {count} licenças de software vencendo"
+    )
+    html = render_template(
+        "email/licencas_vencendo.html",
+        items=items,
+        base_url=current_app.config["BASE_URL"].rstrip("/"),
+        now=now_brasilia(),
+    )
+    result = _send_logged(EmailLog.KIND_LICENCAS, cfg.account, to, subject, _wrap(html), triggered_by)
+    if result.status == "ok" and not manual:
+        for lic, _left, reached in items:
+            for days in reached:
+                if not LicenseAlertSent.query.filter_by(license_id=lic.id, data_fim=lic.data_fim, days=days).first():
+                    db.session.add(LicenseAlertSent(license_id=lic.id, data_fim=lic.data_fim, days=days))
+        db.session.commit()
+    return result
+
+
 # --- tarefa agendada -------------------------------------------------------------------
 
 
@@ -342,4 +433,11 @@ def run_scheduled(now_local: datetime | None = None) -> list[str]:
     result = notify_new_pending()
     if result:
         lines.append(f"Aviso de nova aprovação pendente: {result.status} - {result.message}")
+
+    licenses = get_license_config()
+    if licenses.enabled and due_occurrence(licenses, now_local):
+        licenses.last_run_at = datetime.utcnow()
+        db.session.commit()
+        result = send_license_alerts()
+        lines.append(f"Licenças vencendo: {result.status} - {result.message}")
     return lines

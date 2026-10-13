@@ -35,6 +35,7 @@ def create_app(config_class=Config):
 
     from sami import auth
     from sami.blueprints import (
+        contratados,
         dashboard,
         geral,
         modulo1,
@@ -56,6 +57,7 @@ def create_app(config_class=Config):
     app.register_blueprint(modulo4.bp)
     app.register_blueprint(modulo5.bp)
     app.register_blueprint(modulo6.bp)
+    app.register_blueprint(contratados.bp)
     app.register_blueprint(registro.bp)
     app.register_blueprint(usuarios.bp)
 

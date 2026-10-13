@@ -9,7 +9,7 @@ from datetime import datetime
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
-from sami.agendamento import next_occurrence, read_schedule_form, schedule_summary
+from sami.agendamento import TIME_RE, next_occurrence, read_schedule_form, schedule_summary
 from sami.auth import require_admin
 from sami.extensions import db
 from sami.inconformidades import DESCRIPTIONS, REPORT_MODULES, branch_report, collect, module_label
@@ -19,6 +19,8 @@ from sami.models import (
     EmailAccount,
     EmailLog,
     InconformityReportBranch,
+    LicenseNotificationConfig,
+    LicenseNotificationRecipient,
     User,
 )
 from sami.notifications import (
@@ -28,9 +30,12 @@ from sami.notifications import (
     build_inconformity_email,
     get_approval_config,
     get_inconformity_config,
+    get_license_config,
+    licenses_to_alert,
     pending_approvals,
     send_approval_report,
     send_inconformity_report,
+    send_license_alerts,
     send_test,
     sync_branches,
 )
@@ -74,6 +79,21 @@ def settings_context() -> dict:
         "approval_pending_count": len(pending_approvals()),
         "user_emails": [e for (e,) in db.session.query(User.email).filter(User.email.isnot(None), User.active.is_(True))],
         "email_logs": EmailLog.query.order_by(EmailLog.id.desc()).limit(25).all(),
+        **_license_context(),
+    }
+
+
+def _license_context() -> dict:
+    from sami.licencas import expiring
+
+    cfg = get_license_config()
+    return {
+        "license_cfg": cfg,
+        "license_day_options": LicenseNotificationConfig.DAY_OPTIONS,
+        "license_recipients": LicenseNotificationRecipient.query.order_by(LicenseNotificationRecipient.email).all(),
+        "license_next": next_occurrence(cfg) if cfg.enabled else None,
+        "license_expiring_count": len(expiring(max(cfg.day_list or [30]))),
+        "license_pending_alerts": len(licenses_to_alert(cfg)) if cfg.enabled else 0,
     }
 
 
@@ -95,6 +115,8 @@ def _accounts_in_use(account: EmailAccount) -> list[str]:
         uses.append("relatório de inconformidades")
     if get_approval_config().account_id == account.id:
         uses.append("aprovações pendentes")
+    if get_license_config().account_id == account.id:
+        uses.append("licenças vencendo")
     return uses
 
 
@@ -429,4 +451,89 @@ def send_aprovacoes_now():
         flash(f"Relatório de aprovações pendentes {result.message}.", "success")
     else:
         flash(f"Relatório de aprovações pendentes não enviado: {result.message}.", "danger")
+    return _settings(NOTIF_TAB)
+
+
+# ---------------------------------------------------------------------------
+# Licenças de software vencendo (Softwares > Contratados)
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/notificacoes/licencas", methods=["POST"])
+@login_required
+def save_licencas():
+    cfg = get_license_config()
+    account_id, account_error = _account_from_form()
+    send_time = request.form.get("lic_send_time", "").strip() or cfg.send_time
+    days = sorted(
+        {int(v) for v in request.form.getlist("lic_days") if v.isdigit() and int(v) in LicenseNotificationConfig.DAY_OPTIONS},
+        reverse=True,
+    )
+    error = account_error
+    if not error and not TIME_RE.match(send_time):
+        error = "Informe o horário no formato HH:MM."
+    enabled = bool(request.form.get("lic_enabled"))
+    if not error and enabled and not days:
+        error = "Marque ao menos uma antecedência (30, 15, 10 ou 5 dias)."
+    if error:
+        flash(error, "danger")
+        return _settings(NOTIF_TAB)
+
+    if send_time != cfg.send_time or (enabled and not cfg.enabled):
+        # Horário novo ou aviso recém-ligado: a próxima conferência é a do próximo horário
+        # (não dispara na hora por um horário que já passou hoje).
+        cfg.last_run_at = datetime.utcnow()
+    cfg.enabled = enabled
+    cfg.account_id = account_id
+    cfg.send_time = send_time
+    cfg.days = ",".join(str(d) for d in days)
+    cfg.updated_at = datetime.utcnow()
+    cfg.updated_by = current_user.username
+    db.session.commit()
+    flash("Configuração dos avisos de licenças vencendo salva.", "success")
+    if enabled and account_id is None:
+        flash("Escolha a conta que envia os avisos — sem ela nada será enviado.", "warning")
+    if enabled and not LicenseNotificationRecipient.query.count():
+        flash("Adicione ao menos um destinatário — sem ele nada será enviado.", "warning")
+    return _settings(NOTIF_TAB)
+
+
+@bp.route("/notificacoes/licencas/destinatarios", methods=["POST"])
+@login_required
+def add_license_recipient():
+    addresses = split_addresses(request.form.get("email"))
+    invalid = invalid_addresses(addresses)
+    if not addresses or invalid:
+        flash(f"Endereço inválido: {', '.join(invalid)}" if invalid else "Informe o e-mail do destinatário.", "danger")
+        return _settings(NOTIF_TAB)
+    existing = {r.email.lower() for r in LicenseNotificationRecipient.query.all()}
+    added = [a for a in addresses if a.lower() not in existing]
+    for address in added:
+        db.session.add(LicenseNotificationRecipient(email=address, created_by=current_user.username))
+    db.session.commit()
+    flash(f"Destinatário(s) adicionado(s): {', '.join(added)}." if added else "Endereço(s) já cadastrado(s).", "success" if added else "info")
+    return _settings(NOTIF_TAB)
+
+
+@bp.route("/notificacoes/licencas/destinatarios/<int:recipient_id>/excluir", methods=["POST"])
+@login_required
+def delete_license_recipient(recipient_id):
+    recipient = db.session.get(LicenseNotificationRecipient, recipient_id)
+    if recipient:
+        db.session.delete(recipient)
+        db.session.commit()
+        flash(f"{recipient.email} não receberá mais os avisos de licenças vencendo.", "success")
+    return _settings(NOTIF_TAB)
+
+
+@bp.route("/notificacoes/licencas/enviar", methods=["POST"])
+@login_required
+def send_licencas_now():
+    result = send_license_alerts(current_user.username, manual=True)
+    if result.status == "ok":
+        flash(f"Aviso de licenças vencendo {result.message}.", "success")
+    elif result.status == "vazio":
+        flash(f"Aviso de licenças vencendo: {result.message}.", "info")
+    else:
+        flash(f"Aviso de licenças vencendo não enviado: {result.message}.", "danger")
     return _settings(NOTIF_TAB)

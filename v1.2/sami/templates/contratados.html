@@ -1,0 +1,351 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import info_box, filter_card, empty_state with context %}
+{% block title %}Contratados{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Licenças de software contratadas pela empresa e os colaboradores que as utilizam (Protheus + cadastro no SAMI).</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex flex-wrap gap-2">
+    <form method="post" action="{{ url_for('contratados.atualizar') }}">
+        <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if not protheus_configured }}
+                title="{{ 'Lê agora a view do Protheus' if protheus_configured else 'Configure o Protheus em Configurações > Conexões' }}">
+            <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
+        </button>
+    </form>
+    {% if current_user.is_admin %}
+    <a href="{{ url_for('contratados.form') }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nova licença</a>
+    <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importar-modal">
+        <i class="bi bi-upload me-1"></i>Importar planilha
+    </button>
+    {% endif %}
+    <a href="{{ url_for('contratados.exportar_csv') }}{{ ('?' ~ request.query_string.decode()) if request.query_string }}"
+       class="btn btn-export btn-sm" title="Licenças com os filtros atuais (sem as chaves de ativação)">
+        <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
+    </a>
+</div>
+{% endblock %}
+
+{% macro vencimento(lic) %}
+    {% if lic.data_fim %}
+        {% set left = days_left(lic, today) %}
+        <span class="text-nowrap">{{ lic.data_fim.strftime('%d/%m/%Y') }}</span>
+        {% if left < 0 %}
+            <div><span class="badge text-bg-danger">Vencida há {{ -left }} dia(s)</span></div>
+        {% elif left <= expiring_days %}
+            <div><span class="badge text-bg-warning">{{ 'Vence hoje' if left == 0 else 'Faltam ' ~ left ~ ' dia(s)' }}</span></div>
+        {% endif %}
+    {% else %}
+        <span class="text-secondary" title="Sem data de vencimento (perpétua ou não informada)">—</span>
+    {% endif %}
+{% endmacro %}
+
+{% block content %}
+{% if not protheus_configured %}
+<div class="callout callout-warning mb-3">
+    <h5 class="mb-1"><i class="bi bi-database me-1"></i>Protheus não configurado</h5>
+    {% if current_user.is_admin %}
+        Configure a conexão e a view de "Softwares contratados" em <a href="{{ url_for('settings.index') }}#protheus">Configurações &gt; Conexões &gt; Protheus</a>.
+        Enquanto isso, licenças podem ser cadastradas ou importadas de planilha no próprio SAMI.
+    {% else %}
+        Peça a um administrador do SAMI para configurar a leitura do Protheus.
+    {% endif %}
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3 kpi-row">
+    <div class="col">{{ info_box('bi-key', 'primary', 'Licenças contratadas', counts.total, counts.softwares ~ ' software(s)') }}</div>
+    <div class="col">{{ info_box('bi-person-check', 'success', 'Em uso', counts.em_uso) }}</div>
+    <div class="col">{{ info_box('bi-person-dash', 'secondary', 'Sem colaborador', counts.livres) }}</div>
+    <div class="col">
+        <a href="{{ url_for('contratados.index', f_situacao=situacao_vencendo) }}" class="text-reset text-decoration-none d-block h-100">
+            {{ info_box('bi-hourglass-split', 'warning' if counts.vencendo else 'secondary', 'Vencem em até ' ~ expiring_days ~ ' dias', counts.vencendo) }}
+        </a>
+    </div>
+    <div class="col">
+        <a href="{{ url_for('contratados.index', f_situacao=situacao_vencida) }}" class="text-reset text-decoration-none d-block h-100">
+            {{ info_box('bi-calendar-x', 'danger' if counts.vencidas else 'secondary', 'Vencidas', counts.vencidas) }}
+        </a>
+    </div>
+</div>
+
+<div class="small text-secondary mb-3">
+    {% if sync_state and sync_state.last_synced_at %}
+        <i class="bi bi-cloud-check me-1"></i>Protheus: {{ sync_state.last_synced_at|brt }} por {{ sync_state.last_synced_by }}
+        — {{ sync_state.device_count }} licença(s) na view
+    {% else %}
+        <i class="bi bi-cloud-slash me-1"></i>Protheus: dados ainda não atualizados
+    {% endif %}
+    <span class="mx-1">·</span>atualização automática configurável em Configurações &gt; Conexões
+</div>
+
+{% if total_count %}
+    {% call filter_card(url_for('contratados.index'), url_for('contratados.index'), filters) %}
+        {{ text_filter('descricao', 'Software', filters.descricao) }}
+        {{ text_filter('codigo', 'Código', filters.codigo) }}
+        {{ text_filter('colaborador', 'Colaborador', filters.colaborador) }}
+        {{ text_filter('matricula', 'Matrícula', filters.matricula) }}
+        {{ text_filter('centro_custo', 'Centro de custo', filters.centro_custo) }}
+        {{ text_filter('fornecedor', 'Fornecedor', filters.fornecedor) }}
+        {{ text_filter('nota_fiscal', 'Nota fiscal', filters.nota_fiscal) }}
+        {{ choice_filter('grupo', 'Grupo', filter_options.grupo, filters.grupo) }}
+        {{ choice_filter('situacao', 'Vencimento', filter_options.situacao, filters.situacao) }}
+        {{ choice_filter('uso', 'Uso', filter_options.uso, filters.uso) }}
+        {{ choice_filter('locado', 'Locado', filter_options.locado, filters.locado) }}
+        {{ choice_filter('filial_compra', 'Filial da compra', filter_options.filial_compra, filters.filial_compra) }}
+        {{ choice_filter('status', 'Status', filter_options.status, filters.status) }}
+        {{ choice_filter('origem', 'Origem', filter_options.origem, filters.origem) }}
+    {% endcall %}
+{% endif %}
+
+{% if licenses %}
+{# Quantas licenças de cada software (com os filtros atuais). #}
+<div class="card card-outline card-primary mb-3 collapsed-card" id="resumo-softwares">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-bar-chart me-1"></i>Resumo por software
+            <span class="badge text-bg-primary ms-1">{{ summary|length }}</span></h3>
+        <div class="card-tools">
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar resumo">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll" style="max-height: 45vh;">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Software</th>
+                    <th>Grupo</th>
+                    <th class="text-end">Licenças</th>
+                    <th class="text-end">Em uso</th>
+                    <th class="text-end">Sem colaborador</th>
+                    <th class="text-end">Vencendo</th>
+                    <th class="text-end">Vencidas</th>
+                    <th class="pe-3">Próximo vencimento</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in summary %}
+                <tr>
+                    <td class="ps-3 fw-semibold"><a href="{{ url_for('contratados.index', f_descricao=s.software) }}" class="link-body-emphasis">{{ s.software }}</a></td>
+                    <td class="small">{{ s.grupos|sort|join(', ') or '—' }}</td>
+                    <td class="text-end fw-semibold">{{ s.total }}</td>
+                    <td class="text-end">{{ s.em_uso }}</td>
+                    <td class="text-end">{{ s.livres or '—' }}</td>
+                    <td class="text-end">{% if s.vencendo %}<span class="badge text-bg-warning">{{ s.vencendo }}</span>{% else %}—{% endif %}</td>
+                    <td class="text-end">{% if s.vencidas %}<span class="badge text-bg-danger">{{ s.vencidas }}</span>{% else %}—{% endif %}</td>
+                    <td class="pe-3" data-sort="{{ s.proximo.isoformat() if s.proximo else '9999' }}">{{ s.proximo.strftime('%d/%m/%Y') if s.proximo else '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card mb-0">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Licenças</h3>
+        <div class="card-tools small text-secondary">{{ licenses|length }} de {{ total_count }} licença(s)</div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-striped table-sm align-middle mb-0 table-sami" id="licencas-tabela">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Software</th>
+                    <th>Grupo</th>
+                    <th>Código</th>
+                    <th data-no-sort class="text-nowrap">
+                        Chave de ativação
+                        {% if current_user.is_admin %}
+                        <button type="button" class="btn btn-link btn-sm p-0 ms-1 align-baseline" id="chaves-todas"
+                                aria-pressed="false" title="Mostrar todas as chaves desta lista">
+                            <i class="bi bi-eye"></i>
+                        </button>
+                        {% endif %}
+                    </th>
+                    <th>Colaborador</th>
+                    <th>Matrícula</th>
+                    <th>Centro de custo</th>
+                    <th>Vencimento</th>
+                    <th>Locado</th>
+                    <th>NF</th>
+                    <th>Data NF</th>
+                    <th>Fornecedor</th>
+                    <th>Filial compra</th>
+                    <th>Status</th>
+                    <th>Origem</th>
+                    {% if current_user.is_admin %}<th class="pe-3" data-no-sort></th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for lic in licenses %}
+                <tr>
+                    <td class="ps-3 fw-semibold">{{ lic.descricao or '—' }}</td>
+                    <td class="small">{{ lic.grupo or '—' }}</td>
+                    <td><code class="text-body text-nowrap">{{ lic.codigo }}</code></td>
+                    <td class="text-nowrap">
+                        {% if lic.has_key %}
+                            <code class="license-key text-body" data-id="{{ lic.id }}">••••••••••••</code>
+                            {% if current_user.is_admin %}
+                            <button type="button" class="btn btn-link btn-sm p-0 ms-1 key-toggle" data-id="{{ lic.id }}"
+                                    aria-pressed="false" title="Mostrar a chave">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                            {% endif %}
+                        {% else %}
+                            <span class="text-secondary">—</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ lic.colaborador or '—' }}</td>
+                    <td>{{ lic.matricula or '—' }}</td>
+                    <td>{{ lic.centro_custo or '—' }}</td>
+                    <td data-sort="{{ lic.data_fim.isoformat() if lic.data_fim else '9999' }}">{{ vencimento(lic) }}</td>
+                    <td>{{ 'Sim' if lic.locado else ('Não' if lic.locado is false else '—') }}</td>
+                    <td>{{ lic.nota_fiscal or '—' }}</td>
+                    <td class="text-nowrap" data-sort="{{ lic.data_nf.isoformat() if lic.data_nf else '' }}">{{ lic.data_nf.strftime('%d/%m/%Y') if lic.data_nf else '—' }}</td>
+                    <td class="small">{{ lic.fornecedor or '—' }}</td>
+                    <td>{{ lic.filial_compra or '—' }}</td>
+                    <td>{{ lic.status or '—' }}</td>
+                    <td>
+                        <span class="badge {{ 'text-bg-light border' if lic.origin == 'protheus' else 'text-bg-info' }}"
+                              title="{{ 'Lida da view do Protheus (só leitura no SAMI)' if lic.origin == 'protheus' else ('Cadastrada no SAMI por ' ~ (lic.created_by or '—')) }}">
+                            {{ origin_labels.get(lic.origin, lic.origin) }}</span>
+                    </td>
+                    {% if current_user.is_admin %}
+                    <td class="pe-3 text-end text-nowrap">
+                        {% if lic.editable %}
+                        <a href="{{ url_for('contratados.form', license_id=lic.id) }}" class="btn btn-outline-secondary btn-sm" title="Editar"><i class="bi bi-pencil"></i></a>
+                        <form method="post" action="{{ url_for('contratados.excluir', license_id=lic.id) }}" class="d-inline"
+                              onsubmit="return confirm({{ ('Excluir a licença ' ~ lic.codigo ~ ' do SAMI?')|tojson|forceescape }});">
+                            <button type="submit" class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
+                        </form>
+                        {% endif %}
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if current_user.is_admin %}
+    <div class="card-footer small text-secondary">
+        <i class="bi bi-shield-lock me-1"></i>As chaves ficam ocultas e só são buscadas ao clicar no olho; cada chave exibida fica registrada em Registro &gt; Licenças.
+    </div>
+    {% endif %}
+</div>
+{% elif total_count %}
+    {{ empty_state('bi-search', 'Nenhuma licença encontrada com os filtros aplicados.') }}
+{% else %}
+    {{ empty_state('bi-key', 'Nenhuma licença ainda. Atualize os dados do Protheus ou importe uma planilha.') }}
+{% endif %}
+
+{% if current_user.is_admin %}
+<div class="modal fade" id="importar-modal" tabindex="-1" aria-labelledby="importar-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="post" action="{{ url_for('contratados.importar') }}" enctype="multipart/form-data" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="importar-titulo"><i class="bi bi-upload me-1"></i>Importar planilha de licenças</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="arquivo" class="form-label">Planilha (.xlsx ou .csv, até 5 MB)</label>
+                <input type="file" class="form-control" id="arquivo" name="arquivo" accept=".xlsx,.csv" required>
+                <ul class="small text-secondary mt-3 mb-0">
+                    <li>Primeira linha = cabeçalho. Colunas reconhecidas: as da view do Protheus
+                        (<code>ZZY_GRUPO</code>, <code>ZZY_CODIGO</code>, <code>ZZY_DESCRI</code>, <code>ZZY_LICENC</code>, <code>ZZY_LOCADO</code>,
+                        <code>ZZY_NF</code>, <code>ZZY_FORNEC</code>, <code>ZZY_DTNF</code>, <code>ZZY_DTFIM</code>, <code>ZZY_FILCOM</code>,
+                        <code>ZZY_STATUS</code>, <code>IDENT</code>) ou os nomes da tela (Software, Código, Chave, Vencimento, Colaborador...).
+                        <a href="{{ url_for('contratados.modelo_csv') }}">Baixar planilha modelo</a>.</li>
+                    <li><strong>Código</strong> é obrigatório. Código já cadastrado no SAMI é atualizado; código novo é incluído.
+                        Colunas que não estão na planilha não são alteradas.</li>
+                    <li>Datas em dd/mm/aaaa; Locado em S/N; IDENT no formato "centro de custo - matrícula - nome".</li>
+                    <li>Se alguma linha tiver erro, nada é gravado — a tela mostra as linhas a corrigir.</li>
+                    <li>As licenças importadas ficam com origem <strong>SAMI</strong> e não são alteradas pela atualização do Protheus.</li>
+                </ul>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-upload me-1"></i>Importar</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if current_user.is_admin %}
+<script>
+// Chaves de ativação: ocultas por padrão; o olho busca a chave no servidor (registrado no
+// Registro > Licenças) e alterna entre mostrar e ocultar. Nada fica guardado no navegador.
+document.addEventListener("DOMContentLoaded", function () {
+    var url = "{{ url_for('contratados.chaves') }}";
+    var MASK = "••••••••••••";
+    var cache = {};
+
+    function cells(id) { return document.querySelectorAll('.license-key[data-id="' + id + '"]'); }
+    function buttons(id) { return document.querySelectorAll('.key-toggle[data-id="' + id + '"]'); }
+
+    function show(id, visible) {
+        cells(id).forEach(function (el) {
+            el.textContent = visible ? (cache[id] || "(chave ilegível)") : MASK;
+            el.classList.toggle("user-select-all", visible);
+        });
+        buttons(id).forEach(function (btn) {
+            btn.setAttribute("aria-pressed", visible ? "true" : "false");
+            btn.title = visible ? "Ocultar a chave" : "Mostrar a chave";
+            btn.querySelector("i").className = visible ? "bi bi-eye-slash" : "bi bi-eye";
+        });
+    }
+
+    function fetchKeys(ids) {
+        var missing = ids.filter(function (id) { return !(id in cache); });
+        if (!missing.length) return Promise.resolve();
+        return fetch(url, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: missing.map(Number) }),
+        })
+            .then(function (r) {
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.json();
+            })
+            .then(function (data) {
+                Object.keys(data.keys || {}).forEach(function (id) { cache[id] = data.keys[id]; });
+            });
+    }
+
+    function fail() {
+        alert("Não foi possível buscar a chave. Recarregue a página (a sessão pode ter expirado).");
+    }
+
+    document.querySelectorAll(".key-toggle").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var id = btn.dataset.id;
+            if (btn.getAttribute("aria-pressed") === "true") return show(id, false);
+            fetchKeys([id]).then(function () { show(id, true); }).catch(fail);
+        });
+    });
+
+    var all = document.getElementById("chaves-todas");
+    if (all) {
+        all.addEventListener("click", function () {
+            var ids = Array.from(document.querySelectorAll(".key-toggle")).map(function (b) { return b.dataset.id; });
+            var visible = all.getAttribute("aria-pressed") !== "true";
+            var done = function () {
+                ids.forEach(function (id) { show(id, visible); });
+                all.setAttribute("aria-pressed", visible ? "true" : "false");
+                all.title = visible ? "Ocultar todas as chaves" : "Mostrar todas as chaves desta lista";
+                all.querySelector("i").className = visible ? "bi bi-eye-slash" : "bi bi-eye";
+            };
+            if (!visible) return done();
+            if (ids.length > 20 && !confirm("Mostrar as " + ids.length + " chaves desta lista? Cada chave exibida fica registrada no Registro.")) return;
+            fetchKeys(ids).then(done).catch(fail);
+        });
+    }
+});
+</script>
+{% endif %}
+{% endblock %}

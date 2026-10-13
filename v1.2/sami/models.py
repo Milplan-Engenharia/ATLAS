@@ -95,6 +95,50 @@ class ProtheusCredential(db.Model):
         return bool(self.server and self.username)
 
 
+class ProtheusApiConfig(db.Model):
+    """API REST do Protheus para GRAVAR dados no Protheus (Configurações > Conexões > Protheus).
+
+    Primeiro uso previsto: enviar as licenças de software cadastradas no SAMI
+    (Softwares > Contratados) para a tabela ZZY do Protheus. Separado de ProtheusCredential,
+    que é só leitura direto no SQL Server. Linha única (id=1). Senha cifrada.
+
+    Autenticação do REST do Protheus (TOTVS):
+    - "basic": Authorization: Basic <usuário:senha> em cada requisição;
+    - "oauth2": POST <base_url><token_path>?grant_type=password&username=...&password=...
+      devolve access_token, enviado como Authorization: Bearer <token>.
+    `tenant_id` vai no cabeçalho "tenantId" ("<empresa>,<filial>", ex.: "01,0101").
+    """
+
+    __tablename__ = "protheus_api_config"
+
+    AUTH_BASIC = "basic"
+    AUTH_OAUTH2 = "oauth2"
+    AUTH_LABELS = {AUTH_BASIC: "Basic (usuário e senha)", AUTH_OAUTH2: "OAuth2 (token do REST do Protheus)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)  # envio ligado
+    base_url = db.Column(db.String(500), nullable=False, default="")  # ex.: http://srvprotheus:8181/rest
+    licenses_path = db.Column(db.String(255), nullable=False, default="/api/sami/v1/softwares")
+    auth_type = db.Column(db.String(10), nullable=False, default=AUTH_BASIC)
+    username = db.Column(db.String(255), nullable=False, default="")
+    password_encrypted = db.Column(db.Text, nullable=False, default="")
+    token_path = db.Column(db.String(255), nullable=False, default="/api/oauth2/v1/token")
+    tenant_id = db.Column(db.String(50), nullable=False, default="")
+    timeout_seconds = db.Column(db.Integer, nullable=False, default=30)
+    verify_tls = db.Column(db.Boolean, nullable=False, default=True)
+    last_test_at = db.Column(db.DateTime, nullable=True)
+    last_test_ok = db.Column(db.Boolean, nullable=True)
+    last_test_message = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.base_url and self.username and self.password_encrypted)
+
+    def url(self, path: str) -> str:
+        return self.base_url.rstrip("/") + "/" + (path or "").lstrip("/")
+
+
 class ProtheusView(db.Model):
     """View do Protheus usada por cada funcionalidade do SAMI (Configurações > Conexões >
     Protheus) e, se necessário, a consulta SQL que substitui o padrão `SELECT * FROM <view>`
@@ -762,6 +806,145 @@ class ApprovalNotificationRecipient(db.Model):
     created_by = db.Column(db.String(80), nullable=True)
 
 
+class SoftwareLicense(db.Model):
+    """Licença de software contratada (módulo Softwares > Contratados — sami/licencas.py).
+
+    Duas origens:
+    - "protheus": cópia da view de softwares do Protheus (VIEW_BI_TI_SOFT, tabela ZZY),
+      regravada a cada atualização (upsert por `codigo` + poda). Só leitura no SAMI;
+    - "sami": cadastradas no próprio SAMI (importação de planilha ou cadastro na tela),
+      editáveis; a atualização do Protheus nunca mexe nelas.
+
+    A chave de ativação fica cifrada em repouso e só é enviada ao navegador quando um
+    administrador pede para vê-la (registrado em `license_log`).
+    """
+
+    __tablename__ = "software_licenses"
+    __table_args__ = (db.UniqueConstraint("origin", "codigo", name="uq_software_licenses_origin_codigo"),)
+
+    ORIGIN_PROTHEUS = "protheus"
+    ORIGIN_SAMI = "sami"
+    ORIGIN_LABELS = {ORIGIN_PROTHEUS: "Protheus", ORIGIN_SAMI: "SAMI"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    origin = db.Column(db.String(10), nullable=False, index=True)
+    grupo = db.Column(db.String(50), nullable=True, index=True)  # ZZY_GRUPO
+    codigo = db.Column(db.String(50), nullable=False)  # ZZY_CODIGO (código da licença)
+    descricao = db.Column(db.String(255), nullable=True, index=True)  # ZZY_DESCRI (software)
+    license_key_encrypted = db.Column(db.Text, nullable=True)  # ZZY_LICENC, cifrada
+    locado = db.Column(db.Boolean, nullable=True)  # ZZY_LOCADO (S/N): licença alugada/assinatura
+    nota_fiscal = db.Column(db.String(50), nullable=True)  # ZZY_NF
+    fornecedor = db.Column(db.String(255), nullable=True)  # ZZY_FORNEC
+    data_nf = db.Column(db.Date, nullable=True)  # ZZY_DTNF
+    data_fim = db.Column(db.Date, nullable=True, index=True)  # ZZY_DTFIM: vencimento (vazio = sem vencimento)
+    filial_compra = db.Column(db.String(50), nullable=True)  # ZZY_FILCOM
+    status = db.Column(db.String(50), nullable=True)  # ZZY_STATUS
+    # IDENT = "<centro de custo> - <matrícula> - <nome>" do colaborador que usa a licença hoje.
+    ident = db.Column(db.String(500), nullable=True)
+    centro_custo = db.Column(db.String(50), nullable=True)
+    matricula = db.Column(db.String(20), nullable=True, index=True)
+    colaborador = db.Column(db.String(255), nullable=True)
+    observacao = db.Column(db.Text, nullable=True)  # só nas cadastradas no SAMI
+    last_synced_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def has_key(self) -> bool:
+        return bool(self.license_key_encrypted)
+
+    @property
+    def editable(self) -> bool:
+        return self.origin == self.ORIGIN_SAMI
+
+
+class LicenseLog(db.Model):
+    """Registro do módulo Contratados (tela Registro > Licenças): quem viu chaves de ativação
+    e quem cadastrou, alterou, excluiu ou importou licenças no SAMI. Grava código e software
+    como texto (a licença pode deixar de existir)."""
+
+    __tablename__ = "license_log"
+
+    ACTION_VIEW_KEY = "ver_chave"
+    ACTION_CREATE = "cadastro"
+    ACTION_UPDATE = "alteracao"
+    ACTION_DELETE = "exclusao"
+    ACTION_IMPORT = "importacao"
+    ACTION_LABELS = {
+        ACTION_VIEW_KEY: "Visualizou a chave",
+        ACTION_CREATE: "Cadastrou",
+        ACTION_UPDATE: "Alterou",
+        ACTION_DELETE: "Excluiu",
+        ACTION_IMPORT: "Importou planilha",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    action = db.Column(db.String(20), nullable=False)
+    license_id = db.Column(db.Integer, nullable=True)
+    origin = db.Column(db.String(10), nullable=True)
+    codigo = db.Column(db.String(50), nullable=True)
+    descricao = db.Column(db.String(255), nullable=True)
+    detail = db.Column(db.Text, nullable=True)
+    performed_by = db.Column(db.String(80), nullable=False)
+
+
+class LicenseNotificationConfig(ScheduleMixin, db.Model):
+    """Aviso por e-mail de licenças vencendo (Configurações > Notificações). Linha única (id=1).
+
+    Conferido uma vez por dia no horário `send_time` (o ScheduleMixin é usado como diário,
+    todos os dias). `days` = antecedências marcadas ("30,15,10,5"): cada licença recebe um
+    aviso por antecedência (ver LicenseAlertSent).
+    """
+
+    __tablename__ = "license_notification_config"
+
+    DAY_OPTIONS = (30, 15, 10, 5)
+
+    id = db.Column(db.Integer, primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    days = db.Column(db.String(30), nullable=False, default="30,15,5")
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
+
+    @property
+    def day_list(self) -> list[int]:
+        values = {int(v) for v in (self.days or "").split(",") if v.strip().isdigit()}
+        return sorted((d for d in values if d in self.DAY_OPTIONS), reverse=True)
+
+
+class LicenseNotificationRecipient(db.Model):
+    """Quem recebe os avisos de licenças vencendo."""
+
+    __tablename__ = "license_notification_recipients"
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class LicenseAlertSent(db.Model):
+    """Aviso de vencimento já enviado: uma linha por licença x data de vencimento x
+    antecedência (30/15/10/5). Renovou (outra data de vencimento) = avisos novos."""
+
+    __tablename__ = "license_alerts_sent"
+    __table_args__ = (
+        db.UniqueConstraint("license_id", "data_fim", "days", name="uq_license_alerts_sent"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    license_id = db.Column(db.Integer, nullable=False, index=True)
+    data_fim = db.Column(db.Date, nullable=False)
+    days = db.Column(db.Integer, nullable=False)
+    sent_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class EmailLog(db.Model):
     """Todo e-mail enviado (ou que falhou) pelo SAMI — "Últimos envios" em Notificações."""
 
@@ -771,11 +954,13 @@ class EmailLog(db.Model):
     KIND_APROVACAO_NOVA = "aprovacao_nova"
     KIND_APROVACOES_RELATORIO = "aprovacoes_relatorio"
     KIND_TESTE = "teste"
+    KIND_LICENCAS = "licencas"
     KIND_LABELS = {
         KIND_INCONFORMIDADES: "Inconformidades",
         KIND_APROVACAO_NOVA: "Nova aprovação pendente",
         KIND_APROVACOES_RELATORIO: "Relatório de aprovações pendentes",
         KIND_TESTE: "Teste da conta",
+        KIND_LICENCAS: "Licenças vencendo",
     }
 
     id = db.Column(db.Integer, primary_key=True)

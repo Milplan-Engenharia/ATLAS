@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Editar licença' if lic else 'Nova licença' }}{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Licença cadastrada no SAMI (origem SAMI). As licenças do Protheus são alteradas no próprio Protheus.</p>
+{% endblock %}
+
+{% macro field(name, label, cls='col-md-4', type='text', placeholder='', maxlength=255) %}
+    {% set raw = lic|attr(name) if lic else none %}
+    {% if values %}{% set value = values.get(name, '') %}
+    {% elif raw is none %}{% set value = '' %}
+    {% elif type == 'date' %}{% set value = raw.strftime('%d/%m/%Y') %}
+    {% else %}{% set value = raw %}{% endif %}
+    <div class="{{ cls }}">
+        <label for="{{ name }}" class="form-label">{{ label }}</label>
+        <input type="text" class="form-control" id="{{ name }}" name="{{ name }}" value="{{ value }}"
+               placeholder="{{ placeholder }}" maxlength="{{ maxlength }}" {{ 'inputmode=numeric' if type == 'date' }}>
+    </div>
+{% endmacro %}
+
+{% block content %}
+<form method="post" class="card card-primary card-outline" autocomplete="off">
+    <div class="card-body">
+        <div class="row g-3">
+            {{ field('descricao', 'Software', 'col-md-6', placeholder='ex.: AUTODESK AEC') }}
+            {{ field('grupo', 'Grupo', 'col-md-3', placeholder='ex.: AEC', maxlength=50) }}
+            {{ field('codigo', 'Código *', 'col-md-3', placeholder='ex.: AEC 0021', maxlength=50) }}
+
+            <div class="col-md-6">
+                <label for="license_key" class="form-label">Chave de ativação</label>
+                <div class="input-group">
+                    <input type="password" class="form-control font-monospace" id="license_key" name="license_key" maxlength="500"
+                           placeholder="{{ '(deixe em branco para manter a chave atual)' if lic and lic.has_key else '' }}">
+                    <button type="button" class="btn btn-outline-secondary" id="toggle-key" title="Mostrar o que foi digitado" aria-pressed="false">
+                        <i class="bi bi-eye"></i>
+                    </button>
+                </div>
+                {% if lic and lic.has_key %}
+                <div class="form-check mt-1">
+                    <input class="form-check-input" type="checkbox" id="clear_key" name="clear_key" value="1">
+                    <label class="form-check-label small" for="clear_key">Apagar a chave salva</label>
+                </div>
+                {% endif %}
+                <div class="form-text">Fica cifrada no banco e oculta na lista.</div>
+            </div>
+            <div class="col-md-3">
+                <label for="locado" class="form-label">Locado</label>
+                {% set locado = values.get('locado') if values else ('S' if lic and lic.locado else ('N' if lic and lic.locado is false else '')) %}
+                <select class="form-select" id="locado" name="locado">
+                    <option value="" {{ 'selected' if not locado }}>Não informado</option>
+                    <option value="S" {{ 'selected' if locado == 'S' }}>Sim</option>
+                    <option value="N" {{ 'selected' if locado == 'N' }}>Não</option>
+                </select>
+            </div>
+            {{ field('data_fim', 'Vencimento', 'col-md-3', 'date', 'dd/mm/aaaa', 10) }}
+
+            {{ field('nota_fiscal', 'Nota fiscal', 'col-md-3', maxlength=50) }}
+            {{ field('data_nf', 'Data da NF', 'col-md-3', 'date', 'dd/mm/aaaa', 10) }}
+            {{ field('fornecedor', 'Fornecedor', 'col-md-6') }}
+
+            {{ field('filial_compra', 'Filial da compra', 'col-md-3', maxlength=50) }}
+            {{ field('status', 'Status', 'col-md-3', maxlength=50) }}
+            {{ field('centro_custo', 'Centro de custo', 'col-md-2', maxlength=50) }}
+            {{ field('matricula', 'Matrícula', 'col-md-2', maxlength=20) }}
+            {{ field('colaborador', 'Colaborador', 'col-md-6') }}
+
+            <div class="col-12">
+                <label for="observacao" class="form-label">Observação</label>
+                <textarea class="form-control" id="observacao" name="observacao" rows="2">{{ values.get('observacao', '') if values else (lic.observacao or '' if lic else '') }}</textarea>
+            </div>
+        </div>
+    </div>
+    <div class="card-footer d-flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+        <a href="{{ url_for('contratados.index') }}" class="btn btn-outline-secondary">Cancelar</a>
+        {% if lic %}<span class="small text-secondary ms-auto">Cadastrada por {{ lic.created_by or '—' }} em {{ lic.created_at|brt }}
+            {% if lic.updated_at %} · alterada por {{ lic.updated_by }} em {{ lic.updated_at|brt }}{% endif %}</span>{% endif %}
+    </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    var btn = document.getElementById("toggle-key");
+    var input = document.getElementById("license_key");
+    btn.addEventListener("click", function () {
+        var visible = input.type === "password";
+        input.type = visible ? "text" : "password";
+        btn.setAttribute("aria-pressed", visible ? "true" : "false");
+        btn.querySelector("i").className = visible ? "bi bi-eye-slash" : "bi bi-eye";
+    });
+});
+</script>
+{% endblock %}

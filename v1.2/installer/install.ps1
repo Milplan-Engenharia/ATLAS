@@ -58,9 +58,9 @@ param(
     [string]$NssmPath,
     # 0 = não cria/remove a tarefa dos mapas (scripts\despachos_notebooks.py).
     [int]$DespachosIntervalHours = 1,
-    # Intervalo (minutos) em que as tarefas "SAMI - Absolute", "SAMI - EMC", "SAMI - Softwares" e
-    # "SAMI - Comprovantes" conferem se está na hora de atualizar (a periodicidade em si fica em
-    # Configurações > Conexões). 0 remove as quatro tarefas.
+    # Intervalo (minutos) em que as tarefas "SAMI - Absolute", "SAMI - EMC", "SAMI - Softwares",
+    # "SAMI - Comprovantes" e "SAMI - Protheus" conferem se está na hora de atualizar (a
+    # periodicidade em si fica em Configurações > Conexões). 0 remove as cinco tarefas.
     [int]$FontesIntervalMinutes = 5,
     # Intervalo (minutos) da conferência do formulário de desbloqueio (scripts\processar_solicitacoes.py).
     # 1 = a leitura pode ser configurada a cada 1 min no SAMI. 0 remove a tarefa. Função e
@@ -87,6 +87,7 @@ $TaskEmc = "SAMI - EMC"
 $TaskSoftwares = "SAMI - Softwares"
 $TaskSolicitacoes = "SAMI - Solicitacoes"
 $TaskComprovantes = "SAMI - Comprovantes"
+$TaskProtheus = "SAMI - Protheus"
 $TaskEmails = "SAMI - E-mails"
 $FirewallRule = "SAMI-HTTP"
 $VirtualAccount = "NT SERVICE\$ServiceName"
@@ -501,6 +502,7 @@ Set-SourceTask $TaskAbsolute "`"$scriptsDir\sync_fontes.py`" absolute --agendado
 Set-SourceTask $TaskEmc "`"$scriptsDir\sync_fontes.py`" emc --agendado" $FontesIntervalMinutes $fontesGiven 2
 Set-SourceTask $TaskSoftwares "`"$scriptsDir\sync_softwares.py`" --agendado" $FontesIntervalMinutes $fontesGiven 4
 Set-SourceTask $TaskComprovantes "`"$scriptsDir\sync_fontes.py`" comprovantes --agendado" $FontesIntervalMinutes $fontesGiven 3
+Set-SourceTask $TaskProtheus "`"$scriptsDir\sync_fontes.py`" protheus --agendado" $FontesIntervalMinutes $fontesGiven 4
 Set-SourceTask $TaskSolicitacoes "`"$scriptsDir\processar_solicitacoes.py`" --agendado" $SolicitacoesIntervalMinutes `
     $PSBoundParameters.ContainsKey("SolicitacoesIntervalMinutes") 2
 

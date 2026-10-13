@@ -1,0 +1,113 @@
+{# Configurações > Conexões > Protheus: API REST para GRAVAR no Protheus (rotas settings.save_protheus_api /
+   test_protheus_api; regras em sami/protheus_api.py). A leitura continua pelo SQL Server (card acima). #}
+<div class="card card-outline {{ 'card-success' if protheus_api.enabled else 'card-secondary' }}" id="protheus-api">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-cloud-upload me-1"></i>API REST do Protheus (envio de dados)</h3>
+        <div class="card-tools d-flex align-items-center gap-2">
+            {% if protheus_api.last_test_at %}
+                <span class="badge {{ 'text-bg-success' if protheus_api.last_test_ok else 'text-bg-danger' }}"
+                      title="{{ protheus_api.last_test_message or '' }}">
+                    Teste {{ 'ok' if protheus_api.last_test_ok else 'falhou' }} em {{ protheus_api.last_test_at|brt('%d/%m %H:%M') }}</span>
+            {% endif %}
+            {% if protheus_api.enabled %}<span class="badge text-bg-success"><i class="bi bi-play-fill me-1"></i>Envio ligado</span>
+            {% else %}<span class="badge text-bg-secondary">Envio desligado</span>{% endif %}
+        </div>
+    </div>
+    <form method="post" action="{{ url_for('settings.save_protheus_api') }}" autocomplete="off">
+        <div class="card-body">
+            <p class="small text-secondary">
+                Usada para o SAMI <strong>gravar</strong> no Protheus — primeiro uso: registrar na tabela ZZY as licenças cadastradas em
+                Softwares &gt; Contratados. O envio ainda não está implementado: preencha e teste a conexão quando o endpoint
+                existir no Protheus.
+            </p>
+            <div class="row g-3">
+                <div class="col-md-7">
+                    <label for="api_base_url" class="form-label">URL do REST do Protheus</label>
+                    <input type="url" class="form-control font-monospace" id="api_base_url" name="api_base_url" value="{{ protheus_api.base_url }}"
+                           placeholder="http://srvprotheus:8181/rest" maxlength="500">
+                    <div class="form-text">Endereço base do serviço REST do AppServer (sem a rota do endpoint).</div>
+                </div>
+                <div class="col-md-5">
+                    <label for="api_licenses_path" class="form-label">Endpoint das licenças</label>
+                    <input type="text" class="form-control font-monospace" id="api_licenses_path" name="api_licenses_path"
+                           value="{{ protheus_api.licenses_path }}" placeholder="/api/sami/v1/softwares" maxlength="255">
+                    <div class="form-text">Rota que recebe o POST com as licenças (combinada com a equipe do Protheus).</div>
+                </div>
+                <div class="col-md-4">
+                    <label for="api_auth_type" class="form-label">Autenticação</label>
+                    <select class="form-select" id="api_auth_type" name="api_auth_type">
+                        {% for key, label in protheus_api_auth_labels.items() %}
+                            <option value="{{ key }}" {{ 'selected' if protheus_api.auth_type == key }}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label for="api_username" class="form-label">Usuário do Protheus</label>
+                    <input type="text" class="form-control" id="api_username" name="api_username" value="{{ protheus_api.username }}" maxlength="255">
+                </div>
+                <div class="col-md-4">
+                    <label for="api_password" class="form-label">Senha</label>
+                    <input type="password" class="form-control" id="api_password" name="api_password" autocomplete="new-password"
+                           placeholder="{{ keep_placeholder if protheus_api.password_encrypted else '' }}">
+                </div>
+                <div class="col-md-4" data-auth-only="oauth2">
+                    <label for="api_token_path" class="form-label">Rota do token (OAuth2)</label>
+                    <input type="text" class="form-control font-monospace" id="api_token_path" name="api_token_path"
+                           value="{{ protheus_api.token_path }}" placeholder="/api/oauth2/v1/token" maxlength="255">
+                </div>
+                <div class="col-md-4">
+                    <label for="api_tenant_id" class="form-label">tenantId (empresa,filial)</label>
+                    <input type="text" class="form-control font-monospace" id="api_tenant_id" name="api_tenant_id"
+                           value="{{ protheus_api.tenant_id }}" placeholder="01,0101" maxlength="50">
+                    <div class="form-text">Enviado no cabeçalho <code>tenantId</code> de cada requisição.</div>
+                </div>
+                <div class="col-md-2">
+                    <label for="api_timeout" class="form-label">Tempo limite (s)</label>
+                    <input type="number" class="form-control" id="api_timeout" name="api_timeout" min="5" max="300"
+                           value="{{ protheus_api.timeout_seconds }}">
+                </div>
+                <div class="col-md-6 d-flex flex-column justify-content-end gap-1">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="api_verify_tls" name="api_verify_tls" value="1"
+                               {{ 'checked' if protheus_api.verify_tls }}>
+                        <label class="form-check-label" for="api_verify_tls">Validar o certificado HTTPS</label>
+                    </div>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="api_enabled" name="api_enabled" value="1"
+                               {{ 'checked' if protheus_api.enabled }}>
+                        <label class="form-check-label" for="api_enabled">Envio ao Protheus ligado</label>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar API</button>
+            {% if protheus_api.is_configured() %}
+                <button type="submit" form="test-protheus-api" class="btn btn-outline-secondary"
+                        title="OAuth2: pede um token. Basic: GET autenticado no endpoint das licenças.">
+                    <i class="bi bi-plug me-1"></i>Testar conexão
+                </button>
+            {% endif %}
+            {% if protheus_api.updated_at %}
+                <span class="small text-secondary ms-auto">Alterado por {{ protheus_api.updated_by or '—' }} em {{ protheus_api.updated_at|brt }}</span>
+            {% endif %}
+        </div>
+    </form>
+    {% if protheus_api.is_configured() %}
+        <form method="post" action="{{ url_for('settings.test_protheus_api') }}" id="test-protheus-api"></form>
+    {% endif %}
+</div>
+<script>
+// "Rota do token" só faz sentido no OAuth2.
+document.addEventListener("DOMContentLoaded", function () {
+    var select = document.getElementById("api_auth_type");
+    if (!select) return;
+    function sync() {
+        document.querySelectorAll("[data-auth-only]").forEach(function (el) {
+            el.classList.toggle("d-none", el.dataset.authOnly !== select.value);
+        });
+    }
+    select.addEventListener("change", sync);
+    sync();
+});
+</script>

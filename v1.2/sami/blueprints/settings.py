@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 from datetime import datetime
 
 from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
@@ -19,11 +20,13 @@ from sami.models import (
     EmcCredential,
     EmcReceipt,
     InstalledSoftware,
+    ProtheusApiConfig,
     ProtheusCredential,
     SoftwareRule,
     SoftwareRuleLog,
 )
 from sami.software_rules import LIST_LABELS, add_rule, clean_rule_name, normalize_name, remove_rule, rule_conflict
+from sami import protheus_api
 from sami.protheus import FEATURES as PROTHEUS_FEATURES
 from sami.protheus import ProtheusError, get_views, preview, sql_error, test_connection, view_name_error
 from sami.security import decrypt_secret, encrypt_secret
@@ -98,6 +101,8 @@ def index():
         sp_error=sp_error,
         absolute_cred=absolute_cred,
         protheus_cred=protheus_cred,
+        protheus_api=protheus_api.get_config(),
+        protheus_api_auth_labels=ProtheusApiConfig.AUTH_LABELS,
         protheus_features=PROTHEUS_FEATURES,
         protheus_views=get_views(),
         emc_cred=emc_cred,
@@ -551,6 +556,7 @@ def save_protheus():
 
 PROTHEUS_TAB = "#protheus"
 PROTHEUS_VIEWS_TAB = "#protheus-views"
+PROTHEUS_API_TAB = "#protheus-api"
 
 
 @bp.route("/protheus/testar", methods=["POST"])
@@ -565,6 +571,79 @@ def test_protheus():
     else:
         flash(f"Conexão com o Protheus validada: {detail}.", "success")
     return redirect(url_for("settings.index") + PROTHEUS_TAB)
+
+
+@bp.route("/protheus/api", methods=["POST"])
+@login_required
+def save_protheus_api():
+    """API REST do Protheus (envio de dados do SAMI para o Protheus — sami/protheus_api.py)."""
+    cfg = protheus_api.get_config()
+    form = request.form
+    base_url = form.get("api_base_url", "").strip().rstrip("/")
+    licenses_path = form.get("api_licenses_path", "").strip() or "/api/sami/v1/softwares"
+    token_path = form.get("api_token_path", "").strip() or "/api/oauth2/v1/token"
+    auth_type = form.get("api_auth_type", ProtheusApiConfig.AUTH_BASIC)
+    username = form.get("api_username", "").strip()
+    password = form.get("api_password", "")
+    tenant_id = "".join(form.get("api_tenant_id", "").split())
+    enabled = bool(form.get("api_enabled"))
+    back = redirect(url_for("settings.index") + PROTHEUS_API_TAB)
+
+    try:
+        timeout = int(form.get("api_timeout", "30"))
+    except ValueError:
+        timeout = 0
+    error = None
+    if base_url and not base_url.lower().startswith(("http://", "https://")):
+        error = "A URL do REST deve começar com http:// ou https:// (ex.: http://srvprotheus:8181/rest)."
+    elif auth_type not in ProtheusApiConfig.AUTH_LABELS:
+        error = "Tipo de autenticação inválido."
+    elif not 5 <= timeout <= 300:
+        error = "O tempo limite deve ficar entre 5 e 300 segundos."
+    elif tenant_id and not re.match(r"^\w+,\w+$", tenant_id):
+        error = "Informe o tenantId como empresa,filial (ex.: 01,0101)."
+    elif enabled and not (base_url and username and (password or cfg.password_encrypted)):
+        error = "Para ligar o envio, informe a URL, o usuário e a senha da API."
+    if error:
+        flash(error, "danger")
+        return back
+
+    cfg.enabled = enabled
+    cfg.base_url = base_url
+    cfg.licenses_path = "/" + licenses_path.lstrip("/")
+    cfg.token_path = "/" + token_path.lstrip("/")
+    cfg.auth_type = auth_type
+    cfg.username = username
+    if password:
+        cfg.password_encrypted = encrypt_secret(password)
+    cfg.tenant_id = tenant_id
+    cfg.timeout_seconds = timeout
+    cfg.verify_tls = bool(form.get("api_verify_tls"))
+    cfg.updated_at = datetime.utcnow()
+    cfg.updated_by = current_user.username
+    db.session.commit()
+    flash("Configuração da API REST do Protheus salva.", "success")
+    return back
+
+
+@bp.route("/protheus/api/testar", methods=["POST"])
+@login_required
+def test_protheus_api():
+    cfg = protheus_api.get_config()
+    try:
+        detail = protheus_api.test_connection(cfg)
+    except protheus_api.ProtheusApiError as exc:
+        ok, message = False, str(exc)
+    except Exception as exc:
+        ok, message = False, f"erro inesperado: {exc}"
+    else:
+        ok, message = True, detail
+    cfg.last_test_at = datetime.utcnow()
+    cfg.last_test_ok = ok
+    cfg.last_test_message = message[:1000]
+    db.session.commit()
+    flash(f"API REST do Protheus: {message}.", "success" if ok else "danger")
+    return redirect(url_for("settings.index") + PROTHEUS_API_TAB)
 
 
 @bp.route("/protheus/views", methods=["POST"])

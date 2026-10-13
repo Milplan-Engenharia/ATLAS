@@ -15,7 +15,7 @@
 {% block content %}
 {% set module_icons = {'geral': 'bi-pc-display', 'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
                        'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
-                       'modulo6': 'bi-app-indicator'} %}
+                       'modulo6': 'bi-app-indicator', 'contratados': 'bi-key'} %}
 {% macro configured_badge(ok) %}
     {% if ok %}<span class="badge text-bg-success"><i class="bi bi-check-lg me-1"></i>Configurado</span>
     {% else %}<span class="badge text-bg-secondary">Não configurado</span>{% endif %}
@@ -73,6 +73,54 @@
     <div class="card-body p-0 table-scroll">{{ pending_table(pending, actions=False, limit=5) }}</div>
     {% if pending|length > 5 %}
     <div class="card-footer small text-secondary">Mostrando as 5 mais antigas de {{ pending|length }}.</div>
+    {% endif %}
+</div>
+{% endif %}
+
+{# Licenças de software vencendo (Softwares > Contratados): só aparece quando há alguma. #}
+{% if licencas_vencendo %}
+<div class="card card-outline card-warning mb-3" id="licencas-vencendo">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-key me-1"></i>Licenças de software vencendo
+            <span class="badge text-bg-warning ms-1">{{ licencas_vencendo|length }}</span>
+        </h3>
+        <div class="card-tools">
+            <a href="{{ url_for('contratados.index', f_situacao='Vence em até ' ~ licencas_dias ~ ' dias') }}" class="btn btn-warning btn-sm">
+                Ver licenças <i class="bi bi-arrow-right"></i></a>
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll" style="max-height: 40vh;">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Vencimento</th>
+                    <th>Software</th>
+                    <th>Código</th>
+                    <th>Colaborador</th>
+                    <th>Fornecedor</th>
+                    <th class="pe-3">Locado</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for lic in licencas_vencendo[:10] %}
+                {% set left = (lic.data_fim - today_brt).days %}
+                <tr>
+                    <td class="ps-3 text-nowrap" data-sort="{{ lic.data_fim.isoformat() }}">
+                        {{ lic.data_fim.strftime('%d/%m/%Y') }}
+                        <span class="badge {{ 'text-bg-danger' if left <= 5 else 'text-bg-warning' }} ms-1">{{ 'hoje' if left == 0 else left ~ ' dia(s)' }}</span>
+                    </td>
+                    <td class="fw-semibold">{{ lic.descricao or '—' }}</td>
+                    <td><code class="text-body">{{ lic.codigo }}</code></td>
+                    <td>{{ lic.colaborador or '—' }}</td>
+                    <td class="small">{{ lic.fornecedor or '—' }}</td>
+                    <td class="pe-3">{{ 'Sim' if lic.locado else ('Não' if lic.locado is false else '—') }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if licencas_vencendo|length > 10 %}
+    <div class="card-footer small text-secondary">Mostrando as 10 mais próximas de {{ licencas_vencendo|length }}.</div>
     {% endif %}
 </div>
 {% endif %}

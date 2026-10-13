@@ -320,8 +320,8 @@
                         </div>
                     </div>
                     <p class="small text-secondary mt-3 mb-0">Conexão direta ao SQL Server (TCP, porta padrão 1433), com usuário do
-                        SQL Server ou de domínio (DOMINIO\usuario). As views abaixo alimentam as telas User Login e Registros Ativo
-                        (em desenvolvimento).</p>
+                        SQL Server ou de domínio (DOMINIO\usuario), só para <strong>leitura</strong>: as views abaixo alimentam
+                        Softwares contratados, User Login e Registros Ativo. O envio de dados ao Protheus usa a API REST (card seguinte).</p>
                 </div>
                 <div class="card-footer d-flex flex-wrap gap-2">
                     <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais do Protheus</button>
@@ -337,6 +337,7 @@
                 <form method="post" action="{{ url_for('settings.test_protheus') }}" id="test-protheus"></form>
             {% endif %}
         </div>
+        {% include "_settings_protheus_api.html" %}
         {% include "_settings_protheus_views.html" %}
         {{ source_schedule_card(source_schedules['protheus']) }}
     </div>

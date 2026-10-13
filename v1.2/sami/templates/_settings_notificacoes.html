@@ -222,6 +222,90 @@
           onsubmit="return confirm('Enviar agora o relatório de aprovações pendentes?');"></form>
 </div>
 
+{# ================= Licenças de software vencendo ================= #}
+<div class="card card-outline {{ 'card-success' if license_cfg.enabled else 'card-secondary' }}" id="notif-licencas">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-key me-1"></i>Licenças de software vencendo</h3>
+        <div class="card-tools d-flex align-items-center gap-2">
+            <span class="badge {{ 'text-bg-warning' if license_expiring_count else 'text-bg-light border' }}"
+                  title="Licenças que vencem dentro da maior antecedência marcada">{{ license_expiring_count }} vencendo</span>
+            {{ status_badge(license_cfg.enabled) }}
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="row g-4">
+            <div class="col-xl-8">
+                <form method="post" action="{{ url_for('notificacoes.save_licencas') }}" id="form-licencas">
+                    <div class="form-check form-switch mb-3">
+                        <input class="form-check-input" type="checkbox" role="switch" id="lic_enabled" name="lic_enabled" value="1"
+                               {{ 'checked' if license_cfg.enabled }}>
+                        <label class="form-check-label" for="lic_enabled">Enviar aviso automático quando uma licença de software (Softwares &gt; Contratados) estiver vencendo</label>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-8">{{ account_select(license_cfg, 'lic_account') }}</div>
+                        <div class="col-md-4">
+                            <label for="lic_send_time" class="form-label">Horário da conferência</label>
+                            <input type="time" class="form-control" id="lic_send_time" name="lic_send_time" value="{{ license_cfg.send_time }}" required>
+                        </div>
+                    </div>
+                    <span class="form-label d-block">Avisar quando faltarem</span>
+                    <div class="d-flex flex-wrap gap-3 mb-1">
+                        {% for d in license_day_options %}
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="lic_days_{{ d }}" name="lic_days" value="{{ d }}"
+                                   {{ 'checked' if d in license_cfg.day_list }}>
+                            <label class="form-check-label" for="lic_days_{{ d }}">{{ d }} dias</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <div class="form-text">
+                        Marque quantas quiser: cada licença recebe um aviso em cada antecedência marcada (ex.: 30, 15 e 5 dias antes).
+                        A conferência é diária, no horário acima; licenças sem data de vencimento não entram.
+                    </div>
+                    <p class="small text-secondary mt-2 mb-0">
+                        {% if license_next %}<i class="bi bi-calendar-event me-1"></i>Próxima conferência: <strong>{{ license_next.strftime('%d/%m/%Y %H:%M') }}</strong>
+                            {% if license_pending_alerts %} — {{ license_pending_alerts }} licença(s) a avisar.{% endif %}
+                        {% endif %}
+                    </p>
+                </form>
+            </div>
+
+            <div class="col-xl-4">
+                <h4 class="h6 fw-semibold">Quem recebe <span class="badge text-bg-secondary">{{ license_recipients|length }}</span></h4>
+                <form method="post" action="{{ url_for('notificacoes.add_license_recipient') }}" class="mb-2">
+                    <div class="input-group input-group-sm">
+                        <input type="text" class="form-control" name="email" list="sami-user-emails" autocomplete="off"
+                               placeholder="analista@milplan.com.br" aria-label="E-mail do destinatário dos avisos de licenças" required>
+                        <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>Adicionar</button>
+                    </div>
+                    <div class="form-text">Vários endereços de uma vez: separe por ponto e vírgula.</div>
+                </form>
+                {% if license_recipients %}
+                <ul class="list-group list-group-flush border rounded">
+                    {% for r in license_recipients %}
+                    <li class="list-group-item d-flex align-items-center py-1">
+                        <span class="text-truncate">{{ r.email }}</span>
+                        <form method="post" action="{{ url_for('notificacoes.delete_license_recipient', recipient_id=r.id) }}" class="ms-auto">
+                            <button type="submit" class="btn btn-link btn-sm text-danger p-0" title="Remover"><i class="bi bi-x-lg"></i></button>
+                        </form>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                    <p class="small text-secondary mb-0">Nenhum destinatário cadastrado.</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+        <button type="submit" form="form-licencas" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+        <button type="submit" form="send-licencas" class="btn btn-outline-primary"><i class="bi bi-send me-1"></i>Enviar agora</button>
+        <span class="small text-secondary ms-auto">"Enviar agora" lista todas as licenças que vencem dentro da maior antecedência marcada (sem chaves de ativação).</span>
+    </div>
+    <form method="post" action="{{ url_for('notificacoes.send_licencas_now') }}" id="send-licencas"
+          onsubmit="return confirm('Enviar agora o aviso de licenças vencendo?');"></form>
+</div>
+
 {# ================= Registro de envios ================= #}
 <div class="card card-outline card-secondary collapsed-card">
     <div class="card-header">

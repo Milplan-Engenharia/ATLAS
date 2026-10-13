@@ -128,5 +128,9 @@
             <a class="nav-link {{ 'active' if active == 'solicitacoes' }}" href="{{ url_for('registro.solicitacoes') }}">
                 <i class="bi bi-ui-checks me-1"></i>Solicitações de desbloqueio</a>
         </li>
+        <li class="nav-item">
+            <a class="nav-link {{ 'active' if active == 'licencas' }}" href="{{ url_for('registro.licencas') }}">
+                <i class="bi bi-key me-1"></i>Licenças</a>
+        </li>
     </ul>
 {% endmacro %}

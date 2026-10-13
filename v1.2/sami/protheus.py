@@ -43,6 +43,7 @@ class Feature:
     id: str
     label: str
     description: str
+    default_view: str = ""  # sugerido ao criar a configuração (o administrador pode trocar)
 
 
 # Funcionalidades que buscam dados no Protheus (ids = módulos de sami/catalog.py).
@@ -51,6 +52,12 @@ FEATURES: dict[str, Feature] = {
     for f in (
         Feature("modulo2", "User Login", "Colaborador responsável por cada máquina (usuário logado x responsável)."),
         Feature("modulo3", "Registros Ativo", "Patrimônios com registro ativo no ativo fixo do Protheus."),
+        Feature(
+            "contratados",
+            "Softwares contratados",
+            "Licenças de software (tabela ZZY): chave, NF, vencimento e colaborador que usa (IDENT).",
+            "VIEW_BI_TI_SOFT",
+        ),
     )
 }
 
@@ -77,7 +84,7 @@ def get_views() -> dict[str, ProtheusView]:
     created = False
     for feature_id in FEATURES:
         if feature_id not in views:
-            views[feature_id] = ProtheusView(feature=feature_id)
+            views[feature_id] = ProtheusView(feature=feature_id, view_name=FEATURES[feature_id].default_view or None)
             db.session.add(views[feature_id])
             created = True
     if created:

@@ -5,6 +5,8 @@ from flask import Blueprint, current_app, redirect, render_template, url_for
 
 from sami.models import AbsoluteCredential, AuditLog, EmcCredential, ProtheusCredential, SyncState
 from sami.extensions import db
+from sami.licencas import EXPIRING_DAYS, expiring
+from sami.timezone import today_brasilia
 from sami.sync_ui import flash_sync_wait, run_sync_all, run_sync_despachos, sync_blocked_until
 from sami.unlock_requests import pending_count, pending_requests
 
@@ -36,6 +38,10 @@ def index():
         # Solicitações de desbloqueio pelo formulário aguardando a validação do termo.
         pending=pending_requests(),
         pending_analises=pending_count(),
+        # Licenças de software (Softwares > Contratados) que vencem nos próximos 30 dias.
+        licencas_vencendo=expiring(EXPIRING_DAYS),
+        licencas_dias=EXPIRING_DAYS,
+        today_brt=today_brasilia(),
     )
 
 
