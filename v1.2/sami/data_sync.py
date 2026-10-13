@@ -72,6 +72,7 @@ def _apply_device_details(device: Device, item: dict) -> None:
     device.cpu_threads = _int_or_none(cpu.get("logicalCores"))
     device.cpu_speed_mhz = _int_or_none(cpu.get("processorSpeed"))
     device.ram_bytes = _int_or_none(item.get("totalPhysicalRamBytes"))
+    device.chassis_type = _int_or_none(item.get("chassisType"))
 
     geo_data = item.get("geoData") if isinstance(item.get("geoData"), dict) else {}
     location = geo_data.get("location") if isinstance(geo_data.get("location"), dict) else {}

@@ -42,6 +42,8 @@ DEVICE_FIELDS = [
     "cpu",
     "totalPhysicalRamBytes",
     "geoData",
+    # Tipo de gabinete (SMBIOS): 10 = notebook, 3 = desktop — coluna "Tipo" do Envio à Obra.
+    "chassisType",
 ]
 
 # Campos de GET /v3/reporting/applications (softwares instalados por dispositivo — Módulo 6).

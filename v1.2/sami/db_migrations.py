@@ -38,6 +38,7 @@ _COLUMNS = [
     ("sync_state", "unblocked_at", "DATETIME"),
     ("dispatch_items", "origem", "VARCHAR(20) NOT NULL DEFAULT 'mapa'"),
     ("dispatch_items", "receipt_id", "INTEGER"),
+    ("devices", "chassis_type", "INTEGER"),
     ("sync_state", "unblocked_by", "VARCHAR(80)"),
     ("unlock_requests", "notified_at", "DATETIME"),
 ]

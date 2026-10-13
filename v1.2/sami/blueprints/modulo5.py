@@ -41,7 +41,9 @@ from sami.comprovantes_emc import is_ready as receipts_ready
 from sami.comprovantes_emc import process_receipts
 from sami.emc_lookup import branch_names, build_emc_columns_by_device, normalize_serial_key
 from sami.extensions import db
-from sami.models import AbsoluteCredential, Device, DispatchItem, EmcContractBranch, SyncState
+from sami import device_type
+from sami.mapas_movimentacao import normalize_patrimonio
+from sami.models import AbsoluteCredential, Device, DispatchItem, EmcContractBranch, EmcContractItem, SyncState
 from sami.sync_ui import flash_sync_wait, run_sync_all, run_sync_despachos, sync_blocked_until
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 from sami.timezone import today_brasilia
@@ -52,6 +54,7 @@ MODULE_ID = "modulo5"
 
 # Mesmas colunas/filtros do Módulo 1.
 FILTER_COLUMNS = [
+    "tipo",
     "device_name",
     "serial_number",
     "current_username",
@@ -59,7 +62,7 @@ FILTER_COLUMNS = [
     "imobilizado",
     "last_action",
 ]
-CHOICE_COLUMNS = ("filial", "last_action")
+CHOICE_COLUMNS = ("tipo", "filial", "last_action")
 
 MONTH_NAMES = [
     "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -271,6 +274,24 @@ def _devices_for_day(day: date, busca: Busca | None = None):
     return devices, mapa_by_device, unmatched
 
 
+def _types_for(devices, unmatched):
+    """Coluna "Tipo" (Notebook/Computador): descrição da EMC conferida com o chassisType do
+    Absolute (sami/device_type.py). ({device_uid: DeviceType}, {dispatch_item.id: DeviceType})."""
+    emc_items = EmcContractItem.query.filter(EmcContractItem.modelo.isnot(None)).all()
+    modelo_by_serial = {i.serial_key: i.modelo for i in emc_items if i.serial_key}
+    modelo_by_patrimonio = {normalize_patrimonio(i.imobilizado): i.modelo for i in emc_items if i.imobilizado}
+    by_device = {
+        d.device_uid: device_type.resolve(modelo_by_serial.get(normalize_serial_key(d.serial_number)), d.chassis_type)
+        for d in devices
+    }
+    # Sem máquina no Absolute: só a EMC (pelo patrimônio) ou a descrição do mapa/comprovante.
+    by_item = {
+        item.id: device_type.resolve(modelo_by_patrimonio.get(normalize_patrimonio(item.patrimonio)) or item.descricao)
+        for item, _reason in unmatched
+    }
+    return by_device, by_item
+
+
 @bp.route("/")
 @login_required
 def index():
@@ -329,13 +350,16 @@ def index():
     latest_audit = latest_audit_by_device(MODULE_ID)
     filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
     last_action_by_device = {uid: last_action_label(audit) for uid, audit in latest_audit.items()}
+    tipo_by_device, tipo_by_item = _types_for(devices, unmatched)
 
     filters = read_filters_from_args(FILTER_COLUMNS, CHOICE_COLUMNS)
     filter_options = {
+        "tipo": [(t, t) for t in (*device_type.TIPOS, "Não identificado")],
         "filial": choice_options([*branch_names(), *filial_by_device.values()], none_label="Sem filial mapeada"),
         "last_action": choice_options(LAST_ACTION_LABELS, none_label="Nenhuma ação"),
     }
     getters = {
+        "tipo": lambda d: tipo_by_device[d.device_uid].label,
         "device_name": lambda d: d.device_name,
         "serial_number": lambda d: d.serial_number,
         "current_username": lambda d: d.current_username,
@@ -352,6 +376,8 @@ def index():
         total_count=total_count,
         unmatched=unmatched,
         mapa_by_device=mapa_by_device,
+        tipo_by_device=tipo_by_device,
+        tipo_by_item=tipo_by_item,
         filters=filters,
         filter_options=filter_options,
         latest_audit=latest_audit,
@@ -488,17 +514,19 @@ def exportar_csv():
 
     devices, mapa_by_device, unmatched = _devices_for_day(selected, busca)
     filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
+    tipo_by_device, tipo_by_item = _types_for(devices, unmatched)
 
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
     writer.writerow(
-        ["data_despacho", "device_uid", "device_name", "serial_number", "current_username",
-         "filial", "imobilizado", "mapa", "situacao"]
+        ["data_despacho", "tipo", "device_uid", "device_name", "serial_number", "current_username",
+         "filial", "imobilizado", "origem", "situacao"]
     )
     for d in devices:
         writer.writerow(
             [
                 selected.isoformat(),
+                tipo_by_device[d.device_uid].label,
                 d.device_uid,
                 d.device_name,
                 d.serial_number,
@@ -511,7 +539,8 @@ def exportar_csv():
         )
     for item, reason in unmatched:
         writer.writerow(
-            [selected.isoformat(), "", "", item.numero_serie, "", "", item.patrimonio, item.arquivo, reason]
+            [selected.isoformat(), tipo_by_item[item.id].label, "", "", item.numero_serie, "", "",
+             item.patrimonio, item.arquivo, reason]
         )
 
     return Response(

@@ -75,15 +75,29 @@
 </div>
 {% endmacro %}
 
+{# Tipo do equipamento (sami/device_type.py::DeviceType): ícone + Notebook/Computador; a dica
+   mostra o que a EMC e o Absolute informam, e o "!" marca quando as duas fontes divergem. #}
+{% macro tipo_badge(t) %}
+    {% if t and t.tipo %}
+        <span class="text-nowrap" title="{{ t.detail }}">
+            <i class="bi {{ 'bi-laptop' if t.tipo == 'Notebook' else 'bi-pc-display' }} me-1 text-secondary"></i>{{ t.tipo }}
+            {% if t.divergent %}<i class="bi bi-exclamation-triangle-fill text-warning ms-1" aria-label="Fontes divergem"></i>{% endif %}
+        </span>
+    {% else %}
+        <span class="text-secondary" title="{{ t.detail if t else '' }}">—</span>
+    {% endif %}
+{% endmacro %}
+
 {# Tabela de máquinas com seleção + barra de bloqueio/desbloqueio.
    show_os: coluna S.O. (Módulo 4); mapa_by_device: dica "Mapa: ..." na linha (Módulo 5);
    software_summaries: coluna "Software(s) em blacklist" (Módulo 6);
    situacao_by_device: coluna "Situação" da visão "todos" (Módulos 1 e 4);
-   details: linha expansível com IP, localização, processador e memória (tela Geral). #}
+   details: linha expansível com IP, localização, processador e memória (tela Geral);
+   tipo_by_device: coluna "Tipo" — Notebook/Computador, sami/device_type.py (Envio à Obra). #}
 {% macro device_table(module, form_id, summary, show_os=False, mapa_by_device=None, software_summaries=None,
-                      situacao_by_device=None, details=False, hidden={}) %}
+                      situacao_by_device=None, details=False, tipo_by_device=None, hidden={}) %}
 {% set ncols = 7 + (1 if details else 0) + (1 if show_os else 0) + (1 if software_summaries else 0)
-               + (1 if situacao_by_device else 0) %}
+               + (1 if situacao_by_device else 0) + (1 if tipo_by_device else 0) %}
 <form method="post" id="{{ form_id }}">
     {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
     <div class="card mb-0">
@@ -99,6 +113,7 @@
                         {% if details %}<th style="width:28px;"><span class="visually-hidden">Expandir</span></th>{% endif %}
                         <th>Nome da máquina (Absolute)</th>
                         <th>Número de série</th>
+                        {% if tipo_by_device %}<th>Tipo</th>{% endif %}
                         <th>Usuário logado</th>
                         {% if show_os %}<th>S.O.</th>{% endif %}
                         <th>Filial</th>
@@ -117,6 +132,7 @@
                         {% if details %}<td><i class="bi bi-chevron-right device-chevron"></i></td>{% endif %}
                         <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
                         <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
+                        {% if tipo_by_device %}<td>{{ tipo_badge(tipo_by_device.get(d.device_uid)) }}</td>{% endif %}
                         <td>{{ d.current_username or '—' }}</td>
                         {% if show_os %}<td class="small">{{ d.os_name or '—' }}</td>{% endif %}
                         <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>

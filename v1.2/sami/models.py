@@ -321,6 +321,7 @@ class Device(db.Model):
     cpu_threads = db.Column(db.Integer, nullable=True)  # núcleos lógicos
     cpu_speed_mhz = db.Column(db.Integer, nullable=True)
     ram_bytes = db.Column(db.BigInteger, nullable=True)
+    chassis_type = db.Column(db.Integer, nullable=True)  # SMBIOS chassisType (sami/device_type.py)
     geo_city = db.Column(db.String(120), nullable=True)
     geo_state = db.Column(db.String(120), nullable=True)
     geo_country = db.Column(db.String(120), nullable=True)

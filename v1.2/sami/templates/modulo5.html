@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_filters.html" import text_filter, choice_filter %}
 {% from "_ui.html" import absolute_hint, filter_card, empty_state with context %}
-{% from "_listagem.html" import sync_info, device_table with context %}
+{% from "_listagem.html" import sync_info, device_table, tipo_badge with context %}
 {% block title %}Envio à Obra{% endblock %}
 {% block page_subtitle %}
 <p class="text-secondary mb-0 small">Máquinas recém-enviadas às filiais: notebooks pelos mapas de movimentação e desktops pelos comprovantes de entrega da EMC. Escolha o dia do envio e bloqueie até a TI da sede liberar o uso.</p>
@@ -252,6 +252,7 @@
                     {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
                     {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
                     {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
+                    {{ choice_filter('tipo', 'Tipo', filter_options.tipo, filters.tipo) }}
                     {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
                     {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
                     {{ choice_filter('last_action', 'Última ação', filter_options.last_action, filters.last_action) }}
@@ -261,7 +262,7 @@
             {% if devices %}
                 {{ device_table('modulo5', 'modulo5-form',
                                 devices|length ~ ' de ' ~ total_count ~ ' máquina(s) despachada(s)',
-                                mapa_by_device=mapa_by_device, hidden=form_hidden) }}
+                                mapa_by_device=mapa_by_device, tipo_by_device=tipo_by_device, hidden=form_hidden) }}
             {% elif not sync_state or not sync_state.last_synced_at %}
                 {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar a lista de máquinas do Absolute.') }}
             {% elif total_count %}
@@ -289,13 +290,14 @@
                     <div class="table-responsive">
                         <table class="table table-sm table-striped align-middle mb-0 table-sami">
                             <thead class="table-light">
-                                <tr><th class="ps-3">Patrimônio</th><th>Número de série (EMC)</th><th>Descrição</th><th>Origem</th><th>Motivo</th></tr>
+                                <tr><th class="ps-3">Patrimônio</th><th>Número de série (EMC)</th><th>Tipo</th><th>Descrição</th><th>Origem</th><th>Motivo</th></tr>
                             </thead>
                             <tbody>
                                 {% for item, reason in unmatched %}
                                 <tr>
                                     <td class="ps-3">{{ item.patrimonio }}</td>
                                     <td><code class="text-body">{{ item.numero_serie or '—' }}</code></td>
+                                    <td>{{ tipo_badge(tipo_by_item.get(item.id)) }}</td>
                                     <td>{{ item.descricao or '—' }}</td>
                                     <td class="small">{{ item.arquivo }}</td>
                                     <td><span class="badge text-bg-secondary">{{ reason }}</span></td>

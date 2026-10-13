@@ -292,6 +292,15 @@ Objetivo: máquinas recém-enviadas pela sede às filiais ficam bloqueadas até 
 liberar. Fontes: os mapas de movimentação de equipamento da logística (planilhas `.xls`) para
 os notebooks e os comprovantes de entrega da EMC (e-mail) para os desktops.
 
+- **Coluna "Tipo" (Notebook / Computador)** — `sami/device_type.py`. Referência: a descrição do
+  item na EMC (`emc_contract_items.modelo`, "NOTEBOOK ..." / "COMPUTADOR ..."), conferida com o
+  `chassisType` do Absolute (SMBIOS: 10 = notebook, 3 = desktop; coluna `devices.chassis_type`,
+  gravada pelo "Atualizar dados"). A EMC decide quando a descrição é conclusiva; senão (ex.:
+  "WS ...", ou sem item na EMC) vale o Absolute; se as duas discordarem, fica a EMC com um "!"
+  de divergência na tela (a dica mostra as duas fontes). Patrimônio sem máquina no Absolute:
+  EMC pelo patrimônio ou a descrição do comprovante. Conferido em 13/10/2026: nas 856 máquinas
+  ativas as fontes concordam (692 notebooks, 163 computadores, 1 "WS" = Precision 3591 portátil).
+  Filtro "Tipo" e coluna `tipo` no CSV.
 - **Desktops (comprovantes da EMC)** — os desktops não passam pela TI: a EMC entrega direto na
   obra e manda o e-mail "Comprovante de Entrega" (de `naoresponda@emc.com.br` para
   `automation@milplan.com.br`) com um PDF dos itens. `sami/comprovantes_emc.py` lê a Caixa de
