@@ -2,7 +2,7 @@ import csv
 import io
 from datetime import datetime
 
-from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from sami.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
@@ -24,6 +24,8 @@ from sami.models import (
     SoftwareRuleLog,
 )
 from sami.software_rules import LIST_LABELS, add_rule, clean_rule_name, normalize_name, remove_rule, rule_conflict
+from sami.protheus import FEATURES as PROTHEUS_FEATURES
+from sami.protheus import ProtheusError, get_views, preview, sql_error, test_connection, view_name_error
 from sami.security import decrypt_secret, encrypt_secret
 from sami.sharepoint_client import SharePointError
 from sami.timezone import brasilia_day_start_utc, format_brasilia
@@ -96,6 +98,8 @@ def index():
         sp_error=sp_error,
         absolute_cred=absolute_cred,
         protheus_cred=protheus_cred,
+        protheus_features=PROTHEUS_FEATURES,
+        protheus_views=get_views(),
         emc_cred=emc_cred,
         branch_mappings=branch_mappings,
         regions=REGIONS,
@@ -529,7 +533,7 @@ def save_protheus():
 
     if not server or not username:
         flash("Informe ao menos o servidor e o usuário do Protheus.", "danger")
-        return redirect(url_for("settings.index"))
+        return redirect(url_for("settings.index") + PROTHEUS_TAB)
 
     cred.server = server
     cred.database = database
@@ -542,7 +546,94 @@ def save_protheus():
     db.session.commit()
 
     flash("Credenciais do Protheus salvas.", "success")
-    return redirect(url_for("settings.index"))
+    return redirect(url_for("settings.index") + PROTHEUS_TAB)
+
+
+PROTHEUS_TAB = "#protheus"
+PROTHEUS_VIEWS_TAB = "#protheus-views"
+
+
+@bp.route("/protheus/testar", methods=["POST"])
+@login_required
+def test_protheus():
+    try:
+        detail = test_connection()
+    except ProtheusError as exc:
+        flash(f"Falha ao conectar no Protheus: {exc}", "danger")
+    except Exception as exc:  # cifra corrompida, driver ausente etc.
+        flash(f"Erro inesperado ao testar a conexão com o Protheus: {exc}", "danger")
+    else:
+        flash(f"Conexão com o Protheus validada: {detail}.", "success")
+    return redirect(url_for("settings.index") + PROTHEUS_TAB)
+
+
+@bp.route("/protheus/views", methods=["POST"])
+@login_required
+def save_protheus_views():
+    """Nome da view de cada funcionalidade que lê o Protheus."""
+    views = get_views()
+    errors = []
+    for feature_id, view in views.items():
+        name = request.form.get(f"view_{feature_id}", "").strip()
+        error = view_name_error(name)
+        if error:
+            errors.append(f"{PROTHEUS_FEATURES[feature_id].label}: {error}")
+            continue
+        if name != (view.view_name or ""):
+            view.view_name = name or None
+            view.updated_at = datetime.utcnow()
+            view.updated_by = current_user.username
+    db.session.commit()
+    for error in errors:
+        flash(error, "danger")
+    if not errors:
+        flash("Views do Protheus salvas.", "success")
+    return redirect(url_for("settings.index") + PROTHEUS_VIEWS_TAB)
+
+
+@bp.route("/protheus/views/<feature>/sql", methods=["POST"])
+@login_required
+def save_protheus_sql(feature):
+    """Consulta SQL personalizada de uma funcionalidade (pop-up "Consulta e prévia")."""
+    if feature not in PROTHEUS_FEATURES:
+        abort(404)
+    view = get_views()[feature]
+    label = PROTHEUS_FEATURES[feature].label
+    name = request.form.get("view_name", "").strip()
+    sql = "" if request.form.get("action") == "clear" else request.form.get("sql", "").strip()
+    error = view_name_error(name) or sql_error(sql)
+    if error:
+        flash(f"{label}: {error}.", "danger")
+        return redirect(url_for("settings.index") + PROTHEUS_VIEWS_TAB)
+    now = datetime.utcnow()
+    if name != (view.view_name or ""):
+        view.view_name = name or None
+        view.updated_at, view.updated_by = now, current_user.username
+    view.custom_sql = sql or None
+    view.sql_updated_at, view.sql_updated_by = now, current_user.username
+    db.session.commit()
+    flash(f"{label}: " + ("consulta SQL personalizada salva." if sql else "volta a usar a consulta padrão (SELECT * FROM <view>)."), "success")
+    return redirect(url_for("settings.index") + PROTHEUS_VIEWS_TAB)
+
+
+@bp.route("/protheus/previa", methods=["POST"])
+@login_required
+def preview_protheus():
+    """Primeiras 50 linhas que o SAMI enxerga com a view/consulta do pop-up (sem salvar)."""
+    try:
+        result = preview(request.form.get("view_name", "").strip(), request.form.get("sql", ""))
+    except ProtheusError as exc:
+        return jsonify(ok=False, error=str(exc))
+    except Exception as exc:
+        return jsonify(ok=False, error=f"erro inesperado: {exc}")
+    return jsonify(
+        ok=True,
+        query=result.query,
+        columns=result.columns,
+        rows=result.rows,
+        has_more=result.has_more,
+        elapsed_ms=result.elapsed_ms,
+    )
 
 
 @bp.route("/emc", methods=["POST"])

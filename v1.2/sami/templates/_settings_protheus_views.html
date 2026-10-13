@@ -1,0 +1,112 @@
+{# Configurações > Conexões > Protheus: view de cada funcionalidade + pop-up "Consulta e prévia"
+   (rotas settings.save_protheus_views / save_protheus_sql / preview_protheus; regras em sami/protheus.py). #}
+<div class="card card-outline card-secondary" id="protheus-views">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-table me-1"></i>Views por funcionalidade</h3>
+    </div>
+    <form method="post" action="{{ url_for('settings.save_protheus_views') }}">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0" data-no-sort>
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3">Funcionalidade</th>
+                        <th style="min-width:260px">View no SQL Server</th>
+                        <th>Consulta</th>
+                        <th class="pe-3"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for feature_id, feature in protheus_features.items() %}
+                    {% set v = protheus_views[feature_id] %}
+                    <tr>
+                        <td class="ps-3">
+                            <div class="fw-semibold">{{ feature.label }}</div>
+                            <div class="small text-secondary">{{ feature.description }}</div>
+                        </td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm font-monospace" name="view_{{ feature_id }}"
+                                   id="view_{{ feature_id }}" value="{{ v.view_name or '' }}" maxlength="255"
+                                   placeholder="dbo.VW_SAMI_..." aria-label="View usada por {{ feature.label }}">
+                        </td>
+                        <td class="small">
+                            {% if v.custom_sql %}
+                                <span class="badge text-bg-info" title="{{ v.custom_sql }}">SQL personalizado</span>
+                                <div class="text-secondary">por {{ v.sql_updated_by or '—' }} em {{ v.sql_updated_at|brt }}</div>
+                            {% else %}
+                                <span class="badge text-bg-light border">Padrão</span>
+                                <div class="text-secondary font-monospace">SELECT * FROM view</div>
+                            {% endif %}
+                        </td>
+                        <td class="pe-3 text-end">
+                            <button type="button" class="btn btn-outline-primary btn-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#protheus-sql-modal"
+                                    data-feature="{{ feature_id }}" data-label="{{ feature.label }}" data-sql="{{ v.custom_sql or '' }}"
+                                    data-save-url="{{ url_for('settings.save_protheus_sql', feature=feature_id) }}">
+                                <i class="bi bi-code-square me-1"></i>Consulta e prévia
+                            </button>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+        </div>
+        <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar views</button>
+            <span class="small text-secondary ms-auto">Informe esquema.nome (ex.: <code>dbo.VW_SAMI_ATIVOS</code>). O usuário do banco só precisa de leitura nas views.</span>
+        </div>
+    </form>
+</div>
+
+{# Pop-up único, preenchido pelo botão da linha (script em settings.html). #}
+<div class="modal fade" id="protheus-sql-modal" tabindex="-1" aria-labelledby="protheus-sql-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <form method="post" class="modal-content" id="protheus-sql-form">
+            <div class="modal-header">
+                <h5 class="modal-title" id="protheus-sql-title"><i class="bi bi-code-square me-1"></i>Consulta e prévia — <span data-modal-label></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-3">
+                    <div class="col-lg-5">
+                        <label for="protheus-modal-view" class="form-label">View</label>
+                        <input type="text" class="form-control font-monospace" id="protheus-modal-view" name="view_name" maxlength="255"
+                               placeholder="dbo.VW_SAMI_...">
+                    </div>
+                    <div class="col-12">
+                        <label for="protheus-modal-sql" class="form-label">Consulta SQL <span class="text-secondary">(opcional)</span></label>
+                        <textarea class="form-control font-monospace" id="protheus-modal-sql" name="sql" rows="7" spellcheck="false"
+                                  style="font-size:.85rem;"
+                                  placeholder="Em branco = SELECT * FROM <view>.&#10;Ex.: SELECT N1_CBASE AS PATRIMONIO, N1_DESCRIC AS DESCRICAO&#10;    FROM {{ '{{ view }}' }}&#10;    WHERE D_E_L_E_T_ = ''"></textarea>
+                        <div class="form-text">
+                            Uma única consulta <strong>SELECT</strong> (ou WITH ... SELECT). <code>{{ '{{ view }}' }}</code> é trocado pelo nome da
+                            view acima. Comandos que alteram dados são recusados e toda consulta termina com ROLLBACK.
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                    <button type="button" class="btn btn-outline-primary" data-protheus-preview>
+                        <i class="bi bi-eye me-1"></i>Pré-visualizar (50 linhas)
+                    </button>
+                    <span class="small text-secondary" data-preview-status>Pré-visualize para ver o que o SAMI vai enxergar com essa view/consulta (nada é salvo).</span>
+                </div>
+                <pre class="small bg-body-tertiary border rounded p-2 mt-2 mb-2 d-none text-wrap" data-preview-query></pre>
+                <div class="table-responsive border rounded d-none" style="max-height: 420px;" data-preview-box>
+                    <table class="table table-sm table-striped mb-0 small text-nowrap" data-no-sort>
+                        <thead class="table-light" style="position: sticky; top: 0;"><tr data-preview-head></tr></thead>
+                        <tbody data-preview-body></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="submit" name="action" value="clear" class="btn btn-outline-danger me-auto" formnovalidate
+                        onclick="return confirm('Remover a consulta personalizada e voltar a usar SELECT * FROM <view>?');">
+                    <i class="bi bi-arrow-counterclockwise me-1"></i>Usar consulta padrão
+                </button>
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+            </div>
+        </form>
+    </div>
+</div>

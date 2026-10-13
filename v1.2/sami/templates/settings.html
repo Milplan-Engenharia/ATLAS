@@ -291,7 +291,7 @@
     {# ---------------- Protheus ---------------- #}
     <div class="tab-pane fade" id="tab-protheus" role="tabpanel">
         {{ pane_title('Conexões', 'Protheus') }}
-        <div class="card card-primary card-outline">
+        <div class="card card-primary card-outline" id="protheus">
             <div class="card-header">
                 <h3 class="card-title fw-semibold">Protheus (SQL Server)</h3>
                 <div class="card-tools">{{ configured_note(protheus_cred) }}</div>
@@ -302,7 +302,8 @@
                         <div class="col-md-6">
                             <label for="server" class="form-label">Servidor</label>
                             <input type="text" class="form-control" id="server" name="server" value="{{ protheus_cred.server }}"
-                                   placeholder="ex.: SQLPROTHEUS01\\PRD,1433" required>
+                                   placeholder="ex.: SQLPROTHEUS01\PRD,1433" required>
+                            <div class="form-text">Servidor\instância e, se precisar, a porta depois da vírgula.</div>
                         </div>
                         <div class="col-md-6">
                             <label for="database" class="form-label">Banco de dados</label>
@@ -318,13 +319,25 @@
                                    placeholder="{{ keep_placeholder if protheus_cred.is_configured() else '' }}">
                         </div>
                     </div>
-                    <p class="small text-secondary mt-3 mb-0">A leitura da view do Protheus será usada pelas telas User Login e Registros Ativo (em desenvolvimento).</p>
+                    <p class="small text-secondary mt-3 mb-0">Conexão direta ao SQL Server (TCP, porta padrão 1433), com usuário do
+                        SQL Server ou de domínio (DOMINIO\usuario). As views abaixo alimentam as telas User Login e Registros Ativo
+                        (em desenvolvimento).</p>
                 </div>
-                <div class="card-footer">
+                <div class="card-footer d-flex flex-wrap gap-2">
                     <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais do Protheus</button>
+                    {% if protheus_cred.is_configured() %}
+                        <button type="submit" form="test-protheus" class="btn btn-outline-secondary"
+                                title="Conecta com as credenciais salvas e consulta a versão do SQL Server">
+                            <i class="bi bi-plug me-1"></i>Testar conexão
+                        </button>
+                    {% endif %}
                 </div>
             </form>
+            {% if protheus_cred.is_configured() %}
+                <form method="post" action="{{ url_for('settings.test_protheus') }}" id="test-protheus"></form>
+            {% endif %}
         </div>
+        {% include "_settings_protheus_views.html" %}
         {{ source_schedule_card(source_schedules['protheus']) }}
     </div>
 
@@ -669,6 +682,79 @@ document.addEventListener("DOMContentLoaded", function () {
             document.getElementById("cr_own_app").classList.toggle("d-none", radio.value !== "proprio" || !radio.checked);
         });
     });
+    // Protheus: pop-up "Consulta e prévia" (um só, preenchido pelo botão de cada funcionalidade).
+    var pModal = document.getElementById("protheus-sql-modal");
+    if (pModal) {
+        var pForm = document.getElementById("protheus-sql-form");
+        var pView = document.getElementById("protheus-modal-view");
+        var pSql = document.getElementById("protheus-modal-sql");
+        var pStatus = pModal.querySelector("[data-preview-status]");
+        var pQuery = pModal.querySelector("[data-preview-query]");
+        var pBox = pModal.querySelector("[data-preview-box]");
+        var pHead = pModal.querySelector("[data-preview-head]");
+        var pBody = pModal.querySelector("[data-preview-body]");
+        var pButton = pModal.querySelector("[data-protheus-preview]");
+        var pIdle = pStatus.textContent;
+        pModal.addEventListener("show.bs.modal", function (event) {
+            var btn = event.relatedTarget;
+            pForm.action = btn.dataset.saveUrl;
+            pModal.querySelector("[data-modal-label]").textContent = btn.dataset.label;
+            // Começa com o nome digitado na tabela (mesmo ainda não salvo).
+            pView.value = document.getElementById("view_" + btn.dataset.feature).value;
+            pSql.value = btn.dataset.sql || "";
+            pStatus.textContent = pIdle;
+            pStatus.className = "small text-secondary";
+            pQuery.classList.add("d-none");
+            pBox.classList.add("d-none");
+        });
+        function cell(tag, text, cls) {
+            var el = document.createElement(tag);
+            if (text === null || text === undefined) { el.textContent = "NULL"; el.className = "text-secondary fst-italic"; }
+            else { el.textContent = text; }
+            if (cls) el.className = cls;
+            return el;
+        }
+        pButton.addEventListener("click", function () {
+            var data = new FormData();
+            data.append("view_name", pView.value);
+            data.append("sql", pSql.value);
+            pButton.disabled = true;
+            pStatus.className = "small text-secondary";
+            pStatus.textContent = "Consultando o Protheus…";
+            fetch("{{ url_for('settings.preview_protheus') }}", { method: "POST", body: data, credentials: "same-origin" })
+                .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+                .then(function (res) {
+                    if (!res.ok) {
+                        pStatus.className = "small text-danger";
+                        pStatus.textContent = "Erro: " + res.error;
+                        pBox.classList.add("d-none");
+                        pQuery.classList.add("d-none");
+                        return;
+                    }
+                    pQuery.textContent = res.query;
+                    pQuery.classList.remove("d-none");
+                    pHead.innerHTML = "";
+                    pBody.innerHTML = "";
+                    pHead.appendChild(cell("th", "#"));
+                    res.columns.forEach(function (c) { pHead.appendChild(cell("th", c)); });
+                    res.rows.forEach(function (row, i) {
+                        var tr = document.createElement("tr");
+                        tr.appendChild(cell("td", String(i + 1), "text-secondary"));
+                        row.forEach(function (v) { tr.appendChild(cell("td", v)); });
+                        pBody.appendChild(tr);
+                    });
+                    pBox.classList.toggle("d-none", !res.columns.length);
+                    pStatus.className = "small text-success";
+                    pStatus.textContent = res.rows.length + " linha(s)" + (res.has_more ? " (há mais linhas além das " + res.rows.length + " exibidas)" : "")
+                        + ", " + res.columns.length + " coluna(s), em " + res.elapsed_ms + " ms.";
+                })
+                .catch(function (e) {
+                    pStatus.className = "small text-danger";
+                    pStatus.textContent = "Não foi possível consultar (" + e.message + ").";
+                })
+                .finally(function () { pButton.disabled = false; });
+        });
+    }
     document.querySelectorAll('[data-bs-toggle="tab"]').forEach(function (btn) {
         btn.addEventListener("shown.bs.tab", function () {
             try { sessionStorage.setItem(KEY, btn.dataset.bsTarget); } catch (e) {}

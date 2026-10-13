@@ -95,6 +95,23 @@ class ProtheusCredential(db.Model):
         return bool(self.server and self.username)
 
 
+class ProtheusView(db.Model):
+    """View do Protheus usada por cada funcionalidade do SAMI (Configurações > Conexões >
+    Protheus) e, se necessário, a consulta SQL que substitui o padrão `SELECT * FROM <view>`
+    (sami/protheus.py). Uma linha por funcionalidade (`feature` = id do módulo)."""
+
+    __tablename__ = "protheus_views"
+
+    id = db.Column(db.Integer, primary_key=True)
+    feature = db.Column(db.String(30), unique=True, nullable=False)
+    view_name = db.Column(db.String(255), nullable=True)
+    custom_sql = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+    sql_updated_at = db.Column(db.DateTime, nullable=True)
+    sql_updated_by = db.Column(db.String(80), nullable=True)
+
+
 class EmcCredential(db.Model):
     """Configuração de acesso à API de Itens de Contrato da EMC (fornecedor do Absolute).
 

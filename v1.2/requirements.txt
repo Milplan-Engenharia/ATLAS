@@ -9,3 +9,5 @@ tzdata==2026.4
 waitress==3.0.2
 # Leitura dos PDFs "Comprovante de Entrega" da EMC (sami/comprovante_pdf.py).
 pdfplumber==0.11.10
+# SQL Server do Protheus (sami/protheus.py) — driver embutido, sem ODBC no servidor.
+pymssql==2.4.4
