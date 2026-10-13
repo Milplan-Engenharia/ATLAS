@@ -25,7 +25,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from sami.block_actions import (
@@ -58,6 +58,7 @@ from sami.software_rules import (
 )
 from sami.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
+from sami.preferencias import get_pref, set_pref
 from sami.timezone import format_brasilia
 
 bp = Blueprint("modulo6", __name__, url_prefix="/modulo6")
@@ -255,25 +256,84 @@ def _recent_softwares(days: int, classifier: SoftwareClassifier):
     return list(items.values()), hidden
 
 
+# ---------------------------------------------------------------------------
+# Último estado da tela, por usuário (tabela user_preferences — sami/preferencias.py).
+#
+# - Visão, filtros e período de "Instalados recentemente" ficam na querystring: cada
+#   abertura com parâmetros grava o estado; abrir /modulo6/ sem parâmetros (menu, tela
+#   Início, redirect depois de bloquear/marcar) restaura o último estado salvo.
+# - Links da própria tela que levariam ao estado padrão (sem parâmetros: "Limpar filtros",
+#   voltar para "apenas inconformidades", período padrão) levam ESTADO_PADRAO, para não
+#   serem confundidos com "abrir a tela" e restaurarem o estado antigo.
+# - Seções abertas/recolhidas (Filtros, Instalados recentemente) são gravadas pelo
+#   navegador a cada clique (`/preferencias/secao`).
+# ---------------------------------------------------------------------------
+PREF_QUERY = "modulo6.query"
+PREF_SECOES = "modulo6.secoes"
+SECOES = ("filtros", "novos")
+ESTADO_PADRAO = "padrao"  # ?padrao=1
+
+
+def _state_args(args) -> dict[str, list[str]]:
+    """Parâmetros que compõem o estado salvo (sem o marcador e sem filtros vazios)."""
+    return {
+        k: [v for v in args.getlist(k) if v]
+        for k in args
+        if k != ESTADO_PADRAO and any(args.getlist(k))
+    }
+
+
+def _index_url(args: dict) -> str:
+    """URL da tela com estes parâmetros; sem nenhum, marca o estado padrão explícito."""
+    return url_for("modulo6.index", **(args or {ESTADO_PADRAO: 1}))
+
+
 def _period_url(days: int) -> str:
     """Mesma tela (visão e filtros mantidos) com outro período na seção de novos softwares."""
-    args = {k: request.args.getlist(k) for k in request.args if k != "novos_dias"}
+    args = {k: v for k, v in _state_args(request.args).items() if k != "novos_dias"}
     if days != RECENT_DEFAULT_DAYS:
-        args["novos_dias"] = days
-    return url_for("modulo6.index", **args) + "#novos-softwares"
+        args["novos_dias"] = [str(days)]
+    return _index_url(args) + "#novos-softwares"
 
 
 def _switch_url(visao: str) -> str:
     """Mesma tela na outra visão, mantendo os filtros comuns às duas."""
-    args = {k: request.args.getlist(k) for k in request.args if k not in ("visao", "f_situacao")}
+    args = {k: v for k, v in _state_args(request.args).items() if k not in ("visao", "f_situacao")}
     if visao == VISAO_TODOS:
-        args["visao"] = VISAO_TODOS
-    return url_for("modulo6.index", **args)
+        args["visao"] = [VISAO_TODOS]
+    return _index_url(args)
+
+
+def _clear_filters_url() -> str:
+    """Botão "Limpar filtros": mantém visão e período, tira só os filtros."""
+    args = {k: v for k, v in _state_args(request.args).items() if not k.startswith("f_")}
+    return _index_url(args)
+
+
+@bp.route("/preferencias/secao", methods=["POST"])
+@login_required
+def salvar_secao():
+    """Seção aberta/recolhida (chamado pelo navegador ao clicar em recolher/expandir)."""
+    data = request.get_json(silent=True) or {}
+    secao = data.get("secao")
+    if secao not in SECOES:
+        return jsonify(ok=False), 400
+    secoes = get_pref(current_user.id, PREF_SECOES, {}) or {}
+    secoes[secao] = "aberta" if data.get("aberta") else "recolhida"
+    set_pref(current_user.id, PREF_SECOES, secoes)
+    return jsonify(ok=True)
 
 
 @bp.route("/")
 @login_required
 def index():
+    # Abertura "limpa" da tela: volta ao último estado salvo do usuário.
+    if not request.args:
+        saved = get_pref(current_user.id, PREF_QUERY, {}) or {}
+        if saved:
+            return redirect(url_for("modulo6.index", **saved))
+    set_pref(current_user.id, PREF_QUERY, _state_args(request.args))
+
     visao = _visao()
     absolute_cred = db.session.get(AbsoluteCredential, 1)
     sync_states = {s.source: s for s in SyncState.query.all()}
@@ -301,6 +361,13 @@ def index():
         blacklist_count=blacklist_count,
         whitelist_count=whitelist_count,
         switch_url_todos=_switch_url(VISAO_TODOS),
+        clear_filters_url=_clear_filters_url(),
+        # Visão e período vão junto ao filtrar (o formulário só envia os próprios campos).
+        filter_hidden={
+            **({"visao": VISAO_TODOS} if visao == VISAO_TODOS else {}),
+            **({"novos_dias": recent_days} if recent_days != RECENT_DEFAULT_DAYS else {}),
+        },
+        secoes=get_pref(current_user.id, PREF_SECOES, {}) or {},
         switch_url_inconformidades=_switch_url(VISAO_INCONFORMIDADES),
         absolute_configured=bool(absolute_cred and absolute_cred.is_configured()),
         sync_state=sync_states.get("absolute"),
@@ -376,7 +443,7 @@ def _require_admin_redirect():
     """As listas são editáveis só por administradores (como em Configurações)."""
     if not current_user.is_admin:
         flash("Só administradores do SAMI podem alterar a blacklist/whitelist.", "danger")
-        return redirect(url_for("modulo6.index", visao=VISAO_TODOS))
+        return redirect(url_for("modulo6.index"))
     return None
 
 
@@ -391,7 +458,7 @@ def confirmar_softwares():
     marked = _marked_from_form()
     if not marked:
         flash("Marque ao menos um software para a blacklist ou a whitelist.", "warning")
-        return redirect(url_for("modulo6.index", visao=VISAO_TODOS))
+        return redirect(url_for("modulo6.index"))
 
     rules = SoftwareRule.query.all()
     classifier = SoftwareClassifier(rules)
@@ -455,14 +522,14 @@ def aplicar_softwares():
         )
     if skipped:
         flash("Não adicionados: " + "; ".join(skipped[:10]) + (" e outros." if len(skipped) > 10 else "."), "warning")
-    return redirect(url_for("modulo6.index", visao=VISAO_TODOS))
+    return redirect(url_for("modulo6.index"))
 
 
 @bp.route("/sincronizar", methods=["POST"])
 @login_required
 def sincronizar():
-    visao = request.form.get("visao")
-    target = url_for("modulo6.index", visao=VISAO_TODOS) if visao == VISAO_TODOS else url_for("modulo6.index")
+    # Sem parâmetros: volta ao último estado salvo da tela (visão + filtros).
+    target = url_for("modulo6.index")
     blocked_until = sync_blocked_until()
     if blocked_until:
         flash_sync_wait(blocked_until)
@@ -484,10 +551,16 @@ def _devices_from_form():
     return devices, build_emc_columns_by_device(devices)
 
 
+def _index_url_from_form() -> str:
+    """Volta para a tela como estava: sem parâmetros, o index restaura o último estado
+    salvo do usuário (visão e filtros), que é o de onde a ação partiu."""
+    return url_for("modulo6.index")
+
+
 def _confirm(acao: str, target_endpoint: str, mostrar_mensagem: bool):
     devices, emc_columns = _devices_from_form()
     if devices is None:
-        return redirect(url_for("modulo6.index"))
+        return redirect(_index_url_from_form())
     filial_by_device, imobilizado_by_device = emc_columns
 
     return render_template(
@@ -498,7 +571,7 @@ def _confirm(acao: str, target_endpoint: str, mostrar_mensagem: bool):
         imobilizado_by_device=imobilizado_by_device,
         mostrar_mensagem=mostrar_mensagem,
         form_action=url_for(target_endpoint),
-        voltar_url=url_for("modulo6.index"),
+        voltar_url=_index_url_from_form(),
     )
 
 
@@ -516,11 +589,11 @@ def bloquear():
 
     if not device_uids:
         flash("Nenhuma máquina selecionada.", "warning")
-        return redirect(url_for("modulo6.index"))
+        return redirect(_index_url_from_form())
 
     success, notice = freeze_devices(MODULE_ID, device_uids, message, current_user.username)
     flash(notice, "success" if success else "danger")
-    return redirect(url_for("modulo6.index"))
+    return redirect(_index_url_from_form())
 
 
 @bp.route("/confirmar-desbloqueio", methods=["POST"])
@@ -536,11 +609,11 @@ def desbloquear():
 
     if not device_uids:
         flash("Nenhuma máquina selecionada.", "warning")
-        return redirect(url_for("modulo6.index"))
+        return redirect(_index_url_from_form())
 
     success, notice = remove_freeze(MODULE_ID, device_uids, current_user.username)
     flash(notice, "success" if success else "danger")
-    return redirect(url_for("modulo6.index"))
+    return redirect(_index_url_from_form())
 
 
 @bp.route("/exportar.csv")

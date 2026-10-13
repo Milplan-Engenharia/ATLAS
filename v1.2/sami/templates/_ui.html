@@ -64,10 +64,14 @@
 {% endmacro %}
 
 {# Card de filtros, recolhido quando nenhum filtro está aplicado.
-   Uso: {% call filter_card(url, clear_url, filters) %} ...campos... {% endcall %} #}
-{% macro filter_card(action, clear_url, filters, hidden={}, extra_active=0) %}
+   Uso: {% call filter_card(url, clear_url, filters) %} ...campos... {% endcall %}
+   collapsed: True/False força recolhido/aberto (ex.: estado lembrado da tela Softwares);
+   secao: nome em data-secao, para a tela gravar quando o analista recolhe/expande. #}
+{% macro filter_card(action, clear_url, filters, hidden={}, extra_active=0, collapsed=None, secao=None) %}
     {% set active = filters.values()|select|list|length + extra_active %}
-    <form method="get" action="{{ action }}" class="card card-outline card-secondary mb-3 {{ '' if active else 'collapsed-card' }}">
+    {% set is_collapsed = (not active) if collapsed is none else collapsed %}
+    <form method="get" action="{{ action }}" class="card card-outline card-secondary mb-3 {{ 'collapsed-card' if is_collapsed }}"
+          {% if secao %}data-secao="{{ secao }}"{% endif %}>
         {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
         <div class="card-header">
             <h3 class="card-title"><i class="bi bi-funnel me-1"></i>Filtros

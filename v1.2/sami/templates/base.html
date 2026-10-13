@@ -15,7 +15,8 @@
 </head>
 
 {# Ícones (Bootstrap Icons) das categorias e módulos de sami/catalog.py. #}
-{% set category_icons = {'pc_lock': 'bi-laptop', 'rede': 'bi-diagram-3', 'telefonia': 'bi-phone'} %}
+{% set category_icons = {'pc_lock': 'bi-laptop', 'rede': 'bi-diagram-3', 'telefonia': 'bi-phone',
+                         'softwares': 'bi-app-indicator'} %}
 {% set module_icons = {'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
                        'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
                        'modulo6': 'bi-app-indicator'} %}
@@ -105,15 +106,16 @@
                     {% for category in tool_categories %}
                         {% set open = category.contains(current_blueprint) %}
                         <li class="nav-item {{ 'menu-open' if open }}">
-                            {# Categoria com tela própria (Dispositivos): o clique abre a tela e o submenu. #}
+                            {# Categoria com tela própria (Dispositivos, Softwares): o clique abre a tela
+                               (e o submenu, quando a categoria tem módulos). #}
                             <a href="{{ url_for(category.endpoint) if category.endpoint else '#' }}"
                                class="nav-link {{ 'active' if open }}">
                                 <i class="nav-icon bi {{ category_icons.get(category.id, 'bi-folder') }}"></i>
                                 <p>
                                     {{ category.label }}
-                                    {% if category.available %}
+                                    {% if category.available and category.modules %}
                                         <i class="nav-arrow bi bi-chevron-right"></i>
-                                    {% else %}
+                                    {% elif not category.available %}
                                         <span class="nav-badge badge text-bg-secondary me-3">em breve</span>
                                     {% endif %}
                                 </p>
@@ -140,6 +142,9 @@
                         </li>
                     {% endfor %}
 
+                    {# Registro é de todo o SAMI (bloqueios de todas as seções, listas de softwares
+                       etc.), não de uma seção da Auditoria: fica em seção própria. #}
+                    <li class="nav-header">HISTÓRICO</li>
                     <li class="nav-item">
                         <a href="{{ url_for('registro.index') }}" class="nav-link {{ 'active' if current_blueprint == 'registro' }}">
                             <i class="nav-icon bi bi-clock-history"></i><p>Registro</p>

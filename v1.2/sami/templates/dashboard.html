@@ -88,7 +88,9 @@
                     {% else %}{{ category.label }}{% endif %}
                 </h3>
                 <div class="card-tools">
-                    {% if category.available %}
+                    {% if category.available and not category.modules %}
+                        <span class="badge text-bg-primary">Disponível</span>
+                    {% elif category.available %}
                         <span class="badge text-bg-primary">{{ category.modules|selectattr('available')|list|length }} ativo(s)</span>
                     {% else %}
                         <span class="badge text-bg-secondary">Em desenvolvimento</span>
@@ -127,6 +129,12 @@
                     </li>
                     {% endfor %}
                 </ul>
+                {% elif category.endpoint %}
+                    {# Seção sem submódulos (Softwares): descrição + atalho para a tela. #}
+                    <div class="d-flex align-items-center gap-3">
+                        <div class="flex-grow-1 small text-secondary">{{ category.description }}</div>
+                        <a href="{{ url_for(category.endpoint) }}" class="btn btn-outline-primary btn-sm text-nowrap">Abrir <i class="bi bi-arrow-right"></i></a>
+                    </div>
                 {% else %}
                     <p class="text-secondary mb-0">{{ category.description }}</p>
                 {% endif %}

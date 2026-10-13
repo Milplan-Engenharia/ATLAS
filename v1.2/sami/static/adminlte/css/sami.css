@@ -138,3 +138,5 @@ th.th-sortable .sort-icon.active { opacity: 1; color: var(--bs-primary); }
 @media (min-width: 992px) {
     .settings-menu-col { width: 16rem; }
 }
+/* Softwares: linha aberta destacada sem usar "table-active" (reservado à seleção para bloqueio). */
+.m6-device-row[aria-expanded="true"] > td { --bs-table-bg-state: var(--bs-table-hover-bg); }

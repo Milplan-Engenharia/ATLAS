@@ -42,6 +42,22 @@ class User(UserMixin, db.Model):
         return check_password_hash(self.password_hash, password)
 
 
+class UserPreference(db.Model):
+    """Preferências de tela por usuário (ex.: último estado de filtros e seções da tela
+    Softwares). Guardadas no banco, e não no navegador, para acompanharem o analista em
+    qualquer computador e não se misturarem quando duas pessoas usam o mesmo PC.
+    Acesso por `sami/preferencias.py`."""
+
+    __tablename__ = "user_preferences"
+    __table_args__ = (db.UniqueConstraint("user_id", "key", name="uq_user_preferences_user_key"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    key = db.Column(db.String(80), nullable=False)
+    value = db.Column(db.Text, nullable=False, default="null")  # JSON
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class AbsoluteCredential(db.Model):
     """Configuração de acesso à API do Absolute (Documentação: seção 6).
 

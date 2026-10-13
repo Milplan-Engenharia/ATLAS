@@ -46,8 +46,9 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
       módulos, com os mesmos filtros de texto por coluna + filtro por período (data de/até)
       e exportação CSV
 - [x] Menu lateral (AdminLTE): Início · **Auditoria** (por categoria: **Dispositivos** com
-      Active Register, Computer Name, Envio à Obra, Geral, Softwares, User Login e Windows 10;
-      **Rede** e **Telefonia** marcadas "em breve"; e o Registro) · Usuários · Configurações.
+      Active Register, Computer Name, Envio à Obra, Geral, User Login e Windows 10;
+      **Softwares** como seção própria, sem submódulos; **Rede** e **Telefonia** marcadas
+      "em breve") · **Histórico** (Registro, de todo o SAMI) · Usuários · Configurações.
       Categorias/módulos definidos num lugar só: `sami/catalog.py` (usado pelo menu, pela
       tela Início e pelos rótulos da tela Registro), sempre exibidos em ordem alfabética. A
       tela mostra só o nome (ex.: "Softwares"); o número do módulo (`modulo6`) fica só no
@@ -382,10 +383,18 @@ deveriam estar instalados.
   inventário ela pega (para conferir se a regra ficou ampla demais).
 - **Tela** — chave **Exibir apenas inconformidades** (padrão ligada): máquinas com software
   em blacklist, com a mesma seleção, confirmação e `audit_log` (`module="modulo6"`) dos
-  outros módulos de bloqueio. Desligada: todas as máquinas (agente ativo), cada uma
+  outros módulos de bloqueio. Desligada: todas as máquinas (agente ativo), também com
+  seleção + **Bloquear/Retirar bloqueio** (a confirmação volta para esta visão), cada uma
   expansível ao clicar — a lista de softwares é carregada sob demanda
   (`/modulo6/dispositivo/<uid>`), blacklist primeiro e em vermelho. Exportar CSV segue a
   visão e os filtros atuais (uma linha por máquina x software).
+- **Último estado da tela, por usuário** — tabela `user_preferences` (`sami/preferencias.py`),
+  no banco (acompanha o analista em qualquer computador). Visão ("Exibir apenas
+  inconformidades"), filtros e período de "Instalados recentemente" ficam na URL e são
+  gravados a cada abertura; abrir `/modulo6/` sem parâmetros (menu, Início, volta de
+  bloqueio/marcação) restaura o último estado. Links da tela que levam ao estado padrão
+  usam `?padrao=1` para não restaurar o antigo. Seções Filtros e Instalados recentemente
+  abertas/recolhidas são gravadas a cada clique (`POST /modulo6/preferencias/secao`).
 - **Marcar softwares (administradores)** — na linha expandida, cada software tem os botões
   **Blacklist**/**Whitelist**. As marcações valem pelo nome (marcado em uma máquina, aparece
   marcado em todas) e ficam guardadas na aba do navegador (`sessionStorage`) até confirmar

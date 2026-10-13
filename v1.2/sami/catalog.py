@@ -33,7 +33,8 @@ class ToolCategory:
     description: str = ""
     modules: tuple[ToolModule, ...] = field(default_factory=tuple)
     # Tela aberta ao clicar na própria categoria no menu (ex.: Dispositivos -> lista de todos
-    # os dispositivos) e o id usado por ela no blueprint/audit_log.
+    # os dispositivos; Softwares -> tela de softwares, sem submódulos) e o id usado por ela
+    # no blueprint/audit_log.
     endpoint: str | None = None
     landing_id: str | None = None
 
@@ -90,16 +91,19 @@ _CATEGORIES = (
                 "modulo5.index",
                 "Máquinas recém-enviadas às filiais, bloqueadas até a TI liberar.",
             ),
-            ToolModule(
-                "modulo6",
-                "Softwares",
-                "modulo6.index",
-                "Softwares instalados x blacklist/whitelist definidas pela TI.",
-            ),
         ),
         # Clicar em "Dispositivos" abre todos os dispositivos com agente ativo (blueprint "geral").
         endpoint="geral.index",
         landing_id="geral",
+    ),
+    # Softwares é uma seção própria (sem submódulos): o clique abre direto a tela. O id
+    # interno continua "modulo6" (blueprint, URLs e audit_log de bloqueios já gravados).
+    _category(
+        "softwares",
+        "Softwares",
+        "Softwares instalados nas máquinas (Absolute) x blacklist/whitelist definidas pela TI.",
+        endpoint="modulo6.index",
+        landing_id="modulo6",
     ),
     _category("rede", "Rede", "Ferramentas de infraestrutura de rede."),
     _category("telefonia", "Telefonia", "Ferramentas de telefonia móvel."),

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_filters.html" import text_filter, choice_filter %}
-{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state, visao_switch with context %}
+{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state, visao_switch, last_action with context %}
 {% from "_listagem.html" import sync_info, device_table with context %}
 {% block title %}Softwares{% endblock %}
 {% block page_subtitle %}
@@ -61,7 +61,10 @@
 
 {% if software_synced %}
 {# Softwares que apareceram pela primeira vez no parque no período (software_first_seen). #}
-<div class="card card-outline card-warning mb-3 {{ '' if recent_items else 'collapsed-card' }}" id="novos-softwares">
+{# Aberto/recolhido: o último estado escolhido pelo usuário; sem preferência salva,
+   recolhido só quando não há novos softwares. #}
+{% set novos_recolhido = (secoes.novos == 'recolhida') if secoes.novos else not recent_items %}
+<div class="card card-outline card-warning mb-3 {{ 'collapsed-card' if novos_recolhido }}" id="novos-softwares" data-secao="novos">
     <div class="card-header">
         <h3 class="card-title fw-semibold"><i class="bi bi-stars me-1"></i>Instalados recentemente pela primeira vez no parque
             <span class="badge {{ 'text-bg-warning' if recent_items else 'text-bg-secondary' }} ms-1">{{ recent_items|length }}</span>
@@ -172,8 +175,9 @@
 {% endif %}
 
 {% if total_count %}
-    {% call filter_card(url_for('modulo6.index'), url_for('modulo6.index', visao=visao if visao == 'todos' else None), filters,
-                        hidden={'visao': visao} if visao == 'todos' else {}) %}
+    {% call filter_card(url_for('modulo6.index'), clear_filters_url, filters,
+                        hidden=filter_hidden,
+                        collapsed=(secoes.filtros == 'recolhida') if secoes.filtros else None, secao='filtros') %}
         {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
         {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
         {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
@@ -208,6 +212,10 @@
     {% endif %}
 
 {% elif devices %}
+    {# Todas as máquinas: seleção + bloqueio/desbloqueio confirmado (como nos outros módulos)
+       e linha expansível com os softwares da máquina. #}
+    <form method="post" id="modulo6-form">
+    <input type="hidden" name="visao" value="todos">
     <div class="card mb-0">
         <div class="card-header">
             <h3 class="card-title fw-semibold">Máquinas</h3>
@@ -217,7 +225,8 @@
             <table class="table table-hover table-sm align-middle mb-0 table-sami m6-devices">
                 <thead class="table-light">
                     <tr>
-                        <th class="ps-3" style="width:36px;"><span class="visually-hidden">Expandir</span></th>
+                        <th class="ps-3" style="width:36px;" data-no-sort><input class="form-check-input" type="checkbox" id="select-all" aria-label="Selecionar todas"></th>
+                        <th style="width:28px;" data-no-sort><span class="visually-hidden">Expandir</span></th>
                         <th>Nome da máquina (Absolute)</th>
                         <th>Número de série</th>
                         <th>Usuário logado</th>
@@ -226,6 +235,7 @@
                         <th class="text-end">Softwares</th>
                         <th>Situação</th>
                         <th>Última verificação</th>
+                        <th>Última ação</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -233,7 +243,9 @@
                     {% set s = summaries[d.device_uid] %}
                     <tr class="m6-device-row" tabindex="0" aria-expanded="false" aria-controls="m6-detail-{{ loop.index }}"
                         data-detail-url="{{ url_for('modulo6.dispositivo', device_uid=d.device_uid) }}">
-                        <td class="ps-3"><i class="bi bi-chevron-right m6-chevron"></i></td>
+                        <td class="ps-3 m6-select"><input class="form-check-input row-check" type="checkbox" name="device_uids" value="{{ d.device_uid }}"
+                                                          aria-label="Selecionar {{ d.device_name }}"></td>
+                        <td><i class="bi bi-chevron-right m6-chevron"></i></td>
                         <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
                         <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
                         <td>{{ d.current_username or '—' }}</td>
@@ -253,9 +265,10 @@
                             {% endif %}
                         </td>
                         <td class="small">{{ s.last_scan_at|brt or '—' }}</td>
+                        <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
                     </tr>
                     <tr class="m6-detail-row d-none" id="m6-detail-{{ loop.index }}">
-                        <td colspan="9" class="p-0">
+                        <td colspan="11" class="p-0">
                             <div class="m6-detail bg-body-tertiary px-3 py-2" data-loaded="0">
                                 <span class="small text-secondary"><span class="spinner-border spinner-border-sm me-2"></span>Carregando softwares…</span>
                             </div>
@@ -265,7 +278,17 @@
                 </tbody>
             </table>
         </div>
+        <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
+            <button type="submit" formaction="{{ url_for('modulo6.confirmar_bloqueio') }}" class="btn btn-danger btn-sm">
+                <i class="bi bi-lock-fill me-1"></i>Bloquear selecionadas (<span data-selected-count>0</span>)
+            </button>
+            <button type="submit" formaction="{{ url_for('modulo6.confirmar_desbloqueio') }}" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-unlock me-1"></i>Retirar bloqueio
+            </button>
+            <span class="small text-secondary ms-auto">Bloqueio e desbloqueio sempre passam por uma tela de confirmação.</span>
+        </div>
     </div>
+    </form>
 {% elif total_count %}
     {{ empty_state('bi-search', 'Nenhuma máquina encontrada com os filtros aplicados.') }}
 {% else %}
@@ -294,6 +317,27 @@
 
 {% block scripts %}
 <script>
+// Seções recolhíveis (Filtros, Instalados recentemente): grava no SAMI, por usuário, se
+// ficaram abertas ou recolhidas, para a tela abrir igual na próxima vez.
+document.addEventListener("DOMContentLoaded", function () {
+    var url = "{{ url_for('modulo6.salvar_secao') }}";
+    document.querySelectorAll("[data-secao]").forEach(function (card) {
+        var last = card.classList.contains("collapsed-card");
+        new MutationObserver(function () {
+            var collapsed = card.classList.contains("collapsed-card");
+            if (collapsed === last) return;
+            last = collapsed;
+            fetch(url, {
+                method: "POST",
+                credentials: "same-origin",
+                keepalive: true,
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ secao: card.dataset.secao, aberta: !collapsed }),
+            }).catch(function () {}); // só não lembra o estado
+        }).observe(card, { attributes: true, attributeFilter: ["class"] });
+    });
+});
+
 document.addEventListener("DOMContentLoaded", function () {
     // Marcações de blacklist/whitelist (só administradores). Valem por nome de software
     // (o mesmo software marcado em uma máquina aparece marcado em todas) e ficam guardadas
@@ -364,7 +408,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var detail = document.getElementById(row.getAttribute("aria-controls"));
         var open = row.getAttribute("aria-expanded") !== "true";
         row.setAttribute("aria-expanded", open ? "true" : "false");
-        row.classList.toggle("table-active", open);
+        // Destaque da linha aberta vem do CSS (aria-expanded): "table-active" é da seleção.
         detail.classList.toggle("d-none", !open);
 
         var box = detail.querySelector(".m6-detail");
@@ -386,8 +430,13 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     document.querySelectorAll(".m6-device-row").forEach(function (row) {
-        row.addEventListener("click", function () { toggle(row); });
+        row.addEventListener("click", function (e) {
+            // Caixa de seleção (bloqueio) não expande a linha.
+            if (e.target.closest(".m6-select")) return;
+            toggle(row);
+        });
         row.addEventListener("keydown", function (e) {
+            if (e.target.closest(".m6-select")) return;
             if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 toggle(row);
