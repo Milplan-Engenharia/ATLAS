@@ -41,6 +41,7 @@
                     {{ menu_item('tab-protheus', 'bi-database', 'Protheus') }}
                     {{ menu_item('tab-sharepoint', 'bi-microsoft', 'SharePoint') }}
                     {{ menu_item('tab-comprovantes', 'bi-envelope-paper', 'Comprovantes EMC') }}
+                    {{ menu_item('tab-mapas', 'bi-file-earmark-spreadsheet', 'Mapas de movimentação') }}
                 </div>
             </div>
         </div>
@@ -611,6 +612,46 @@
         {% endif %}
 
         {{ source_schedule_card(source_schedules['comprovantes']) }}
+    </div>
+
+    {# ---------------- Mapas de movimentação (Envio à Obra) ---------------- #}
+    <div class="tab-pane fade" id="tab-mapas" role="tabpanel">
+        {{ pane_title('Conexões', 'Mapas de movimentação') }}
+        <p class="small text-secondary" id="mapas">
+            Os notebooks enviados às obras vêm dos mapas de movimentação da logística (planilhas .xls da biblioteca do SharePoint
+            sincronizada no servidor). A cada atualização o SAMI atualiza a EMC, relê os mapas modificados desde a data mínima e
+            regrava os despachos do Envio à Obra (e o CSV do Power BI).
+        </p>
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Pasta dos mapas</h3>
+                <div class="card-tools">
+                    {% if mapas.acessivel %}<span class="badge text-bg-success"><i class="bi bi-check-lg me-1"></i>Pasta encontrada</span>
+                    {% else %}<span class="badge text-bg-warning">Pasta não encontrada pelo serviço</span>{% endif %}
+                </div>
+            </div>
+            <div class="card-body">
+                <dl class="row mb-0 small">
+                    <dt class="col-sm-3">Pasta</dt>
+                    <dd class="col-sm-9"><code class="text-break">{{ mapas.pasta }}</code></dd>
+                    <dt class="col-sm-3">Mapas considerados</dt>
+                    <dd class="col-sm-9">modificados a partir de {{ mapas.desde }}</dd>
+                    <dt class="col-sm-3">Última leitura</dt>
+                    <dd class="col-sm-9">
+                        {% set last = source_schedules['despachos'].last_sync %}
+                        {{ last|brt if last else 'nunca' }}{% if last and mapas.itens is not none %} — {{ mapas.itens }} patrimônio(s){% endif %}
+                    </dd>
+                </dl>
+                <p class="small text-secondary mt-3 mb-0">
+                    A pasta e a data mínima ficam no <code>.env</code> do servidor (<code>SAMI_MAPAS_DIR</code> e <code>SAMI_MAPAS_DESDE</code>).
+                    {% if not mapas.acessivel %}
+                        A conta do serviço do SAMI não enxerga essa pasta — a tarefa agendada roda com a conta que sincroniza a
+                        biblioteca do SharePoint e pode ter acesso mesmo assim; confira o resultado da última execução abaixo.
+                    {% endif %}
+                </p>
+            </div>
+        </div>
+        {{ source_schedule_card(source_schedules['despachos']) }}
     </div>
 
     {# ---------------- Contas de e-mail ---------------- #}

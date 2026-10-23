@@ -56,7 +56,9 @@ param(
     [string]$AdminUser = "admin",
     [string]$PythonExe,
     [string]$NssmPath,
-    # 0 = não cria/remove a tarefa dos mapas (scripts\despachos_notebooks.py).
+    # 0 = não cria/remove a tarefa dos mapas (scripts\despachos_notebooks.py); outro valor = cria.
+    # A periodicidade da leitura fica em Configurações > Conexões > Mapas de movimentação; a tarefa
+    # confere a agenda a cada -FontesIntervalMinutes. (Nome mantido por compatibilidade.)
     [int]$DespachosIntervalHours = 1,
     # Intervalo (minutos) em que as tarefas "SAMI - Absolute", "SAMI - EMC", "SAMI - Softwares",
     # "SAMI - Comprovantes" e "SAMI - Protheus" conferem se está na hora de atualizar (a
@@ -463,15 +465,19 @@ $recreateTasks = (-not $isUpdate) -or [bool]$credential
 
 Write-Step "Tarefas agendadas"
 $existingDesp = Get-ScheduledTask -TaskName $TaskDespachos -ErrorAction SilentlyContinue
-if ($DespachosIntervalHours -le 0) {
+# Versões anteriores rodavam os mapas de hora em hora fixo na tarefa (sem --agendado).
+$despOutdated = $existingDesp -and (
+    -not ($existingDesp.Actions | Where-Object { $_.Arguments -like "*--agendado*" }) -or
+    -not ($existingDesp.Triggers | Where-Object { $_.Repetition.Interval -and [System.Xml.XmlConvert]::ToTimeSpan($_.Repetition.Interval).TotalMinutes -eq $FontesIntervalMinutes }))
+if ($DespachosIntervalHours -le 0 -or $FontesIntervalMinutes -le 0) {
     if ($existingDesp) { Unregister-ScheduledTask -TaskName $TaskDespachos -Confirm:$false; Write-Info "'$TaskDespachos' removida." }
-} elseif ($recreateTasks -or -not $existingDesp -or $PSBoundParameters.ContainsKey("DespachosIntervalHours")) {
+} elseif ($recreateTasks -or -not $existingDesp -or $despOutdated -or $PSBoundParameters.ContainsKey("DespachosIntervalHours")) {
     if ($existingDesp -and -not $recreateTasks -and $existingDesp.Principal.UserId -notmatch "SYSTEM") {
-        # Recriar exigiria a senha da conta gravada na tarefa.
-        Write-Warn "para alterar '$TaskDespachos' (roda como $($existingDesp.Principal.UserId)), informe também -ServiceAccount."
+        # Recriar exigiria a senha da conta gravada na tarefa (a que sincroniza a pasta dos mapas).
+        Write-Warn "para atualizar '$TaskDespachos' (roda como $($existingDesp.Principal.UserId)), rode de novo com -ServiceAccount $($existingDesp.Principal.UserId)."
     } else {
-        $action = New-ScheduledTaskAction -Execute $VenvPythonW -Argument "`"$(Join-Path $InstallDir 'scripts\despachos_notebooks.py')`"" -WorkingDirectory $InstallDir
-        $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date.AddHours((Get-Date).Hour + 1)) -RepetitionInterval (New-TimeSpan -Hours $DespachosIntervalHours)
+        $action = New-ScheduledTaskAction -Execute $VenvPythonW -Argument "`"$(Join-Path $InstallDir 'scripts\despachos_notebooks.py')`" --agendado" -WorkingDirectory $InstallDir
+        $trigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(3)) -RepetitionInterval (New-TimeSpan -Minutes $FontesIntervalMinutes)
         Register-SamiTask $TaskDespachos $action $trigger
     }
 } else { Write-Info "'$TaskDespachos' mantida." }

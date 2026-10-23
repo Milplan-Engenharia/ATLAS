@@ -1,9 +1,10 @@
 import csv
 import io
+import os
 import re
 from datetime import datetime
 
-from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from sami.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
@@ -24,6 +25,7 @@ from sami.models import (
     ProtheusCredential,
     SoftwareRule,
     SoftwareRuleLog,
+    SyncState,
 )
 from sami.software_rules import LIST_LABELS, add_rule, clean_rule_name, normalize_name, remove_rule, rule_conflict
 from sami import protheus_api
@@ -113,8 +115,22 @@ def index():
         known_software=known_software,
         matches_by_rule=matches_by_rule,
         source_schedules=_source_schedule_items(),
+        mapas=_mapas_info(),
         **notificacoes_context(),
     )
+
+
+def _mapas_info() -> dict:
+    """Pasta dos mapas de movimentação (Envio à Obra) — SAMI_MAPAS_DIR / SAMI_MAPAS_DESDE do .env."""
+    pasta = current_app.config["MAPAS_DIR"]
+    state = SyncState.query.filter_by(source="despachos").first()
+    return {
+        "pasta": pasta,
+        "desde": current_app.config["MAPAS_DESDE"],
+        # Visto pela conta do serviço web; a tarefa pode rodar com outra conta (a que sincroniza a pasta).
+        "acessivel": os.path.isdir(pasta),
+        "itens": state.device_count if state else None,
+    }
 
 
 def _source_schedule_items() -> dict:
@@ -135,7 +151,7 @@ def _source_schedule_items() -> dict:
 # Aba de Configurações > Conexões de cada fonte (âncora do redirect depois de salvar).
 SOURCE_TABS = {"absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
                "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint",
-               "comprovantes": "#agenda-comprovantes"}
+               "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos"}
 
 
 @bp.route("/agenda/<source>", methods=["POST"])

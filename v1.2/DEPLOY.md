@@ -64,13 +64,13 @@ O instalador: copia o código para `C:\SAMI`; cria o venv e instala as dependên
 `-ImportInstance`); cria o usuário `admin` se o banco não tiver nenhum (pede a senha);
 registra o serviço `SAMI` no NSSM (início automático, reinício em caso de queda, log rotativo
 em `logs\servico.log`); concede "Fazer logon como serviço" à conta; restringe as permissões
-de `C:\SAMI`; cria a regra de firewall e as tarefas "SAMI - Despachos notebooks" (de hora em
-hora), "SAMI - Backup" (diário, 02:00, em `C:\SAMI\backups`, 30 cópias), "SAMI - Absolute",
+de `C:\SAMI`; cria a regra de firewall e as tarefas "SAMI - Backup" (diário, 02:00, em
+`C:\SAMI\backups`, 30 cópias), "SAMI - Despachos notebooks" (mapas do Envio à Obra), "SAMI - Absolute",
 "SAMI - EMC", "SAMI - Softwares", "SAMI - Comprovantes" e "SAMI - Solicitacoes" (conferem se está
 na hora de atualizar cada fonte — a cada 5 min, e a do formulário de desbloqueio a cada 1 min; a
 periodicidade de cada uma é configurada no SAMI, em Configurações > Conexões; padrão: inventário
-de softwares todo dia às 03:00, formulário de desbloqueio a cada 5 min, Absolute, EMC e
-comprovantes da EMC desligados) e "SAMI - E-mails" (a cada 5 min: envia os e-mails
+de softwares todo dia às 03:00, formulário de desbloqueio a cada 5 min, mapas de movimentação
+de hora em hora, Absolute, EMC e comprovantes da EMC desligados) e "SAMI - E-mails" (a cada 5 min: envia os e-mails
 automáticos que estiverem na hora — Configurações > Geral > Notificações); inicia o serviço e confere
 se `/login` responde.
 
@@ -84,7 +84,7 @@ Principais parâmetros (lista completa: `Get-Help .\installer\install.ps1 -Full`
 | `-MapasDir` | — | Pasta dos mapas do Módulo 5 (caminho UNC — passo 10) |
 | `-AllowFrom` | qualquer origem (perfil Domínio) | Sub-redes liberadas no firewall |
 | `-ImportInstance` | — | Pasta com `sami.db` e `secret.key` da instalação atual (passo 6A) |
-| `-DespachosIntervalHours` | `1` | Intervalo da tarefa dos mapas; `0` não cria |
+| `-DespachosIntervalHours` | `1` | `0` não cria a tarefa dos mapas; outro valor cria (a periodicidade fica em Configurações > Conexões > Mapas de movimentação) |
 | `-FontesIntervalMinutes` | `5` | Intervalo em que as tarefas do Absolute, da EMC, dos softwares e dos comprovantes da EMC conferem a agenda; `0` remove |
 | `-SolicitacoesIntervalMinutes` | `1` | De quanto em quanto tempo a tarefa do formulário de desbloqueio confere a agenda (a leitura em si segue Configurações > Conexões > SharePoint); `0` remove |
 | `-EmailsIntervalMinutes` | `5` | Intervalo da conferência dos e-mails automáticos; `0` remove |

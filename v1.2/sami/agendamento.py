@@ -234,6 +234,15 @@ SOURCES: dict[str, Source] = {
             help="Lê a caixa de e-mail e registra no Envio à Obra os desktops (\"COMPUTADOR\") dos comprovantes novos. "
             "Leve: só baixa os anexos dos e-mails que ainda não foram lidos.",
         ),
+        Source(
+            "despachos",
+            "Mapas de movimentação (Envio à Obra)",
+            "SAMI - Despachos notebooks",
+            15,
+            {"enabled": True, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 60},
+            help="Relê os mapas (.xls) da pasta sincronizada do SharePoint, atualiza antes a EMC e regera o CSV do "
+            "Power BI. Mesma leitura do botão \"Reimportar mapas\" do Envio à Obra.",
+        ),
     )
 }
 
