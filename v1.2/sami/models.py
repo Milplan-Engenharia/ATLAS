@@ -1001,3 +1001,173 @@ class SourceSchedule(ScheduleMixin, db.Model):
     last_finished_at = db.Column(db.DateTime, nullable=True)
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
+
+
+# ---------------------------------------------------------------------------------------
+# Microsoft > Movimentações de Licenças (licenças do Microsoft 365 + Widget de Licenças)
+# Regras em sami/m365.py; tela em blueprints/m365.py; API do widget em blueprints/m365_api.py.
+# ---------------------------------------------------------------------------------------
+
+
+class M365Config(db.Model):
+    """Acesso ao Microsoft 365 (Graph /subscribedSkus) e padrões do Widget de Licenças —
+    Configurações > Microsoft. Linha única (id=1).
+
+    Login de aplicativo do Entra ID (client credentials) com a permissão de aplicativo
+    Organization.Read.All: o mesmo aplicativo de Conexões > SharePoint ou um próprio (segredo
+    cifrado). Os widgets nunca falam com a Microsoft — leem do SAMI (sami/m365.py::ensure_fresh).
+    """
+
+    __tablename__ = "m365_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    use_sharepoint_app = db.Column(db.Boolean, nullable=False, default=False)
+    tenant_id = db.Column(db.String(64), nullable=True)
+    client_id = db.Column(db.String(64), nullable=True)
+    client_secret_encrypted = db.Column(db.Text, nullable=True)
+    secret_expires_at = db.Column(db.Date, nullable=True)
+    # Padrões do widget (cada analista ainda pode trocar a periodicidade no próprio widget).
+    widget_title = db.Column(db.String(120), nullable=False, default="Quantidade de Licenças em Uso")
+    widget_interval_minutes = db.Column(db.Integer, nullable=False, default=1)
+    alert_default = db.Column(db.Integer, nullable=False, default=0)
+    show_unmapped_negative = db.Column(db.Boolean, nullable=False, default=True)
+    last_checked_at = db.Column(db.DateTime, nullable=True)  # UTC: última leitura (com ou sem erro)
+    last_success_at = db.Column(db.DateTime, nullable=True)  # UTC: última leitura bem-sucedida
+    last_error = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.updated_at)
+
+
+class M365Sku(db.Model):
+    """Uma licença (SKU) do tenant: quantidade atual e como aparece no widget/módulo."""
+
+    __tablename__ = "m365_skus"
+
+    SHOW_ALWAYS = "sempre"
+    SHOW_NEGATIVE = "negativo"
+    SHOW_NEVER = "nunca"
+    SHOW_LABELS = {SHOW_ALWAYS: "Sempre", SHOW_NEGATIVE: "Só com saldo negativo", SHOW_NEVER: "Nunca"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    sku = db.Column(db.String(120), unique=True, nullable=False)  # skuPartNumber do Graph
+    display_name = db.Column(db.String(120), nullable=False, default="")
+    show = db.Column(db.String(10), nullable=False, default=SHOW_NEGATIVE)
+    alert = db.Column(db.Integer, nullable=True)  # destaca quando Disp. <= alert (None = padrão)
+    total = db.Column(db.Integer, nullable=True)  # prepaidUnits.enabled (None = nunca lida)
+    consumed = db.Column(db.Integer, nullable=True)
+    last_seen_at = db.Column(db.DateTime, nullable=True)  # UTC: última vez que veio do Graph
+
+    @property
+    def name(self) -> str:
+        return self.display_name or self.sku
+
+    @property
+    def available(self) -> int | None:
+        return None if self.total is None else self.total - (self.consumed or 0)
+
+
+class M365SkuHistory(db.Model):
+    """Quantidades de uma licença ao longo do tempo: uma linha a cada mudança (contratadas ou
+    em uso) — linha do tempo e variações mês a mês do módulo."""
+
+    __tablename__ = "m365_sku_history"
+
+    id = db.Column(db.Integer, primary_key=True)
+    sku = db.Column(db.String(120), nullable=False, index=True)
+    total = db.Column(db.Integer, nullable=False)
+    consumed = db.Column(db.Integer, nullable=False)
+    captured_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
+class M365Participant(db.Model):
+    """Papel de um usuário do SAMI no Widget de Licenças (Configurações > Microsoft).
+    Só quem tem algum papel entra no widget."""
+
+    __tablename__ = "m365_participants"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), unique=True, nullable=False)
+    is_requester = db.Column(db.Boolean, nullable=False, default=False)  # pede licenças
+    is_provisioner = db.Column(db.Boolean, nullable=False, default=False)  # provisiona/atende
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    user = db.relationship("User")
+
+
+class M365ApiToken(db.Model):
+    """Sessão de um widget (login com usuário e senha do SAMI). Só o hash do token fica no banco."""
+
+    __tablename__ = "m365_api_tokens"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    machine = db.Column(db.String(120), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    last_used_at = db.Column(db.DateTime, nullable=True)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+    revoked_by = db.Column(db.String(80), nullable=True)
+
+    user = db.relationship("User")
+
+
+class M365LicenseRequest(db.Model):
+    """Solicitação de licenças feita pelo widget (solicitante -> responsável pelo provisionamento)."""
+
+    __tablename__ = "m365_license_requests"
+
+    STATUS_PENDING = "pendente"
+    STATUS_DONE = "atendida"
+    STATUS_CANCELLED = "cancelada"
+    STATUS_LABELS = {STATUS_PENDING: "Pendente", STATUS_DONE: "Atendida", STATUS_CANCELLED: "Cancelada"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    sku = db.Column(db.String(120), nullable=False, index=True)
+    sku_name = db.Column(db.String(120), nullable=False)  # nome exibido no momento do pedido
+    quantity = db.Column(db.Integer, nullable=False)
+    reason = db.Column(db.Text, nullable=True)  # para quem / por quê
+    status = db.Column(db.String(10), nullable=False, default=STATUS_PENDING, index=True)
+    requested_by = db.Column(db.String(80), nullable=False)
+    requested_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    last_notified_at = db.Column(db.DateTime, nullable=True)  # criação ou último "Reenviar"
+    notify_count = db.Column(db.Integer, nullable=False, default=1)
+    # Total contratado da licença quando o pedido foi feito e quando foi atendido (conferência).
+    total_at_request = db.Column(db.Integer, nullable=True)
+    total_at_done = db.Column(db.Integer, nullable=True)
+    done_by = db.Column(db.String(80), nullable=True)
+    done_at = db.Column(db.DateTime, nullable=True)
+    done_note = db.Column(db.Text, nullable=True)
+    # Solicitante viu o "Atendida" no widget (some da lista dele).
+    acknowledged_at = db.Column(db.DateTime, nullable=True)
+    cancelled_by = db.Column(db.String(80), nullable=True)
+    cancelled_at = db.Column(db.DateTime, nullable=True)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+
+class M365RequestEvent(db.Model):
+    """Histórico das solicitações (criada, reenviada, atendida, cancelada). Os widgets
+    acompanham pelo id: o que é novo desde a última consulta vira notificação."""
+
+    __tablename__ = "m365_request_events"
+
+    CREATED = "criada"
+    RESENT = "reenviada"
+    DONE = "atendida"
+    CANCELLED = "cancelada"
+    LABELS = {CREATED: "Solicitada", RESENT: "Notificação reenviada", DONE: "Atendida", CANCELLED: "Cancelada"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    request_id = db.Column(db.Integer, db.ForeignKey("m365_license_requests.id"), nullable=False, index=True)
+    kind = db.Column(db.String(12), nullable=False)
+    performed_by = db.Column(db.String(80), nullable=False)
+    note = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    request = db.relationship("M365LicenseRequest")

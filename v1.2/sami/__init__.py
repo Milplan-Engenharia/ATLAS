@@ -38,6 +38,8 @@ def create_app(config_class=Config):
         contratados,
         dashboard,
         geral,
+        m365,
+        m365_api,
         modulo1,
         modulo4,
         modulo5,
@@ -58,6 +60,8 @@ def create_app(config_class=Config):
     app.register_blueprint(modulo5.bp)
     app.register_blueprint(modulo6.bp)
     app.register_blueprint(contratados.bp)
+    app.register_blueprint(m365.bp)
+    app.register_blueprint(m365_api.bp)
     app.register_blueprint(registro.bp)
     app.register_blueprint(usuarios.bp)
 

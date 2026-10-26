@@ -113,6 +113,20 @@ _CATEGORIES = (
         endpoint="modulo6.index",
         landing_id="modulo6",
     ),
+    # Microsoft 365: licenças do tenant e solicitações feitas pelo Widget de Licenças.
+    _category(
+        "microsoft",
+        "Microsoft",
+        "Licenças do Microsoft 365 e solicitações do Widget de Licenças.",
+        (
+            ToolModule(
+                "m365",
+                "Movimentações de Licenças",
+                "m365.index",
+                "Licenças contratadas e em uso ao longo do tempo e solicitações de licenças.",
+            ),
+        ),
+    ),
     _category("rede", "Rede", "Ferramentas de infraestrutura de rede."),
     _category("telefonia", "Telefonia", "Ferramentas de telefonia móvel."),
 )

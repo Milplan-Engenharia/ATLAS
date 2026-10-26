@@ -117,6 +117,7 @@ def index():
         source_schedules=_source_schedule_items(),
         mapas=_mapas_info(),
         **notificacoes_context(),
+        **m365_settings_context(),
     )
 
 
@@ -151,7 +152,8 @@ def _source_schedule_items() -> dict:
 # Aba de Configurações > Conexões de cada fonte (âncora do redirect depois de salvar).
 SOURCE_TABS = {"absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
                "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint",
-               "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos"}
+               "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos",
+               "m365": "#agenda-m365"}
 
 
 @bp.route("/agenda/<source>", methods=["POST"])
@@ -810,3 +812,8 @@ def delete_branch_mapping(mapping_id):
         db.session.commit()
         flash("Mapeamento de filial removido.", "success")
     return redirect(url_for("settings.index"))
+
+
+# Configurações > Microsoft (licenças do Microsoft 365 e Widget de Licenças): rotas no mesmo
+# blueprint (só administradores), em arquivo próprio.
+from sami.blueprints.settings_m365 import settings_context as m365_settings_context  # noqa: E402

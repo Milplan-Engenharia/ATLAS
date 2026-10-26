@@ -6,7 +6,7 @@ semanal, mensal ou — só nas fontes de dados — "a cada N minutos". As tarefa
 Windows rodam a cada poucos minutos e só executam quando está na hora:
 
 - fontes: cada tarefa ("SAMI - Absolute", "SAMI - EMC", "SAMI - Softwares",
-  "SAMI - Solicitacoes", "SAMI - Comprovantes", "SAMI - Protheus") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
+  "SAMI - Solicitacoes", "SAMI - Comprovantes", "SAMI - Protheus", "SAMI - Licencas M365") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
   trabalhar. Rodado à mão (sem `--agendado`), o script executa na hora, como sempre;
 - e-mails: "SAMI - E-mails" (scripts/enviar_emails.py -> notifications.run_scheduled).
 
@@ -233,6 +233,16 @@ SOURCES: dict[str, Source] = {
             {"enabled": False, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 30},
             help="Lê a caixa de e-mail e registra no Envio à Obra os desktops (\"COMPUTADOR\") dos comprovantes novos. "
             "Leve: só baixa os anexos dos e-mails que ainda não foram lidos.",
+        ),
+        Source(
+            "m365",
+            "Licenças do Microsoft 365",
+            "SAMI - Licencas M365",
+            15,
+            {"enabled": True, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 60},
+            help="Grava as quantidades contratadas/em uso para a linha do tempo de Microsoft > Movimentações de "
+            "Licenças. Os widgets abertos também leem (no máximo uma vez por minuto), então isto garante o histórico "
+            "mesmo com todos fechados.",
         ),
         Source(
             "despachos",

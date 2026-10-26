@@ -448,6 +448,44 @@ Controle das licenças de software contratadas e dos colaboradores que as utiliz
   Protheus; o vínculo com o colaborador será tratado à parte). O envio em si ainda não
   está ligado a nenhuma tela/tarefa.
 
+## Microsoft > Movimentações de Licenças (licenças M365 + Widget de Licenças)
+
+Licenças do Microsoft 365 ao longo do tempo e solicitações de licenças feitas pelo **Widget de
+Licenças** (cliente Windows com instalador próprio, código em `..\WidgetLicencas\`).
+Regras em `sami/m365.py`; tela em `sami/blueprints/m365.py` (URL `/microsoft/licencas/`); API do
+widget em `sami/blueprints/m365_api.py` (`/api/m365/...`); configurações em
+`sami/blueprints/settings_m365.py`.
+
+- **Fonte** — Microsoft Graph `GET /subscribedSkus` (a mesma do widget antigo):
+  `prepaidUnits.enabled` = contratadas, `consumedUnits` = em uso. Login de aplicativo do Entra ID
+  com permissão de **aplicativo** `Organization.Read.All` (o de Conexões > SharePoint ou um próprio),
+  em Configurações > Microsoft > **Licenças M365**.
+- **Dados** — `m365_skus` (quantidade atual + nome/exibição/alerta de cada licença) e
+  `m365_sku_history` (uma linha **a cada mudança** de contratadas ou em uso — linha do tempo e
+  variação mês a mês; aumentos e reduções). Licença que some do Graph vira 0 contratadas (só se a
+  resposta não vier vazia). O histórico começa na primeira leitura do SAMI.
+- **Leituras** — tarefa `SAMI - Licencas M365` (`scripts/sync_fontes.py m365 --agendado`, padrão a
+  cada 60 min), botão **Atualizar agora** da tela e os widgets abertos (`ensure_fresh`: no máximo
+  uma leitura do Graph por minuto, por mais widgets que haja).
+- **Tela** — indicadores (variação no mês +/−, contratadas das licenças "Sempre", solicitações
+  pendentes, tempo médio de atendimento em 90 dias, licenças sem folga), pendentes com
+  **Atendida**/**Cancelar**, situação atual (Δ no mês), linha do tempo (licenças, período,
+  contratadas/em uso/disponíveis, opção "variação desde o início do período"; filtros lembrados
+  por usuário em `user_preferences`), variação mês a mês, movimentações e histórico das
+  solicitações (CSV). Indicadores e seleção padrão usam as licenças com exibição "Sempre".
+- **Solicitações** — `m365_license_requests` + eventos em `m365_request_events` (criada,
+  reenviada, atendida, cancelada). O widget acompanha os eventos pelo id (`desde`): pedido novo e
+  reenvio viram aviso nos widgets dos **responsáveis**; atendimento/cancelamento, no do
+  **solicitante**, que dá "OK" para tirar da lista. Reenvio liberado a cada 5 min.
+- **Login do widget** — usuário e senha do SAMI (`POST /api/m365/login`), token devolvido guardado
+  com DPAPI na máquina; no banco só o hash (`m365_api_tokens`). Token sem uso por 30 dias expira;
+  sessões podem ser encerradas em Configurações > Microsoft > Widget de Licenças. Só usuários
+  ativos marcados como **solicitante** e/ou **responsável pelo provisionamento** (mesma tela,
+  `m365_participants`) entram. 5 senhas erradas em 5 min bloqueiam o login/IP por alguns minutos.
+- **Exibição no widget** — título, intervalo padrão, alerta padrão e, por licença, nome, exibir
+  (sempre / só com saldo negativo / nunca) e alerta: substituem o antigo `config.json` do widget
+  (que agora só tem `samiUrl`). Licenças novas do tenant entram como "Só com saldo negativo".
+
 ## Script: notebooks despachados (mapas de movimentação x EMC)
 
 Execução avulsa/agendada do mesmo sincronismo do Módulo 5, que também gera a tabela para o

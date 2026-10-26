@@ -42,6 +42,9 @@
                     {{ menu_item('tab-sharepoint', 'bi-microsoft', 'SharePoint') }}
                     {{ menu_item('tab-comprovantes', 'bi-envelope-paper', 'Comprovantes EMC') }}
                     {{ menu_item('tab-mapas', 'bi-file-earmark-spreadsheet', 'Mapas de movimentação') }}
+                    <div class="settings-menu-group"><i class="bi bi-microsoft"></i>Microsoft</div>
+                    {{ menu_item('tab-m365', 'bi-cloud-check', 'Licenças M365') }}
+                    {{ menu_item('tab-m365-widget', 'bi-window-stack', 'Widget de Licenças', m365_participant_count) }}
                 </div>
             </div>
         </div>
@@ -660,6 +663,16 @@
         {% include "_settings_email.html" %}
     </div>
 
+    {# ---------------- Microsoft (licenças M365 e Widget de Licenças) ---------------- #}
+    <div class="tab-pane fade" id="tab-m365" role="tabpanel">
+        {{ pane_title('Microsoft', 'Licenças M365') }}
+        {% with part = 'conexao' %}{% include "_settings_m365.html" %}{% endwith %}
+    </div>
+    <div class="tab-pane fade" id="tab-m365-widget" role="tabpanel">
+        {{ pane_title('Microsoft', 'Widget de Licenças') }}
+        {% with part = 'widget' %}{% include "_settings_m365.html" %}{% endwith %}
+    </div>
+
     {# ---------------- Notificações (e-mails automáticos) ---------------- #}
     <div class="tab-pane fade show active" id="tab-notificacoes" role="tabpanel">
         {{ pane_title('Geral', 'Notificações') }}
@@ -717,6 +730,12 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         select.addEventListener("change", update);
         update();
+    });
+    // Microsoft: campos do aplicativo próprio só quando ele é escolhido.
+    document.querySelectorAll("[data-m365-app]").forEach(function (radio) {
+        radio.addEventListener("change", function () {
+            document.getElementById("m365_own_app").classList.toggle("d-none", radio.value !== "proprio" || !radio.checked);
+        });
     });
     // Comprovantes EMC: campos do aplicativo próprio só quando ele é escolhido.
     document.querySelectorAll("[data-cr-app]").forEach(function (radio) {

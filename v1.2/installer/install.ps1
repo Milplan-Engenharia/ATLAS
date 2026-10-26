@@ -61,8 +61,8 @@ param(
     # confere a agenda a cada -FontesIntervalMinutes. (Nome mantido por compatibilidade.)
     [int]$DespachosIntervalHours = 1,
     # Intervalo (minutos) em que as tarefas "SAMI - Absolute", "SAMI - EMC", "SAMI - Softwares",
-    # "SAMI - Comprovantes" e "SAMI - Protheus" conferem se está na hora de atualizar (a
-    # periodicidade em si fica em Configurações > Conexões). 0 remove as cinco tarefas.
+    # "SAMI - Comprovantes", "SAMI - Protheus" e "SAMI - Licencas M365" conferem se está na hora de
+    # atualizar (a periodicidade em si fica em Configurações). 0 remove as seis tarefas.
     [int]$FontesIntervalMinutes = 5,
     # Intervalo (minutos) da conferência do formulário de desbloqueio (scripts\processar_solicitacoes.py).
     # 1 = a leitura pode ser configurada a cada 1 min no SAMI. 0 remove a tarefa. Função e
@@ -90,6 +90,7 @@ $TaskSoftwares = "SAMI - Softwares"
 $TaskSolicitacoes = "SAMI - Solicitacoes"
 $TaskComprovantes = "SAMI - Comprovantes"
 $TaskProtheus = "SAMI - Protheus"
+$TaskM365 = "SAMI - Licencas M365"
 $TaskEmails = "SAMI - E-mails"
 $FirewallRule = "SAMI-HTTP"
 $VirtualAccount = "NT SERVICE\$ServiceName"
@@ -509,6 +510,7 @@ Set-SourceTask $TaskEmc "`"$scriptsDir\sync_fontes.py`" emc --agendado" $FontesI
 Set-SourceTask $TaskSoftwares "`"$scriptsDir\sync_softwares.py`" --agendado" $FontesIntervalMinutes $fontesGiven 4
 Set-SourceTask $TaskComprovantes "`"$scriptsDir\sync_fontes.py`" comprovantes --agendado" $FontesIntervalMinutes $fontesGiven 3
 Set-SourceTask $TaskProtheus "`"$scriptsDir\sync_fontes.py`" protheus --agendado" $FontesIntervalMinutes $fontesGiven 4
+Set-SourceTask $TaskM365 "`"$scriptsDir\sync_fontes.py`" m365 --agendado" $FontesIntervalMinutes $fontesGiven 3
 Set-SourceTask $TaskSolicitacoes "`"$scriptsDir\processar_solicitacoes.py`" --agendado" $SolicitacoesIntervalMinutes `
     $PSBoundParameters.ContainsKey("SolicitacoesIntervalMinutes") 2
 

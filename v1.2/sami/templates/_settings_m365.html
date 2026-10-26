@@ -1,0 +1,194 @@
+{# Configurações > Microsoft (rotas em blueprints/settings_m365.py). Incluído duas vezes por
+   settings.html: part='conexao' (Licenças M365) e part='widget' (Widget de Licenças). #}
+{% set cfg = m365_config %}
+{% if part == 'conexao' %}
+<p class="small text-secondary" id="m365">
+    O SAMI lê as licenças do tenant no Microsoft Graph (<code>/subscribedSkus</code>, a mesma fonte do Widget de Licenças) com um
+    aplicativo do Microsoft Entra ID e guarda as quantidades a cada mudança — base da linha do tempo de
+    <a href="{{ url_for('m365.index') }}">Microsoft &gt; Movimentações de Licenças</a>. Os widgets dos analistas leem do SAMI, não da Microsoft.
+</p>
+<div class="card card-primary card-outline">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Login (aplicativo do Microsoft Entra ID)</h3>
+        <div class="card-tools">
+            {% if m365_ready %}<span class="badge text-bg-success"><i class="bi bi-check-lg me-1"></i>Configurado</span>
+                <span class="small text-secondary ms-1">por {{ cfg.updated_by or '—' }} em {{ cfg.updated_at|brt or '—' }}</span>
+            {% else %}<span class="badge text-bg-secondary">Não configurado</span>{% endif %}
+        </div>
+    </div>
+    <form method="post" action="{{ url_for('settings.save_m365') }}">
+        <div class="card-body">
+            <p class="small mb-3">Permissão necessária: Microsoft Graph &gt; <strong>Aplicativo</strong> &gt; <code>Organization.Read.All</code>,
+                com consentimento do administrador (somente leitura).</p>
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="app" id="m365_app_sp" value="sharepoint"
+                       {{ 'checked' if cfg.use_sharepoint_app }} data-m365-app>
+                <label class="form-check-label" for="m365_app_sp">Usar o mesmo aplicativo de Conexões &gt; SharePoint
+                    {% if not m365_sp_configured %}<span class="text-danger small">(ainda não configurado)</span>{% endif %}</label>
+            </div>
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="radio" name="app" id="m365_app_own" value="proprio"
+                       {{ 'checked' if not cfg.use_sharepoint_app }} data-m365-app>
+                <label class="form-check-label" for="m365_app_own">Usar outro aplicativo</label>
+            </div>
+            <div class="row g-3 {{ 'd-none' if cfg.use_sharepoint_app }}" id="m365_own_app">
+                <div class="col-md-6">
+                    <label for="m365_tenant" class="form-label">ID do locatário (tenant)</label>
+                    <input type="text" class="form-control" id="m365_tenant" name="tenant_id" value="{{ cfg.tenant_id or '' }}">
+                </div>
+                <div class="col-md-6">
+                    <label for="m365_client" class="form-label">ID do aplicativo (client)</label>
+                    <input type="text" class="form-control" id="m365_client" name="client_id" value="{{ cfg.client_id or '' }}">
+                </div>
+                <div class="col-md-6">
+                    <label for="m365_secret" class="form-label">Segredo (client secret)</label>
+                    <input type="password" class="form-control" id="m365_secret" name="client_secret" autocomplete="new-password"
+                           placeholder="{{ keep_placeholder if cfg.client_secret_encrypted else '' }}">
+                </div>
+                <div class="col-md-6">
+                    <label for="m365_expires" class="form-label">Validade do segredo <span class="text-secondary small">(informativa)</span></label>
+                    <input type="date" class="form-control" id="m365_expires" name="secret_expires_at"
+                           value="{{ cfg.secret_expires_at.isoformat() if cfg.secret_expires_at else '' }}">
+                </div>
+            </div>
+        </div>
+        <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar e ler licenças</button>
+            {% if m365_ready %}
+                <button type="submit" form="test-m365" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+            {% endif %}
+            {% if cfg.last_checked_at %}
+                <span class="small text-secondary ms-auto">
+                    Última leitura: {{ cfg.last_checked_at|brt }}
+                    {% if cfg.last_error %}<span class="text-danger"> — erro: {{ cfg.last_error }}</span>{% endif %}
+                </span>
+            {% endif %}
+        </div>
+    </form>
+    {% if m365_ready %}<form method="post" action="{{ url_for('settings.test_m365') }}" id="test-m365"></form>{% endif %}
+</div>
+{{ source_schedule_card(source_schedules['m365']) }}
+
+{% else %}
+<p class="small text-secondary" id="m365-widget">
+    O Widget de Licenças (instalador próprio, na bandeja do Windows) entra com o usuário e a senha do SAMI. Só os usuários
+    marcados abaixo conseguem entrar: <strong>solicitantes</strong> pedem licenças pelo widget; <strong>responsáveis</strong>
+    pelo provisionamento são avisados no widget deles e confirmam o atendimento.
+</p>
+
+<div class="card card-primary card-outline">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-people me-1"></i>Usuários do widget</h3>
+        <div class="card-tools small text-secondary">{{ m365_participant_count }} habilitado(s)</div>
+    </div>
+    <form method="post" action="{{ url_for('settings.save_m365_users') }}">
+        <div class="card-body p-0 table-scroll" style="max-height:28rem;">
+            <table class="table table-sm table-hover align-middle mb-0 table-sami">
+                <thead class="table-light">
+                    <tr><th class="ps-3">Usuário do SAMI</th><th class="text-center">Solicitante</th><th class="text-center">Responsável pelo provisionamento</th></tr>
+                </thead>
+                <tbody>
+                {% for u in m365_users %}
+                    {% set p = m365_participants.get(u.id) %}
+                    <tr>
+                        <td class="ps-3">{{ u.full_name or u.username }} <span class="small text-secondary">({{ u.username }})</span></td>
+                        <td class="text-center"><input class="form-check-input" type="checkbox" name="requester" value="{{ u.id }}"
+                               aria-label="{{ u.username }} é solicitante" {{ 'checked' if p and p.is_requester }}></td>
+                        <td class="text-center"><input class="form-check-input" type="checkbox" name="provisioner" value="{{ u.id }}"
+                               aria-label="{{ u.username }} é responsável" {{ 'checked' if p and p.is_provisioner }}></td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="card-footer"><button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar usuários</button></div>
+    </form>
+</div>
+
+<div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-window me-1"></i>Exibição no widget</h3></div>
+    <form method="post" action="{{ url_for('settings.save_m365_widget') }}">
+        <div class="card-body">
+            <div class="row g-3 mb-3">
+                <div class="col-md-5">
+                    <label for="m365_title" class="form-label">Título do card</label>
+                    <input type="text" class="form-control" id="m365_title" name="widget_title" maxlength="120" value="{{ cfg.widget_title }}">
+                </div>
+                <div class="col-md-3">
+                    <label for="m365_interval" class="form-label">Atualizar a cada (padrão)</label>
+                    <div class="input-group">
+                        <input type="number" class="form-control" id="m365_interval" name="widget_interval_minutes" min="1" max="60" value="{{ cfg.widget_interval_minutes }}">
+                        <span class="input-group-text">min</span>
+                    </div>
+                    <div class="form-text">Cada analista pode trocar no próprio widget.</div>
+                </div>
+                <div class="col-md-4">
+                    <label for="m365_alert" class="form-label">Alerta quando Disp. ≤</label>
+                    <input type="number" class="form-control" id="m365_alert" name="alert_default" min="0" value="{{ cfg.alert_default }}">
+                    <div class="form-text">Padrão; cada licença pode ter o seu abaixo. 0 = só quando esgota.</div>
+                </div>
+                <div class="col-12">
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="m365_unmapped" name="show_unmapped_negative" value="1"
+                               {{ 'checked' if cfg.show_unmapped_negative }}>
+                        <label class="form-check-label" for="m365_unmapped">Mostrar licenças sem nome quando ficarem com saldo negativo</label>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="card-body p-0 table-scroll border-top" style="max-height:32rem;">
+            <table class="table table-sm align-middle mb-0 table-sami">
+                <thead class="table-light">
+                    <tr><th class="ps-3">Licença (SKU)</th><th>Nome exibido</th><th>Exibir no widget</th><th style="width:7rem;">Alerta Disp. ≤</th>
+                        <th class="text-end pe-3">Contratadas / em uso</th></tr>
+                </thead>
+                <tbody>
+                {% for s in m365_skus %}
+                    <tr>
+                        <td class="ps-3 small font-monospace text-break">{{ s.sku }}</td>
+                        <td><input type="text" class="form-control form-control-sm" name="sku_{{ s.id }}_name" value="{{ s.display_name }}" maxlength="120"
+                                   aria-label="Nome de {{ s.sku }}" placeholder="(sem nome)"></td>
+                        <td><select class="form-select form-select-sm" name="sku_{{ s.id }}_show" aria-label="Exibir {{ s.sku }}">
+                            {% for key, label in m365_show_labels.items() %}<option value="{{ key }}" {{ 'selected' if s.show == key }}>{{ label }}</option>{% endfor %}
+                        </select></td>
+                        <td><input type="number" class="form-control form-control-sm" name="sku_{{ s.id }}_alert" value="{{ s.alert if s.alert is not none else '' }}"
+                                   aria-label="Alerta de {{ s.sku }}" placeholder="padrão"></td>
+                        <td class="text-end pe-3 small">{% if s.total is none %}<span class="text-secondary">não lida</span>{% else %}{{ s.total }} / {{ s.consumed }}{% endif %}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="card-footer small text-secondary d-flex flex-wrap gap-2 align-items-center">
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar exibição</button>
+            <span>"Sempre" = aparece no widget, nos indicadores e é a seleção padrão da linha do tempo. Licenças novas do tenant entram como "Só com saldo negativo".</span>
+        </div>
+    </form>
+</div>
+
+<div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-pc-display me-1"></i>Sessões de widget abertas</h3></div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-sm table-hover align-middle mb-0 table-sami">
+            <thead class="table-light"><tr><th class="ps-3">Usuário</th><th>Máquina</th><th>Entrou em</th><th>Último acesso</th><th class="text-end pe-3"></th></tr></thead>
+            <tbody>
+            {% for t in m365_sessions %}
+                <tr>
+                    <td class="ps-3">{{ t.user.full_name or t.user.username }}</td>
+                    <td>{{ t.machine or '—' }}</td>
+                    <td class="small">{{ t.created_at|brt }}</td>
+                    <td class="small">{{ t.last_used_at|brt or '—' }}</td>
+                    <td class="text-end pe-3">
+                        <form method="post" action="{{ url_for('settings.revoke_m365_session', token_id=t.id) }}">
+                            <button type="submit" class="btn btn-outline-danger btn-sm">Encerrar</button>
+                        </form>
+                    </td>
+                </tr>
+            {% else %}
+                <tr><td colspan="5" class="text-center text-secondary py-3">Nenhum widget conectado.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
