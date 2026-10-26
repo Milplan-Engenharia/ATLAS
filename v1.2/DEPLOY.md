@@ -384,6 +384,15 @@ do próprio SAMI. Só quem tem o checkbox **Administrador** marcado acessa Usuá
 Configurações. Para criar (ou recuperar) um administrador pela linha de comando, acrescentar
 `--admin` ao comando acima.
 
+Para **trocar o login** de alguém (mantendo o histórico no nome novo), parar o serviço e rodar:
+
+```powershell
+sc.exe stop SAMI
+cd C:\SAMI
+.\venv\Scripts\python -m flask --app run.py rename-user login.antigo login.novo
+sc.exe start SAMI
+```
+
 ## 16. Backup
 
 Arquivos que precisam de backup: `instance\sami.db`, `instance\secret.key` e `.env`.

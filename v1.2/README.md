@@ -575,6 +575,11 @@ usam normalmente Início, Ferramentas e Registro.
 - Recuperação (nenhum administrador consegue entrar):
   `venv\Scripts\python -m flask --app run.py create-user <login> --admin`
   (cria ou redefine a senha e marca como administrador ativo).
+- Trocar o login (a tela não permite, porque o login fica gravado como texto em todas as
+  colunas "quem fez" — `*_by`): com o serviço parado,
+  `venv\Scripts\python -m flask --app run.py rename-user <login-atual> <login-novo>`.
+  Mostra quantos registros de cada tabela serão atualizados, pede confirmação e troca o
+  login no cadastro e no histórico numa única transação (a senha não muda).
 
 ## Login e sessão
 

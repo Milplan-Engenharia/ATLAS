@@ -118,3 +118,65 @@ def register_cli(app: Flask):
                 user.active = True
                 click.echo(f"'{username}' marcado como administrador.")
             db.session.commit()
+
+    @app.cli.command("rename-user")
+    @click.argument("old_username")
+    @click.argument("new_username")
+    @click.option("--yes", is_flag=True, help="Não pede confirmação.")
+    def rename_user(old_username, new_username, yes):
+        """Renomeia o login de um usuário, inclusive no histórico.
+
+        O login é gravado como texto em todas as colunas "quem fez" (*_by: performed_by,
+        updated_by, decided_by, triggered_by...), por isso a tela Usuários não permite
+        alterá-lo. Este comando troca o login no cadastro e em todas essas colunas, numa
+        única transação. Rodar com o serviço do SAMI parado.
+        """
+        from sami.blueprints.usuarios import USERNAME_RE
+        from sami.models import User
+
+        # submitted_by é o e-mail/nome de quem enviou o formulário no SharePoint, não um login do SAMI.
+        skip_columns = {"submitted_by"}
+
+        with app.app_context():
+            user = User.query.filter_by(username=old_username).first()
+            if user is None:
+                raise click.ClickException(f"Usuário '{old_username}' não encontrado.")
+            if not USERNAME_RE.match(new_username):
+                raise click.ClickException(
+                    "Login inválido: use de 3 a 80 caracteres entre letras, números, ponto, hífen e sublinhado."
+                )
+            if User.query.filter(db.func.lower(User.username) == new_username.lower(), User.id != user.id).first():
+                raise click.ClickException(f"Já existe um usuário com o login '{new_username}'.")
+
+            columns = [
+                (table, column)
+                for table in db.metadata.sorted_tables
+                for column in table.columns
+                if column.name.endswith("_by") and column.name not in skip_columns
+            ]
+            counts = {}
+            for table, column in columns:
+                n = db.session.execute(
+                    db.select(db.func.count()).select_from(table).where(column == old_username)
+                ).scalar()
+                if n:
+                    counts[f"{table.name}.{column.name}"] = n
+
+            click.echo(f"Renomear '{old_username}' -> '{new_username}' ({user.full_name or 'sem nome'}).")
+            click.echo("Registros de histórico a atualizar:")
+            for name, n in counts.items():
+                click.echo(f"  {name}: {n}")
+            if not counts:
+                click.echo("  (nenhum)")
+            if not yes:
+                click.confirm("Confirmar?", abort=True)
+
+            try:
+                user.username = new_username
+                for table, column in columns:
+                    db.session.execute(table.update().where(column == old_username).values({column.name: new_username}))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+                raise
+            click.echo(f"Login renomeado para '{new_username}'. A senha continua a mesma.")
