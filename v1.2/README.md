@@ -464,6 +464,13 @@ widget em `sami/blueprints/m365_api.py` (`/api/m365/...`); configurações em
   `m365_sku_history` (uma linha **a cada mudança** de contratadas ou em uso — linha do tempo e
   variação mês a mês; aumentos e reduções). Licença que some do Graph vira 0 contratadas (só se a
   resposta não vier vazia). O histórico começa na primeira leitura do SAMI.
+- **Histórico anterior** — `sami/data/m365_historico_licencas.csv`: alterações do registro
+  "Alterações de Licenças" de 27/08 a 26/10/2026 (sem as que deram erro), por assinatura (de → para).
+  A primeira leitura do Graph importa sozinha (linhas com `origin = 'importado'` e `changed_by`):
+  a licença de cada assinatura vem de `subscriptionIds` do Graph (ou da coluna sku) e a soma é
+  ancorada na primeira leitura (assinaturas fora do registro entram como constantes). Só vale para
+  "contratadas" — "em uso"/"disponíveis" começam na coleta. Para refazer (com o serviço parado):
+  `venv\Scripts\python -m flask --app run.py m365-importar-historico [arquivo.csv]`.
 - **Leituras** — tarefa `SAMI - Licencas M365` (`scripts/sync_fontes.py m365 --agendado`, padrão a
   cada 60 min), botão **Atualizar agora** da tela e os widgets abertos (`ensure_fresh`: no máximo
   uma leitura do Graph por minuto, por mais widgets que haja).

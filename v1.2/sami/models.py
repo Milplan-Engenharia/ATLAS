@@ -1080,6 +1080,12 @@ class M365SkuHistory(db.Model):
     total = db.Column(db.Integer, nullable=False)
     consumed = db.Column(db.Integer, nullable=False)
     captured_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    # None = leitura do Graph. "importado" = registro anterior à coleta (m365.import_history):
+    # só a quantidade contratada vale, `consumed` fica 0 e é ignorado.
+    origin = db.Column(db.String(20))
+    changed_by = db.Column(db.String(120))  # nome de quem fez a alteração (só nos importados)
+
+    ORIGIN_IMPORTED = "importado"
 
 
 class M365Participant(db.Model):

@@ -207,7 +207,7 @@
             </div>
             <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-funnel me-1"></i>Aplicar</button>
             <a href="{{ url_for('m365.index', limpar=1) }}#linha-do-tempo" class="btn btn-link btn-sm">Padrão</a>
-            {% if collection_start %}<span class="small text-secondary ms-auto">Histórico desde {{ collection_start|brt('%d/%m/%Y') }} (início da coleta pelo SAMI)</span>{% endif %}
+            {% if collection_start %}<span class="small text-secondary ms-auto">Histórico desde {{ collection_start|brt('%d/%m/%Y') }} (início do registro)</span>{% endif %}
         </div>
         {% if too_many %}<div class="small text-warning-emphasis mt-2">O gráfico mostra no máximo {{ max_series }} licenças; as demais selecionadas aparecem só nas tabelas abaixo.</div>{% endif %}
     </form>
@@ -280,13 +280,14 @@
     </div>
     <div class="card-body p-0 table-scroll">
         <table class="table table-sm table-hover align-middle mb-0 table-sami">
-            <thead class="table-light"><tr><th class="ps-3">Quando</th><th>Licença</th><th class="text-end">De</th><th class="text-end">Para</th><th class="text-end pe-3">Variação</th></tr></thead>
+            <thead class="table-light"><tr><th class="ps-3">Quando</th><th>Licença</th><th class="text-end">De</th><th class="text-end">Para</th><th class="text-end">Variação</th><th class="pe-3">Por</th></tr></thead>
             <tbody>
             {% for m in moves %}
                 <tr><td class="ps-3 small text-nowrap">{{ m.at|brt }}</td><td>{{ m.name }}</td><td class="text-end">{{ m.before }}</td>
-                    <td class="text-end">{{ m.after }}</td><td class="text-end pe-3">{{ signed(m.delta) }}</td></tr>
+                    <td class="text-end">{{ m.after }}</td><td class="text-end">{{ signed(m.delta) }}</td>
+                    <td class="pe-3 small text-secondary">{{ m.by or '' }}</td></tr>
             {% else %}
-                <tr><td colspan="5" class="text-center text-secondary py-3">Nenhuma mudança na quantidade contratada no período.</td></tr>
+                <tr><td colspan="6" class="text-center text-secondary py-3">Nenhuma mudança na quantidade contratada no período.</td></tr>
             {% endfor %}
             </tbody>
         </table>

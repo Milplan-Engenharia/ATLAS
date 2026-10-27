@@ -16,10 +16,13 @@ Solicitações: o solicitante pede pelo widget, os responsáveis pelo provisiona
 avisados nos widgets deles (eventos em `m365_request_events`), confirmam o atendimento e o
 solicitante vê o "Atendida". Papéis em Configurações > Microsoft (`m365_participants`).
 """
+import csv
+import logging
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from sami.extensions import db
 from sami.models import (
@@ -60,7 +63,12 @@ DEFAULT_SKUS = [
     ("PROJECT_PLAN3_DEPT", "Project Plan 3 (Depto.)", M365Sku.SHOW_NEVER),
 ]
 
+# Alterações de licenças feitas antes de o SAMI coletar (registro "Alterações de Licenças",
+# 27/08 a 26/10/2026, sem as que deram erro): importadas uma vez, na primeira leitura do Graph.
+HISTORY_SEED = Path(__file__).parent / "data" / "m365_historico_licencas.csv"
+
 _refresh_lock = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 class M365Error(Exception):
@@ -76,7 +84,7 @@ class LicensesClient(SharePointClient):
     )
 
     def subscribed_skus(self) -> list[dict]:
-        """[{"sku", "total", "consumed"}] de todas as licenças do tenant."""
+        """[{"sku", "total", "consumed", "subscriptions"}] de todas as licenças do tenant."""
         result = []
         url = "/subscribedSkus"
         for _ in range(20):
@@ -90,6 +98,7 @@ class LicensesClient(SharePointClient):
                     "sku": sku,
                     "total": int(prepaid.get("enabled") or 0),
                     "consumed": int(item.get("consumedUnits") or 0),
+                    "subscriptions": [str(i).lower() for i in item.get("subscriptionIds") or []],
                 })
             url = body.get("@odata.nextLink")
             if not url:
@@ -209,7 +218,86 @@ def refresh() -> RefreshResult:
     state.last_synced_at = now
     state.device_count = len(seen)
     db.session.commit()
+    if not imported_history_exists() and HISTORY_SEED.exists():
+        try:
+            log.info(import_history(HISTORY_SEED, items))
+        except Exception:  # o histórico antigo não pode impedir a leitura atual
+            db.session.rollback()
+            log.exception("Falha ao importar o histórico de licenças de %s", HISTORY_SEED)
     return result
+
+
+def imported_history_exists() -> bool:
+    return M365SkuHistory.query.filter_by(origin=M365SkuHistory.ORIGIN_IMPORTED).first() is not None
+
+
+def import_history(path: Path, items: list[dict] | None = None) -> str:
+    """Grava na linha do tempo as alterações anteriores ao início da coleta. Faz commit.
+
+    O CSV (data em Brasília, usuario, licenca, sku, assinatura, de, para) traz a quantidade de
+    cada assinatura antes e depois de cada alteração; uma licença pode ter várias assinaturas.
+    A quantidade da licença em cada momento = soma das assinaturas do registro + o restante
+    (assinaturas sem alteração no período), calculado para bater com a primeira leitura do
+    Graph. Por isso precisa de uma leitura antes, e alterações posteriores a ela são ignoradas
+    (já estão na coleta). A licença de cada assinatura vem do Graph (`items`) quando ele a
+    informa; senão, da coluna sku. Substitui o que tiver sido importado antes.
+    """
+    sku_by_subscription = {sub: item["sku"] for item in items or [] for sub in item.get("subscriptions", [])}
+    known = {s.sku.lower(): s.sku for s in M365Sku.query.all()}
+    events = defaultdict(list)  # sku -> [(quando UTC, assinatura, de, para, quem)]
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        for line in csv.DictReader(f):
+            subscription = line["assinatura"].strip().lower()
+            sku = sku_by_subscription.get(subscription) or line["sku"].strip()
+            when = brasilia_to_utc(datetime.strptime(line["data"].strip(), "%d/%m/%Y %H:%M"))
+            events[known.get(sku.lower(), sku)].append(
+                (when, subscription, int(line["de"]), int(line["para"]), line["usuario"].strip())
+            )
+    if not events:
+        return "Nenhuma alteração no arquivo."
+    start = min(e[0] for evs in events.values() for e in evs) - timedelta(minutes=1)
+
+    M365SkuHistory.query.filter_by(origin=M365SkuHistory.ORIGIN_IMPORTED).delete()
+    report = []
+    for sku, evs in sorted(events.items()):
+        evs.sort(key=lambda e: e[0])
+        anchor = (
+            M365SkuHistory.query.filter(M365SkuHistory.sku == sku, M365SkuHistory.origin.is_(None))
+            .order_by(M365SkuHistory.captured_at.asc(), M365SkuHistory.id.asc())
+            .first()
+        )
+        if anchor is None:
+            report.append(f"{sku}: sem leitura do Graph para ancorar, não importada")
+            continue
+
+        def logged_total(when):
+            # Quantidade vigente de cada assinatura do registro: o "para" da última alteração até
+            # `when` ou, antes da primeira, o "de" dela.
+            value = {}
+            for at, sub, before, after, _ in evs:
+                if at <= when:
+                    value[sub] = after
+                else:
+                    value.setdefault(sub, before)
+            return sum(value.values())
+
+        rest = anchor.total - logged_total(anchor.captured_at)
+        previous = logged_total(start) + rest
+        db.session.add(M365SkuHistory(sku=sku, total=previous, consumed=0, captured_at=start,
+                                      origin=M365SkuHistory.ORIGIN_IMPORTED))
+        count = 0
+        for at, _, _, _, who in evs:
+            if at >= anchor.captured_at:
+                break
+            total = logged_total(at) + rest
+            if total != previous:
+                db.session.add(M365SkuHistory(sku=sku, total=total, consumed=0, captured_at=at,
+                                              origin=M365SkuHistory.ORIGIN_IMPORTED, changed_by=who))
+                count += 1
+                previous = total
+        report.append(f"{sku}: {count} alteração(ões)")
+    db.session.commit()
+    return "Histórico de licenças importado — " + "; ".join(report) + "."
 
 
 def ensure_fresh(max_age_seconds: int = MIN_REFRESH_SECONDS) -> None:
@@ -493,6 +581,9 @@ def timeline(skus: list[M365Sku], start_local: datetime, end_local: datetime, me
     series = []
     for sku in skus:
         hist = history.get(sku.sku, [])
+        if metric != "total":
+            # Registros importados só têm a quantidade contratada.
+            hist = [r for r in hist if r.origin is None]
         points = []
 
         def value(row):
@@ -526,6 +617,7 @@ def movements(skus: list[str], start_utc: datetime, end_utc: datetime, limit: in
                 result.append({
                     "at": row.captured_at, "sku": sku, "name": names.get(sku, sku),
                     "before": previous, "after": row.total, "delta": row.total - previous,
+                    "by": row.changed_by,
                 })
             previous = row.total
     result.sort(key=lambda m: m["at"], reverse=True)

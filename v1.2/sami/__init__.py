@@ -184,3 +184,26 @@ def register_cli(app: Flask):
                 db.session.rollback()
                 raise
             click.echo(f"Login renomeado para '{new_username}'. A senha continua a mesma.")
+
+    @app.cli.command("m365-importar-historico")
+    @click.argument("arquivo", required=False, type=click.Path(exists=True, dir_okay=False))
+    def m365_import_history(arquivo):
+        """Refaz a importação do histórico de licenças anterior à coleta (linha do tempo de
+        Microsoft > Movimentações de Licenças). Sem ARQUIVO, usa sami/data/m365_historico_licencas.csv.
+        Normalmente não é preciso: a primeira leitura do Graph importa sozinha."""
+        from sami import m365
+        from sami.models import M365SkuHistory
+
+        with app.app_context():
+            if not M365SkuHistory.query.filter(M365SkuHistory.origin.is_(None)).first():
+                result = m365.refresh()
+                if result.error:
+                    raise click.ClickException(f"Sem leitura do Microsoft 365 para ancorar o histórico: {result.error}")
+            items = None
+            client = m365.client_for(m365.get_config())
+            if client is not None:
+                try:
+                    items = client.subscribed_skus()
+                except Exception as exc:
+                    click.echo(f"Graph indisponível ({exc}); licenças pela coluna sku do arquivo.")
+            click.echo(m365.import_history(arquivo or m365.HISTORY_SEED, items))
