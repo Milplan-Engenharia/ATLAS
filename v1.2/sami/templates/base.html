@@ -20,7 +20,8 @@
 {% set module_icons = {'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
                        'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
                        'modulo6': 'bi-app-indicator', 'contratados': 'bi-key',
-                       'm365': 'bi-arrow-left-right'} %}
+                       'm365': 'bi-arrow-left-right', 'faturamento': 'bi-receipt',
+                       'geral': 'bi-grid', 'telefonia_faturamento': 'bi-receipt'} %}
 {% set current_blueprint = request.blueprint or '' %}
 
 {% from "_ui.html" import flash_messages %}
@@ -46,6 +47,12 @@
             </ul>
 
             <ul class="navbar-nav ms-auto">
+                {% if sami_test_mode %}
+                <li class="nav-item d-flex align-items-center me-2">
+                    <span class="badge text-bg-warning" title="SAMI_MODO_TESTE: sem atualizações automáticas e sem bloqueio/desbloqueio de máquinas">
+                        <i class="bi bi-cone-striped me-1"></i>Modo de teste</span>
+                </li>
+                {% endif %}
                 <li class="nav-item">
                     <a class="nav-link" href="#" data-lte-toggle="fullscreen" aria-label="Tela cheia">
                         <i data-lte-icon="maximize" class="bi bi-arrows-fullscreen"></i>
@@ -107,10 +114,8 @@
                     {% for category in tool_categories %}
                         {% set open = category.contains(current_blueprint) %}
                         <li class="nav-item {{ 'menu-open' if open }}">
-                            {# Categoria com tela própria (Dispositivos, Softwares): o clique abre a tela
-                               (e o submenu, quando a categoria tem módulos). #}
-                            <a href="{{ url_for(category.endpoint) if category.endpoint else '#' }}"
-                               class="nav-link {{ 'active' if open }}">
+                            {# O clique na categoria só expande o submenu: toda tela é um módulo. #}
+                            <a href="#" class="nav-link {{ 'active' if open }}">
                                 <i class="nav-icon bi {{ category_icons.get(category.id, 'bi-folder') }}"></i>
                                 <p>
                                     {{ category.label }}

@@ -15,7 +15,7 @@
                     <th class="ps-3">Nome</th>
                     <th>Login</th>
                     <th>E-mail</th>
-                    <th>Perfil</th>
+                    <th>Perfil e permissões</th>
                     <th>Situação</th>
                     <th style="width:90px;"></th>
                 </tr>
@@ -32,6 +32,9 @@
                     <td>
                         {% if u.is_admin %}<span class="badge text-bg-primary">Administrador</span>
                         {% else %}<span class="badge text-bg-secondary">Usuário</span>{% endif %}
+                        {% for perm, (label, _) in permissions.items() if u.granted(perm) and not u.is_admin %}
+                            <span class="badge text-bg-light border">{{ label }}</span>
+                        {% endfor %}
                     </td>
                     <td>
                         {% if u.active %}<span class="badge text-bg-success">Ativo</span>

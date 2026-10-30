@@ -45,14 +45,16 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
 - [x] Tela **Registro** — histórico consolidado de bloqueios/desbloqueios de todos os
       módulos, com os mesmos filtros de texto por coluna + filtro por período (data de/até)
       e exportação CSV
-- [x] Menu lateral (AdminLTE): Início · **Auditoria** (por categoria: **Dispositivos** com
-      Active Register, Computer Name, Envio à Obra, Geral, User Login e Windows 10;
-      **Softwares** como seção própria, sem submódulos; **Rede** e **Telefonia** marcadas
-      "em breve") · **Histórico** (Registro, de todo o SAMI) · Usuários · Configurações.
-      Categorias/módulos definidos num lugar só: `sami/catalog.py` (usado pelo menu, pela
-      tela Início e pelos rótulos da tela Registro), sempre exibidos em ordem alfabética. A
-      tela mostra só o nome (ex.: "Softwares"); o número do módulo (`modulo6`) fica só no
-      código, nas URLs e no `audit_log.module`
+- [x] Menu lateral (AdminLTE): Início · **Auditoria** (por seção: **Dispositivos** com
+      Geral, Envio à Obra, Nome do Dispositivo, Windows 10 e os planejados; **Microsoft** com
+      Faturamento e Movimentações de Licenças; **Softwares** com Geral e Contratados; **Rede**
+      e **Telefonia** "em breve", no fim) · **Histórico** (Registro, de todo o SAMI) · Usuários ·
+      Configurações. Clicar numa seção só a expande — toda tela é um módulo. Categorias/módulos
+      definidos num lugar só: `sami/catalog.py` (usado pelo menu, pela tela Início e pelos
+      rótulos da tela Registro), em ordem alfabética, com o "Geral" (`first=True`) primeiro em
+      cada seção e as seções sem módulo implantado no fim. A tela mostra só o nome (ex.: "Geral");
+      o id do módulo (`geral`, `modulo6`) fica só no código, nas URLs e no `audit_log.module` — no
+      Registro os dois "Geral" continuam como "Dispositivos" e "Softwares" (`log_label`)
 - [x] Tela Início: categorias de ferramentas recolhíveis (estado lembrado no navegador) e
       botão **Atualizar dados** em "Status das integrações" (Absolute + EMC + mapas, mesmo
       intervalo mínimo de 30 min dos módulos). Lógica do botão compartilhada em
@@ -493,6 +495,72 @@ widget em `sami/blueprints/m365_api.py` (`/api/m365/...`); configurações em
   (sempre / só com saldo negativo / nunca) e alerta: substituem o antigo `config.json` do widget
   (que agora só tem `samiUrl`). Licenças novas do tenant entram como "Só com saldo negativo".
 
+## Microsoft > Faturamento (rateio da fatura da Lattine)
+
+Rateio da fatura mensal da Lattine entre obras/filiais e sede — mesmas regras validadas na
+planilha de `Documentação/Faturamento Lattine/gerar_rateio_lattine.py`. Regras em
+`sami/faturamento.py`; telas em `blueprints/faturamento.py` (`/microsoft/faturamento`).
+
+- **Snapshot** (`m365_snapshots` + `m365_snapshot_skus/_licenses/_sites/_employees`) — foto do
+  ambiente no dia escolhido para fechar: contas e licenças atribuídas (Graph `/users`,
+  `/subscribedSkus`), armazenamento por site (`getSharePointSiteUsageDetail` + `getAllSites` para
+  as URLs) e a view de colaboradores do Protheus (funcionalidade **Faturamento Microsoft** em
+  Conexões > Protheus, ou o CSV da view). Também pode ser importado dos CSVs das coletas
+  (`Coletar-LicencasM365.ps1`, `Coletar-ArmazenamentoSharePoint.ps1`). Permissões do aplicativo do
+  Microsoft 365: User.Read.All (ou Directory.Read.All), Organization.Read.All, Reports.Read.All e
+  Sites.Read.All (esta pode ficar no aplicativo de Conexões > SharePoint).
+- **Snapshot diário** — tarefa `SAMI - Snapshot Microsoft` (`scripts/sync_fontes.py snapshot
+  --agendado`), padrão todos os dias às 18:00 (agenda em Configurações > Microsoft). Lê o Graph e
+  a view do Protheus (sem CSV: a view precisa estar configurada) e grava com origem "agendado".
+  A cada execução apaga os snapshots diários mais antigos que a retenção
+  (`m365_config.snapshot_retention_days`, 1 a 180 dias, padrão 90, na mesma tela). Não apaga os
+  usados por um faturamento nem os tirados ou importados na tela.
+- **Pedido** (`lattine_billings`, `lattine_billing_items`) — importação da planilha
+  "PEDIDOS MILPLAN - <MÊS>_<AA>.xlsx": blocos "Nome da assinatura" e seção de cada um (anual,
+  mensal, adições, consumo); competência pelo nome do arquivo. Nome da licença no pedido ->
+  SKU, tipo e grupo pelo **Mapa de licenças** (`lattine_sku_map`, editável na tela).
+- **Cálculo** — licenças: valor do grupo no pedido ÷ licenças atribuídas no snapshot (E3 e
+  Business Standard no Teams formam um grupo); filial pelo e-mail no Protheus (duplicado: sem
+  demissão, admissão mais recente; não encontrado, só demitidos ou sem centro de custo: M.002);
+  grupo do pedido sem nenhuma conta: sede. Armazenamento: só sites de obra, preço por GB = custo ÷
+  GB das obras, centavos no site de maior GB. Centavos do total: sede. Consumo Azure fica fora.
+- **Exportação** — `.xlsx` com Rateio total, Rateio licenças (por filial e licença), Valor por
+  licença, Rateio armazenamento (por obra), Sites e Contas. **Fechar** trava o pedido e o snapshot.
+
+## Telefonia > Faturamento (rateio da conta das operadoras)
+
+Substitui as planilhas `Conta_Vivo.xlsm` / `Conta_VIVO_SEDE_<ano>.xlsx`. Regras em
+`sami/telefonia.py`; telas em `blueprints/telefonia.py` (`/telefonia/faturamento`, permissão
+"Faturamento").
+
+- **Novo faturamento** — escolhe a operadora (por enquanto só **Vivo**; Claro entra com um leitor
+  próprio em `telefonia.READERS`) e importa o CSV detalhado da Vivo
+  (`FAT_<MMAAAA>_<conta>_Detalhado.CSV`, sem cabeçalho). Conta e competência saem do nome; o
+  período da fatura, das assinaturas. Os lançamentos ficam somados por linha × tipo × descrição
+  (`telecom_charges`). O PDF da fatura não tem texto: o total a pagar é digitado para conferência.
+- **Linhas no Protheus** — view da funcionalidade **Faturamento Telefonia** (Conexões > Protheus)
+  ou o arquivo da consulta, só a operadora (`ZAC_OPERAD`), gravados no faturamento
+  (`telecom_assignments`). Para o período do rateio: filial de quem está com a linha no fim do
+  período (`ZZ4_DTINI` até o fim e `ZZ4_DTFIM` em branco), mesmo com troca de usuário no período;
+  senão, de quem a devolveu no período (`ZZ4_DTFIM`); senão sede (M.002) como DISPONIVEL, SEM USO
+  ou não encontrada.
+- **Custos por linha** — Assinatura (ASS, SAF, INT...), SMS, Outros, Ligações locais (VC1),
+  Interurbano (VC2/VC3, com minutos), Dados. Compra de aparelho (PARC/PARD), multa (CANC) e o
+  ajuste manual são custos gerais, divididos pelo número de linhas dos centros de custo, exceto os
+  da regra (padrão M.002 e M.902). Centros somados à sede: regra editável (padrão M.017–M.019).
+- **Rateio** — total, linhas, média, % e o **valor unitário** (verba mensal, digitado por
+  centro de custo; o faturamento seguinte começa com os do anterior) com o consumo.
+- **Exportação** — aba no formato da `Conta_VIVO_SEDE` (linhas, GERAL, TOTAL DA CONTA, conferência
+  com a fatura e RATEIO com valor unitário e consumo), aba **Linhas** (quem usou cada linha e a
+  regra) e **Lançamentos**.
+
+## Modo de teste (cópia local)
+
+`SAMI_MODO_TESTE=1` no `.env`: nenhuma tarefa agendada executa (`agendamento.claim`), os e-mails
+agendados não saem, os widgets não disparam leitura do Graph, solicitações de desbloqueio não são
+processadas e bloquear/desbloquear máquinas devolve erro sem chamar o Absolute. O topo das telas
+mostra o selo "Modo de teste". Os botões de atualização manual continuam funcionando.
+
 ## Script: notebooks despachados (mapas de movimentação x EMC)
 
 Execução avulsa/agendada do mesmo sincronismo do Módulo 5, que também gera a tabela para o
@@ -625,6 +693,19 @@ usam normalmente Início, Ferramentas e Registro.
   `venv\Scripts\python -m flask --app run.py rename-user <login-atual> <login-novo>`.
   Mostra quantos registros de cada tabela serão atualizados, pede confirmação e troca o
   login no cadastro e no histórico numa única transação (a senha não muda).
+
+### Permissões por tela
+
+Além do perfil, o cadastro tem **Permissões** (`User.PERMISSIONS`, uma coluna `can_<id>` cada).
+Hoje só **Faturamento** (`users.can_faturamento`): Microsoft > Faturamento e as próximas telas
+de faturamento. Administradores têm todas as permissões (`User.has_permission`); a marcação vale
+para os demais usuários.
+
+- A trava é por blueprint: `bp.before_request(require_permission("faturamento"))` (`sami/auth.py`).
+- Módulo do catálogo com `permission="faturamento"` (`sami/catalog.py`) some do menu e da tela
+  Início para quem não tem a permissão (`visible_categories`).
+- Tela nova de faturamento: as duas linhas acima. Permissão nova: entrada em
+  `User.PERMISSIONS`, coluna `can_<id>` no model e em `sami/db_migrations.py`.
 
 ## Login e sessão
 

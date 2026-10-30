@@ -7,8 +7,11 @@ Registro — ao criar um módulo novo, basta registrá-lo aqui.
 nenhum módulo com endpoint aparece como "Em desenvolvimento".
 
 Categorias e módulos são sempre exibidos em ordem alfabética (sem diferenciar acentos e
-maiúsculas), independentemente da ordem em que são cadastrados abaixo. O `id` do módulo
+maiúsculas), independentemente da ordem em que são cadastrados abaixo — exceto o módulo
+marcado com `first` (o "Geral" de cada seção), que vem antes dos demais, e as categorias
+ainda sem nenhum módulo implantado ("em breve"), que ficam no fim. O `id` do módulo
 (ex.: "modulo6") é só interno — fica no audit_log e nas URLs; a tela mostra só o `label`.
+Clicar numa categoria no menu só a expande: toda tela é um módulo.
 """
 import unicodedata
 from dataclasses import dataclass, field
@@ -20,10 +23,19 @@ class ToolModule:
     label: str  # nome de exibição
     endpoint: str | None = None
     description: str = ""
+    # Permissão do cadastro de usuários exigida para ver o módulo (User.PERMISSIONS); None = todos.
+    permission: str | None = None
+    first: bool = False  # vem antes dos demais módulos da seção (ex.: "Geral")
+    # Nome na tela Registro e nos e-mails (o padrão é o label; os "Geral" usam o nome da seção,
+    # como antes de virarem módulo, para os registros antigos e novos ficarem iguais).
+    log_label: str | None = None
 
     @property
     def available(self) -> bool:
         return self.endpoint is not None
+
+    def visible_to(self, user) -> bool:
+        return self.permission is None or bool(user and user.is_authenticated and user.has_permission(self.permission))
 
 
 @dataclass(frozen=True)
@@ -32,19 +44,14 @@ class ToolCategory:
     label: str
     description: str = ""
     modules: tuple[ToolModule, ...] = field(default_factory=tuple)
-    # Tela aberta ao clicar na própria categoria no menu (ex.: Dispositivos -> lista de todos
-    # os dispositivos; Softwares -> tela de softwares, sem submódulos) e o id usado por ela
-    # no blueprint/audit_log.
-    endpoint: str | None = None
-    landing_id: str | None = None
 
     @property
     def available(self) -> bool:
-        return self.endpoint is not None or any(m.available for m in self.modules)
+        return any(m.available for m in self.modules)
 
     def contains(self, blueprint: str) -> bool:
-        """A tela atual (blueprint) é a da categoria ou de um dos seus módulos (menu aberto/ativo)."""
-        return bool(blueprint) and (blueprint == self.landing_id or any(m.id == blueprint for m in self.modules))
+        """A tela atual (blueprint) é de um dos módulos da categoria (menu aberto/ativo)."""
+        return bool(blueprint) and any(m.id == blueprint for m in self.modules)
 
 
 def alphabetical_key(text: str) -> str:
@@ -58,11 +65,9 @@ def _category(
     label: str,
     description: str = "",
     modules: tuple[ToolModule, ...] = (),
-    endpoint: str | None = None,
-    landing_id: str | None = None,
 ) -> ToolCategory:
-    sorted_modules = tuple(sorted(modules, key=lambda m: alphabetical_key(m.label)))
-    return ToolCategory(id, label, description, sorted_modules, endpoint, landing_id)
+    sorted_modules = tuple(sorted(modules, key=lambda m: (not m.first, alphabetical_key(m.label))))
+    return ToolCategory(id, label, description, sorted_modules)
 
 
 _CATEGORIES = (
@@ -71,6 +76,15 @@ _CATEGORIES = (
         "Dispositivos",
         "Auditoria e bloqueio remoto de notebooks e desktops via Absolute.",
         (
+            # Todos os dispositivos com agente ativo (blueprint "geral"; antes era a tela da seção).
+            ToolModule(
+                "geral",
+                "Geral",
+                "geral.index",
+                "Todos os dispositivos com agente ativo no Absolute.",
+                first=True,
+                log_label="Dispositivos",
+            ),
             ToolModule(
                 "modulo1",
                 "Nome do Dispositivo",
@@ -92,17 +106,22 @@ _CATEGORIES = (
                 "Máquinas recém-enviadas às filiais, bloqueadas até a TI liberar.",
             ),
         ),
-        # Clicar em "Dispositivos" abre todos os dispositivos com agente ativo (blueprint "geral").
-        endpoint="geral.index",
-        landing_id="geral",
     ),
-    # Softwares: o clique na seção abre o inventário (softwares instalados x blacklist/whitelist;
-    # id interno "modulo6" — blueprint, URLs e audit_log já gravados); submódulo Contratados.
+    # Softwares: Geral = inventário (softwares instalados x blacklist/whitelist; id interno
+    # "modulo6" — blueprint, URLs e audit_log já gravados) e Contratados.
     _category(
         "softwares",
         "Softwares",
         "Softwares instalados nas máquinas (Absolute) x blacklist/whitelist definidas pela TI.",
         (
+            ToolModule(
+                "modulo6",
+                "Geral",
+                "modulo6.index",
+                "Softwares instalados nas máquinas (Absolute) x blacklist/whitelist definidas pela TI.",
+                first=True,
+                log_label="Softwares",
+            ),
             ToolModule(
                 "contratados",
                 "Contratados",
@@ -110,14 +129,12 @@ _CATEGORIES = (
                 "Licenças de software contratadas, colaboradores que as usam e vencimentos.",
             ),
         ),
-        endpoint="modulo6.index",
-        landing_id="modulo6",
     ),
     # Microsoft 365: licenças do tenant e solicitações feitas pelo Widget de Licenças.
     _category(
         "microsoft",
         "Microsoft",
-        "Licenças do Microsoft 365 e solicitações do Widget de Licenças.",
+        "Licenças do Microsoft 365, solicitações do Widget de Licenças e rateio da fatura da Lattine.",
         (
             ToolModule(
                 "m365",
@@ -125,15 +142,43 @@ _CATEGORIES = (
                 "m365.index",
                 "Licenças contratadas e em uso ao longo do tempo e solicitações de licenças.",
             ),
+            ToolModule(
+                "faturamento",
+                "Faturamento",
+                "faturamento.index",
+                "Rateio da fatura da Lattine entre obras e sede: licenças por conta e armazenamento por obra.",
+                permission="faturamento",
+            ),
         ),
     ),
     _category("rede", "Rede", "Ferramentas de infraestrutura de rede."),
-    _category("telefonia", "Telefonia", "Ferramentas de telefonia móvel."),
+    _category(
+        "telefonia",
+        "Telefonia",
+        "Ferramentas de telefonia móvel.",
+        (
+            ToolModule(
+                "telefonia_faturamento",
+                "Faturamento",
+                "telefonia_faturamento.index",
+                "Rateio da conta das operadoras (Vivo, Claro) por linha e centro de custo.",
+                permission="faturamento",
+                log_label="Telefonia > Faturamento",
+            ),
+        ),
+    ),
 )
 
-TOOL_CATEGORIES: tuple[ToolCategory, ...] = tuple(sorted(_CATEGORIES, key=lambda c: alphabetical_key(c.label)))
+# Seções com módulo implantado em ordem alfabética; as "em breve" (sem nenhum) no fim.
+TOOL_CATEGORIES: tuple[ToolCategory, ...] = tuple(
+    sorted(_CATEGORIES, key=lambda c: (not c.available, alphabetical_key(c.label)))
+)
 
-MODULE_LABELS: dict[str, str] = {
-    **{c.landing_id: c.label for c in TOOL_CATEGORIES if c.landing_id},
-    **{m.id: m.label for c in TOOL_CATEGORIES for m in c.modules},
-}
+def visible_categories(user) -> tuple[ToolCategory, ...]:
+    """Catálogo sem os módulos que o usuário não tem permissão de ver (menu e tela Início)."""
+    from dataclasses import replace
+
+    return tuple(replace(c, modules=tuple(m for m in c.modules if m.visible_to(user))) for c in TOOL_CATEGORIES)
+
+
+MODULE_LABELS: dict[str, str] = {m.id: m.log_label or m.label for c in TOOL_CATEGORIES for m in c.modules}

@@ -153,7 +153,7 @@ def _source_schedule_items() -> dict:
 SOURCE_TABS = {"absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
                "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint",
                "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos",
-               "m365": "#agenda-m365"}
+               "m365": "#agenda-m365", "snapshot": "#agenda-snapshot"}
 
 
 @bp.route("/agenda/<source>", methods=["POST"])
@@ -162,7 +162,7 @@ def save_source_schedule(source):
     """Periodicidade da atualização automática de uma fonte (Configurações > Conexões)."""
     if source not in SOURCES:
         abort(404)
-    target = redirect(url_for("settings.index") + SOURCE_TABS[source])
+    target = redirect(url_for("settings.index") + SOURCE_TABS.get(source, f"#agenda-{source}"))
     schedule = get_schedule(source)
     label = SOURCES[source].label
     if request.form.get("action") == "run_now":

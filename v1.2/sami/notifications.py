@@ -29,6 +29,7 @@ from flask import current_app, render_template
 from markupsafe import Markup, escape
 
 from sami.agendamento import due_occurrence
+from sami.config import is_test_mode
 from sami.emc_lookup import branch_names
 from sami.extensions import db
 from sami.inconformidades import DESCRIPTIONS, DETAIL_LABELS, REPORT_MODULES, branch_report, collect, module_label
@@ -410,6 +411,8 @@ def send_license_alerts(triggered_by: str = SCHEDULED, manual: bool = False) -> 
 
 def run_scheduled(now_local: datetime | None = None) -> list[str]:
     """Executa o que estiver na hora. Devolve linhas para o log da tarefa (vazio = nada feito)."""
+    if is_test_mode():
+        return []
     now_local = now_local or now_brasilia()
     lines = []
 

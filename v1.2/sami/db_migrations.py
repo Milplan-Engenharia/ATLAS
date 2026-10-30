@@ -43,6 +43,8 @@ _COLUMNS = [
     ("unlock_requests", "notified_at", "DATETIME"),
     ("m365_sku_history", "origin", "VARCHAR(20)"),
     ("m365_sku_history", "changed_by", "VARCHAR(120)"),
+    ("m365_config", "snapshot_retention_days", "INTEGER NOT NULL DEFAULT 90"),
+    ("users", "can_faturamento", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 

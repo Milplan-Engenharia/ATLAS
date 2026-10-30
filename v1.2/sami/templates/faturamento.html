@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% from "_ui.html" import empty_state %}
+{% block title %}Faturamento{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Rateio da fatura mensal da Lattine entre obras/filiais e sede: licenças por conta e armazenamento do SharePoint por obra.</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importar-modal">
+        <i class="bi bi-upload me-1"></i>Importar pedido da Lattine
+    </button>
+    <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#snapshot-modal">
+        <i class="bi bi-camera me-1"></i>Novo snapshot
+    </button>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="callout callout-info mb-3 small">
+    <strong>Como fechar uma competência:</strong>
+    1) tire um <a href="#snapshots">snapshot</a> do ambiente Microsoft no dia de referência (contas, licenças, armazenamento e Protheus);
+    2) importe a planilha do pedido da Lattine — a competência sai do nome do arquivo;
+    3) confira na competência os totais com a NF e as pendências;
+    4) exporte o rateio e feche.
+</div>
+
+{# Faturamentos #}
+<div class="card card-outline card-primary mb-3">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-receipt me-1"></i>Competências</h3></div>
+    {% if billings %}
+    <div class="card-body p-0 table-responsive">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Competência</th>
+                    <th>Situação</th>
+                    <th class="text-end">Total do pedido</th>
+                    <th>NF</th>
+                    <th>Snapshot</th>
+                    <th>Pedido importado</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for b in billings %}
+                <tr>
+                    <td class="ps-3 fw-semibold"><a href="{{ url_for('faturamento.detalhe', competencia=b.competencia) }}">{{ b.competencia }}</a></td>
+                    <td><span class="badge {{ 'text-bg-success' if b.is_closed else 'text-bg-warning' }}">{{ b.status_label }}</span></td>
+                    <td class="text-end text-nowrap">{{ totals[b.id]|brl }}</td>
+                    <td class="text-nowrap">{{ b.nf_numero or '—' }}{% if b.nf_valor is not none %} <span class="text-secondary small">({{ b.nf_valor|brl }})</span>{% endif %}</td>
+                    <td>{{ b.snapshot.label if b.snapshot else '—' }}</td>
+                    <td class="small">{{ b.file_name or '—' }}
+                        {% if b.imported_at %}<div class="text-secondary">{{ b.imported_at|brt('%d/%m/%Y %H:%M') }} por {{ b.imported_by }}</div>{% endif %}</td>
+                    <td class="text-end pe-3"><a href="{{ url_for('faturamento.detalhe', competencia=b.competencia) }}" class="btn btn-outline-primary btn-sm">Abrir</a></td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="card-body text-secondary">Nenhuma competência ainda: importe a planilha do pedido da Lattine.</div>
+    {% endif %}
+</div>
+
+{# Snapshots #}
+<div class="card card-outline card-secondary mb-3" id="snapshots">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-camera me-1"></i>Snapshots do ambiente Microsoft</h3></div>
+    {% if snapshots %}
+    <div class="card-body p-0 table-responsive">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Snapshot</th>
+                    <th>Fonte</th>
+                    <th class="text-end">Contas</th>
+                    <th class="text-end">Licenças atribuídas</th>
+                    <th class="text-end">Sites</th>
+                    <th>Armazenamento em</th>
+                    <th class="text-end">Registros Protheus</th>
+                    <th>Gravado</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for s in snapshots %}
+                <tr>
+                    <td class="ps-3 fw-semibold">{{ s.label }}{% if s.note %}<div class="small text-secondary fw-normal">{{ s.note }}</div>{% endif %}</td>
+                    <td>{{ source_labels.get(s.source, s.source) }}</td>
+                    <td class="text-end">{{ '{:,}'.format(s.accounts_count).replace(',', '.') }}</td>
+                    <td class="text-end">{{ '{:,}'.format(s.assignments_count).replace(',', '.') }}</td>
+                    <td class="text-end">{{ s.sites_count }}</td>
+                    <td>{{ s.storage_report_date.strftime('%d/%m/%Y') if s.storage_report_date else '—' }}</td>
+                    <td class="text-end">{{ '{:,}'.format(s.employees_count).replace(',', '.') }}
+                        <div class="small text-secondary">{{ 'view' if s.protheus_source == 'view' else s.protheus_source }}</div></td>
+                    <td class="small">{{ s.taken_at|brt('%d/%m/%Y %H:%M') }}<div class="text-secondary">{{ s.taken_by }}</div></td>
+                    <td class="text-end pe-3">
+                        {% if s.id not in used_snapshots %}
+                        <form method="post" action="{{ url_for('faturamento.snapshot_excluir', snapshot_id=s.id) }}"
+                              onsubmit="return confirm('Excluir o {{ s.label }}?');">
+                            <button class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
+                        </form>
+                        {% else %}<span class="badge text-bg-secondary">em uso</span>{% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="card-body text-secondary">Nenhum snapshot ainda.</div>
+    {% endif %}
+</div>
+
+{# Mapa de licenças #}
+<form method="post" action="{{ url_for('faturamento.mapa') }}" class="card card-outline card-secondary mb-3 collapsed-card" id="mapa">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-signpost-split me-1"></i>Mapa de licenças do pedido
+            <span class="badge text-bg-secondary ms-1">{{ sku_map|length }}</span></h3>
+        <div class="card-tools">
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar mapa">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0 table-responsive">
+        <p class="small text-secondary px-3 pt-3 mb-2">Liga o nome da licença no pedido da Lattine à licença do Microsoft 365 (SKU do Graph).
+            Licenças com o mesmo <strong>grupo</strong> dividem o valor somado entre todas as contas que têm uma delas.
+            <strong>Armazenamento</strong> é rateado entre as obras pelos GB; <strong>consumo</strong> (Azure) não entra na NF nem no rateio.</p>
+        <table class="table table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr><th class="ps-3">Nome no pedido</th><th>SKU (Graph)</th><th>Tipo</th><th>Grupo</th><th class="text-center">Excluir</th></tr>
+            </thead>
+            <tbody>
+            {% for m in sku_map %}
+                <tr>
+                    <td class="ps-3 small">{{ m.order_name }}</td>
+                    <td><input class="form-control form-control-sm" name="sku_{{ m.id }}" value="{{ m.sku }}"></td>
+                    <td><select class="form-select form-select-sm" name="tipo_{{ m.id }}">
+                        {% for k, v in tipo_labels.items() %}<option value="{{ k }}" {{ 'selected' if m.tipo == k }}>{{ v }}</option>{% endfor %}
+                    </select></td>
+                    <td><input class="form-control form-control-sm" name="grupo_{{ m.id }}" value="{{ m.grupo or '' }}" placeholder="(a própria licença)"></td>
+                    <td class="text-center"><input class="form-check-input" type="checkbox" name="excluir_{{ m.id }}" value="1"></td>
+                </tr>
+            {% endfor %}
+                <tr class="table-light">
+                    <td class="ps-3"><input class="form-control form-control-sm" name="novo_nome" placeholder="Novo: nome no pedido"></td>
+                    <td><input class="form-control form-control-sm" name="novo_sku" placeholder="SKU"></td>
+                    <td><select class="form-select form-select-sm" name="novo_tipo">
+                        {% for k, v in tipo_labels.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+                    </select></td>
+                    <td><input class="form-control form-control-sm" name="novo_grupo" placeholder="Grupo (opcional)"></td>
+                    <td></td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="card-footer"><button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-save me-1"></i>Gravar mapa</button></div>
+</form>
+
+{# Importar pedido #}
+<div class="modal fade" id="importar-modal" tabindex="-1" aria-labelledby="importar-titulo" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="post" action="{{ url_for('faturamento.importar') }}" enctype="multipart/form-data" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="importar-titulo"><i class="bi bi-upload me-1"></i>Importar pedido da Lattine</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="arquivo" class="form-label">Planilha do pedido (.xlsx)</label>
+                <input type="file" class="form-control" id="arquivo" name="arquivo" accept=".xlsx" required>
+                <label for="competencia" class="form-label mt-3">Competência <span class="text-secondary small">(opcional)</span></label>
+                <input type="month" class="form-control" id="competencia" name="competencia">
+                <ul class="small text-secondary mt-3 mb-0">
+                    <li>Planilha mensal "PEDIDOS MILPLAN - &lt;MÊS&gt;_&lt;AA&gt;.xlsx": a competência sai do mês e do ano do nome. Informe acima só se o nome não seguir esse padrão.</li>
+                    <li>São lidos os blocos "Nome da assinatura" e a seção de cada um (anual, mensal, adições no período e consumo).</li>
+                    <li>Competência já importada e ainda em conferência: o pedido é substituído. Competência fechada precisa ser reaberta antes.</li>
+                </ul>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary">Importar</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% include "_faturamento_snapshot.html" %}
+{% endblock %}

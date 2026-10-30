@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from sami.block_actions import freeze_devices, remove_freeze
+from sami.config import is_test_mode
 from sami.emc_lookup import normalize_serial_key
 from sami.extensions import db
 from sami.mapas_movimentacao import normalize_patrimonio
@@ -183,6 +184,9 @@ def _unlock(request: UnlockRequest, result: ProcessResult) -> None:
 def process_requests() -> ProcessResult:
     """Lê a lista e processa as respostas novas (e as que falharam no Absolute)."""
     result = ProcessResult()
+    if is_test_mode():
+        result.error = "SAMI em modo de teste: solicitações de desbloqueio não são processadas."
+        return result
     config = get_config()
     if not config.enabled:
         result.error = "processamento desativado em Configurações > SharePoint."

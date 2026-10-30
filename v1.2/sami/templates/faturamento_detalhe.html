@@ -1,0 +1,270 @@
+{% extends "base.html" %}
+{% from "_ui.html" import info_box %}
+{% block title %}Faturamento {{ label }}{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">
+    <a href="{{ url_for('faturamento.index') }}"><i class="bi bi-arrow-left me-1"></i>Faturamento</a>
+    <span class="mx-1">·</span>
+    <span class="badge {{ 'text-bg-success' if billing.is_closed else 'text-bg-warning' }}">{{ billing.status_label }}</span>
+    {% if billing.is_closed %}em {{ billing.closed_at|brt('%d/%m/%Y %H:%M') }} por {{ billing.closed_by }}{% endif %}
+</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex flex-wrap gap-2">
+    {% if result.snapshot and billing.items %}
+    <a href="{{ url_for('faturamento.exportar', competencia=billing.competencia) }}" class="btn btn-export btn-sm"
+       title="Rateio total, de licenças por filial e de armazenamento por obra, com os detalhes">
+        <i class="bi bi-file-earmark-excel me-1"></i>Exportar planilha
+    </a>
+    {% endif %}
+    {% if billing.is_closed %}
+    <form method="post" action="{{ url_for('faturamento.reabrir', competencia=billing.competencia) }}">
+        <button class="btn btn-outline-secondary btn-sm"><i class="bi bi-unlock me-1"></i>Reabrir</button>
+    </form>
+    {% else %}
+    <form method="post" action="{{ url_for('faturamento.fechar', competencia=billing.competencia) }}"
+          onsubmit="return confirm('Fechar o faturamento de {{ label }}? O pedido e o snapshot ficam travados.');">
+        <button class="btn btn-success btn-sm" {{ 'disabled' if not result.ok }}><i class="bi bi-lock me-1"></i>Fechar faturamento</button>
+    </form>
+    <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#snapshot-modal">
+        <i class="bi bi-camera me-1"></i>Novo snapshot
+    </button>
+    <form method="post" action="{{ url_for('faturamento.excluir', competencia=billing.competencia) }}"
+          onsubmit="return confirm('Excluir o faturamento de {{ label }}? O pedido importado é apagado; os snapshots continuam.');">
+        <button class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block content %}
+{% if result.errors %}
+<div class="callout callout-danger mb-3">
+    <h5 class="mb-1"><i class="bi bi-x-octagon me-1"></i>Pendências</h5>
+    <ul class="mb-0">{% for e in result.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if result.warnings %}
+<div class="callout callout-warning mb-3">
+    <h5 class="mb-1"><i class="bi bi-exclamation-triangle me-1"></i>Para conferir</h5>
+    <ul class="mb-0">{% for w in result.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3 kpi-row">
+    <div class="col">{{ info_box('bi-receipt', 'primary', 'Pedido sem consumo Azure', result.total_sem_consumo|brl,
+                                 'pedido ' ~ (result.total_pedido|brl) ~ ' − consumo ' ~ (result.consumo|brl)) }}</div>
+    <div class="col">
+        {% set diff = result.nf_diferenca %}
+        {{ info_box('bi-file-earmark-text', 'secondary' if diff is none else ('success' if diff == 0 else 'danger'), 'NF − pedido',
+                    'sem NF' if diff is none else diff|brl, ('NF ' ~ billing.nf_numero) if billing.nf_numero else 'informe a NF abaixo') }}
+    </div>
+    <div class="col">{{ info_box('bi-person-badge', 'info', 'Licenças', result.licencas_total|brl, (result.accounts|length) ~ ' licença(s) atribuída(s)') }}</div>
+    <div class="col">{{ info_box('bi-hdd-stack', 'info', 'Armazenamento', result.custo_armazenamento|brl,
+                                 ('{:,.2f}'.format(result.gb_obras).replace(',', 'X').replace('.', ',').replace('X', '.')) ~ ' GB das obras · R$ '
+                                 ~ ('{:.6f}'.format(result.preco_gb).replace('.', ',')) ~ '/GB') }}</div>
+    <div class="col">{{ info_box('bi-check2-all', 'success' if result.ok else 'danger', 'Total rateado', result.total_rateado|brl,
+                                 (result.branches|length) ~ ' filial(is)') }}</div>
+</div>
+
+{# Parâmetros #}
+<form method="post" action="{{ url_for('faturamento.parametros', competencia=billing.competencia) }}" class="card card-outline card-secondary mb-3">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-sliders me-1"></i>Parâmetros</h3></div>
+    <div class="card-body">
+        <fieldset {{ 'disabled' if billing.is_closed }}>
+        <div class="row g-3">
+            <div class="col-lg-5">
+                <label class="form-label" for="snapshot_id">Snapshot do ambiente Microsoft</label>
+                <select class="form-select" id="snapshot_id" name="snapshot_id">
+                    {% if not billing.snapshot_id %}<option value="">— escolha —</option>{% endif %}
+                    {% for s in snapshots %}
+                    <option value="{{ s.id }}" {{ 'selected' if s.id == billing.snapshot_id }}>{{ s.label }} — {{ s.accounts_count }} contas, {{ s.sites_count }} sites{{ (' — ' ~ s.note) if s.note }}</option>
+                    {% endfor %}
+                </select>
+                <div class="form-text">Pedido: {{ billing.file_name or '—' }}{% if billing.imported_at %}, importado em {{ billing.imported_at|brt('%d/%m/%Y %H:%M') }} por {{ billing.imported_by }}{% endif %}.
+                    Para trocar o pedido, importe de novo na tela Faturamento.</div>
+            </div>
+            <div class="col-sm-4 col-lg-2">
+                <label class="form-label" for="nf_numero">Número da NF</label>
+                <input class="form-control" id="nf_numero" name="nf_numero" value="{{ billing.nf_numero or '' }}">
+            </div>
+            <div class="col-sm-4 col-lg-3">
+                <label class="form-label" for="nf_valor">Valor da NF (R$)</label>
+                <input class="form-control" id="nf_valor" name="nf_valor" inputmode="decimal" placeholder="134.423,35"
+                       value="{{ '{:,.2f}'.format(billing.nf_valor).replace(',', 'X').replace('.', ',').replace('X', '.') if billing.nf_valor is not none else '' }}">
+            </div>
+            <div class="col-sm-4 col-lg-2">
+                <label class="form-label" for="nf_vencimento">Vencimento</label>
+                <input type="date" class="form-control" id="nf_vencimento" name="nf_vencimento" value="{{ billing.nf_vencimento.isoformat() if billing.nf_vencimento else '' }}">
+            </div>
+        </div>
+        </fieldset>
+    </div>
+    {% if not billing.is_closed %}
+    <div class="card-footer"><button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-save me-1"></i>Gravar e recalcular</button></div>
+    {% endif %}
+</form>
+
+{% if result.branches %}
+{# Rateio total #}
+<div class="card card-outline card-primary mb-3">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-diagram-3 me-1"></i>Rateio total por filial</h3></div>
+    <div class="card-body p-0 table-responsive">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr><th class="ps-3">Filial</th><th class="text-end">Contas</th><th class="text-end">Licenças</th>
+                    <th class="text-end" title="Licenças do pedido sem nenhuma conta com elas">Licenças sem conta</th>
+                    <th class="text-end">Armazenamento</th><th class="text-end">Ajuste de centavos</th><th class="text-end pe-3">Total</th></tr>
+            </thead>
+            <tbody>
+            {% for b in result.branches %}
+                <tr>
+                    <td class="ps-3 fw-semibold">{{ b.filial }}{% if b.filial == sede %} <span class="badge text-bg-secondary">sede</span>{% endif %}</td>
+                    <td class="text-end">{{ b.contas|length }}</td>
+                    <td class="text-end">{{ b.licencas|brl }}</td>
+                    <td class="text-end">{{ b.sobrando|brl if b.sobrando else '—' }}</td>
+                    <td class="text-end">{{ b.armazenamento|brl if b.sites else '—' }}</td>
+                    <td class="text-end">{{ b.ajuste|brl if b.ajuste else '—' }}</td>
+                    <td class="text-end pe-3 fw-semibold">{{ b.total|brl }}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+            <tfoot class="table-light fw-semibold">
+                <tr><td class="ps-3">Total</td>
+                    <td class="text-end">{{ result.branches|map(attribute='contas')|map('length')|sum }}</td>
+                    <td class="text-end">{{ result.branches|sum(attribute='licencas')|brl }}</td>
+                    <td class="text-end">{{ result.branches|sum(attribute='sobrando')|brl }}</td>
+                    <td class="text-end">{{ result.branches|sum(attribute='armazenamento')|brl }}</td>
+                    <td class="text-end">{{ result.branches|sum(attribute='ajuste')|brl }}</td>
+                    <td class="text-end pe-3">{{ result.total_rateado|brl }}</td></tr>
+            </tfoot>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<div class="row g-3">
+    {# Valor por licença #}
+    <div class="col-xl-7">
+        <div class="card card-outline card-secondary mb-3 h-100">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-key me-1"></i>Valor por licença</h3></div>
+            <div class="card-body p-0 table-responsive">
+                <table class="table table-hover table-sm align-middle mb-0 table-sami">
+                    <thead class="table-light">
+                        <tr><th class="ps-3">Licença (grupo)</th><th class="text-end">No pedido</th><th class="text-end">Valor no pedido</th>
+                            <th class="text-end">Atribuídas</th><th class="text-end pe-3">Valor unitário</th></tr>
+                    </thead>
+                    <tbody>
+                    {% for g in result.groups if g.valor %}
+                        <tr>
+                            <td class="ps-3">{{ g.key }}{% if g.skus|length > 1 %}<div class="small text-secondary">{{ g.skus|join(' + ') }}</div>{% endif %}</td>
+                            <td class="text-end">{{ '%d'|format(g.qtde_pedido) }}</td>
+                            <td class="text-end">{{ g.valor|brl }}</td>
+                            <td class="text-end">{{ g.atribuidas }}{% if g.sobrando %} <span class="badge text-bg-warning">sede</span>{% endif %}</td>
+                            <td class="text-end pe-3">R$ {{ '{:.4f}'.format(g.unitario).replace('.', ',') }}</td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                <p class="small text-secondary px-3 py-2 mb-0">Valor unitário = valor no pedido (anual, mensal e adições) ÷ licenças atribuídas no snapshot.</p>
+            </div>
+        </div>
+    </div>
+    {# Armazenamento por obra #}
+    <div class="col-xl-5">
+        <div class="card card-outline card-secondary mb-3 h-100">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-hdd-stack me-1"></i>Armazenamento por obra</h3></div>
+            <div class="card-body p-0 table-responsive">
+                <table class="table table-hover table-sm align-middle mb-0 table-sami">
+                    <thead class="table-light">
+                        <tr><th class="ps-3">Obra</th><th class="text-end">Sites</th><th class="text-end">GB</th><th class="text-end pe-3">Valor</th></tr>
+                    </thead>
+                    <tbody>
+                    {% for b in result.branches if b.sites %}
+                        <tr>
+                            <td class="ps-3">{{ b.filial }}</td>
+                            <td class="text-end">{{ b.sites }}</td>
+                            <td class="text-end">{{ '{:,.2f}'.format(b.gb).replace(',', 'X').replace('.', ',').replace('X', '.') }}</td>
+                            <td class="text-end pe-3">{{ b.armazenamento|brl }}{% if b.armazenamento_ajuste %}
+                                <div class="small text-secondary">ajuste {{ b.armazenamento_ajuste|brl }}</div>{% endif %}</td>
+                        </tr>
+                    {% else %}
+                        <tr><td colspan="4" class="ps-3 text-secondary">Sem sites de obra.</td></tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                <p class="small text-secondary px-3 py-2 mb-0">Só sites de obra (código M.xxx e "obra" no nome ou URL). Centavos no site com mais GB.</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+{# Pedido #}
+<div class="card card-outline card-secondary my-3 collapsed-card">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-list-ul me-1"></i>Pedido da Lattine <span class="badge text-bg-secondary ms-1">{{ result.items|length }}</span></h3>
+        <div class="card-tools"><button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar">
+            <i data-lte-icon="expand" class="bi bi-plus-lg"></i><i data-lte-icon="collapse" class="bi bi-dash-lg"></i></button></div>
+    </div>
+    <div class="card-body p-0 table-responsive">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr><th class="ps-3">Linha</th><th>Seção</th><th>Licença no pedido</th><th>Contrato</th><th class="text-end">Qtde</th>
+                    <th class="text-end">Valor</th><th>Tipo</th><th class="pe-3">Grupo</th></tr>
+            </thead>
+            <tbody>
+            {% for row in result.items %}
+                <tr class="{{ 'table-danger' if not row.map }}">
+                    <td class="ps-3">{{ row.item.linha }}</td>
+                    <td>{{ secao_labels.get(row.item.secao, row.item.secao) }}</td>
+                    <td>{{ row.item.nome }}</td>
+                    <td class="small">{{ row.item.contrato or '' }}</td>
+                    <td class="text-end">{{ '%g'|format(row.item.quantidade) if row.item.quantidade is not none else '' }}</td>
+                    <td class="text-end">{{ row.item.valor|brl }}</td>
+                    <td>{{ tipo_labels.get(row.map.tipo) if row.map else 'sem mapa' }}</td>
+                    <td class="pe-3">{{ row.grupo }}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{# Contas #}
+{% if result.accounts %}
+<div class="card card-outline card-secondary mb-3 collapsed-card">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-people me-1"></i>Contas e filial que paga <span class="badge text-bg-secondary ms-1">{{ result.rules.values()|sum }}</span></h3>
+        <div class="card-tools"><button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar">
+            <i data-lte-icon="expand" class="bi bi-plus-lg"></i><i data-lte-icon="collapse" class="bi bi-dash-lg"></i></button></div>
+    </div>
+    <div class="card-body p-0">
+        <p class="small px-3 pt-3 mb-2">Contas por regra:
+            {% for rule, n in result.rules.items() %}<span class="badge text-bg-light border me-1">{{ rule }}: {{ n }}</span>{% endfor %}</p>
+        <div class="table-scroll" style="max-height: 60vh;">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr><th class="ps-3">Conta</th><th>Licenças</th><th>Matrícula</th><th>Filial que paga</th><th>Regra</th><th class="text-end pe-3">Valor</th></tr>
+            </thead>
+            <tbody>
+            {# Uma linha por conta (a planilha exportada traz uma por conta × licença). #}
+            {% for user_id, rows in result.accounts|groupby('lic.user_id') %}
+                {% set a = rows[0] %}
+                <tr>
+                    <td class="ps-3">{{ a.lic.display_name }}<div class="small text-secondary">{{ a.lic.mail or a.lic.upn }}</div></td>
+                    <td class="small">{{ rows|map(attribute='lic.sku')|join(', ') }}</td>
+                    <td>{{ a.matricula }}</td>
+                    <td>{{ a.filial }}</td>
+                    <td class="small">{{ a.regra }}</td>
+                    <td class="text-end pe-3">{{ rows|sum(attribute='valor')|brl }}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% include "_faturamento_snapshot.html" %}
+{% endblock %}

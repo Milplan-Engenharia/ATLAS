@@ -6,7 +6,8 @@ semanal, mensal ou — só nas fontes de dados — "a cada N minutos". As tarefa
 Windows rodam a cada poucos minutos e só executam quando está na hora:
 
 - fontes: cada tarefa ("SAMI - Absolute", "SAMI - EMC", "SAMI - Softwares",
-  "SAMI - Solicitacoes", "SAMI - Comprovantes", "SAMI - Protheus", "SAMI - Licencas M365") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
+  "SAMI - Solicitacoes", "SAMI - Comprovantes", "SAMI - Protheus", "SAMI - Licencas M365",
+  "SAMI - Snapshot Microsoft") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
   trabalhar. Rodado à mão (sem `--agendado`), o script executa na hora, como sempre;
 - e-mails: "SAMI - E-mails" (scripts/enviar_emails.py -> notifications.run_scheduled).
 
@@ -18,8 +19,9 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from sami.config import is_test_mode
 from sami.extensions import db
-from sami.models import EmcReceiptConfig, SharePointConfig, SourceSchedule, SyncState
+from sami.models import EmcReceiptConfig, M365Snapshot, SharePointConfig, SourceSchedule, SyncState
 from sami.timezone import now_brasilia, to_brasilia
 
 CATCH_UP = timedelta(hours=12)
@@ -245,6 +247,16 @@ SOURCES: dict[str, Source] = {
             "mesmo com todos fechados.",
         ),
         Source(
+            "snapshot",
+            "Snapshot do ambiente Microsoft (Faturamento)",
+            "SAMI - Snapshot Microsoft",
+            60,
+            {"enabled": True, "frequency": SourceSchedule.FREQ_DAILY, "weekdays": "0,1,2,3,4,5,6", "send_time": "18:00"},
+            help="Guarda contas, licenças, armazenamento dos sites e colaboradores do Protheus para o fechamento do "
+            "Microsoft > Faturamento. Os snapshots diários são apagados depois do tempo de retenção definido em "
+            "Configurações > Microsoft (os usados por um faturamento ficam).",
+        ),
+        Source(
             "despachos",
             "Mapas de movimentação (Envio à Obra)",
             "SAMI - Despachos notebooks",
@@ -274,6 +286,9 @@ def last_sync_at(key: str) -> datetime | None:
     if key == "comprovantes":
         config = db.session.get(EmcReceiptConfig, 1)
         return config.last_checked_at if config and not config.last_error else None
+    if key == "snapshot":
+        return db.session.query(db.func.max(M365Snapshot.taken_at)).filter(
+            M365Snapshot.source == M365Snapshot.SOURCE_SCHEDULED).scalar()
     state = SyncState.query.filter_by(source=key).first()
     return state.last_synced_at if state else None
 
@@ -313,6 +328,8 @@ def next_run(schedule: SourceSchedule) -> datetime | None:
 def claim(key: str) -> bool:
     """Chamado pela tarefa (`--agendado`): True se está na hora — e já marca a execução, para
     outra chamada ao mesmo tempo não repetir."""
+    if is_test_mode():
+        return False
     schedule = get_schedule(key)
     if not SOURCES[key].implemented or not is_due(schedule):
         return False

@@ -132,13 +132,10 @@
         <div class="card card-outline {{ 'card-primary' if category.available else 'card-secondary' }} mb-3" data-category="{{ category.id }}">
             <div class="card-header">
                 <h3 class="card-title fw-semibold">
-                    {% if category.endpoint %}<a href="{{ url_for(category.endpoint) }}" class="link-body-emphasis text-decoration-none">{{ category.label }}</a>
-                    {% else %}{{ category.label }}{% endif %}
+                    {{ category.label }}
                 </h3>
                 <div class="card-tools">
-                    {% if category.available and not category.modules %}
-                        <span class="badge text-bg-primary">Disponível</span>
-                    {% elif category.available %}
+                    {% if category.available %}
                         <span class="badge text-bg-primary">{{ category.modules|selectattr('available')|list|length }} ativo(s)</span>
                     {% else %}
                         <span class="badge text-bg-secondary">Em desenvolvimento</span>
@@ -152,16 +149,6 @@
             <div class="card-body {{ 'p-0' if category.modules }}">
                 {% if category.modules %}
                 <ul class="list-group list-group-flush">
-                    {% if category.endpoint %}
-                    <li class="list-group-item d-flex align-items-center gap-3">
-                        <i class="bi bi-pc-display fs-4"></i>
-                        <div class="flex-grow-1">
-                            <div class="fw-semibold">Todos os {{ category.label|lower }}</div>
-                            {% if category.description %}<div class="small text-secondary">{{ category.description }}</div>{% endif %}
-                        </div>
-                        <a href="{{ url_for(category.endpoint) }}" class="btn btn-outline-primary btn-sm text-nowrap">Abrir <i class="bi bi-arrow-right"></i></a>
-                    </li>
-                    {% endif %}
                     {% for module in category.modules %}
                     <li class="list-group-item d-flex align-items-center gap-3 {{ 'text-secondary' if not module.available }}">
                         <i class="bi {{ module_icons.get(module.id, 'bi-circle') }} fs-4"></i>
@@ -177,12 +164,6 @@
                     </li>
                     {% endfor %}
                 </ul>
-                {% elif category.endpoint %}
-                    {# Seção sem submódulos (Softwares): descrição + atalho para a tela. #}
-                    <div class="d-flex align-items-center gap-3">
-                        <div class="flex-grow-1 small text-secondary">{{ category.description }}</div>
-                        <a href="{{ url_for(category.endpoint) }}" class="btn btn-outline-primary btn-sm text-nowrap">Abrir <i class="bi bi-arrow-right"></i></a>
-                    </div>
                 {% else %}
                     <p class="text-secondary mb-0">{{ category.description }}</p>
                 {% endif %}

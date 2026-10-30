@@ -1,0 +1,33 @@
+{# Regras de centro de custo do rateio de telefonia (TelecomConfig). Usa config da rota. #}
+<form method="post" action="{{ url_for('telefonia_faturamento.regras') }}" class="card card-outline card-secondary mb-3 collapsed-card" id="regras">
+    <input type="hidden" name="voltar" value="{{ request.url }}">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-signpost-split me-1"></i>Regras de centro de custo</h3>
+        <div class="card-tools">
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar regras">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i><i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label" for="sede_group">Somados à sede (M.002) no rateio</label>
+                <input class="form-control" id="sede_group" name="sede_group" value="{{ config.sede_group }}">
+                <div class="form-text">Como o "Sede - TI" da planilha. Separe por vírgula.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="no_general_share">Não recebem custos gerais</label>
+                <input class="form-control" id="no_general_share" name="no_general_share" value="{{ config.no_general_share }}">
+                <div class="form-text">Compra de aparelho, multa de cancelamento e ajuste são divididos pelo número de linhas dos demais centros de custo.</div>
+            </div>
+        </div>
+        <ul class="small text-secondary mt-3 mb-0">
+            <li>Quem paga cada linha: a filial de quem está com ela no fim do período (ZZ4_DTINI até o fim e ZZ4_DTFIM em branco),
+                mesmo que tenha trocado de usuário no período; senão, a de quem a devolveu dentro do período (ZZ4_DTFIM no período); senão, a sede — "DISPONIVEL" (uso terminou antes do período),
+                "SEM USO" (só a linha, sem colaborador) ou não encontrada no Protheus.</li>
+            <li>A view do Protheus fica em Configurações &gt; Conexões &gt; Protheus, funcionalidade "Faturamento Telefonia".</li>
+        </ul>
+    </div>
+    <div class="card-footer"><button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-save me-1"></i>Gravar regras</button></div>
+</form>

@@ -47,3 +47,18 @@ class Config:
     # Endereço do SAMI usado nos links dos e-mails automáticos (sami/notifications.py). Sem
     # SAMI_BASE_URL, usa o nome completo deste servidor e a porta do serviço.
     BASE_URL = os.environ.get("SAMI_BASE_URL") or f"http://{socket.getfqdn().lower()}:{os.environ.get('SAMI_PORT', '8080')}"
+
+    # Modo de teste (SAMI_MODO_TESTE=1 no .env de uma cópia local): nenhuma atualização
+    # automática (tarefas agendadas, e-mails agendados, leitura do Graph pelos widgets) e
+    # nenhum bloqueio/desbloqueio de máquina no Absolute. Ver is_test_mode().
+    TEST_MODE = os.environ.get("SAMI_MODO_TESTE", "").strip().lower() in ("1", "true", "sim")
+
+
+TEST_MODE_MESSAGE = "SAMI em modo de teste: bloqueio e desbloqueio de máquinas desabilitados."
+
+
+def is_test_mode() -> bool:
+    """SAMI_MODO_TESTE ligado (precisa de app context, como todo o resto do SAMI)."""
+    from flask import current_app
+
+    return bool(current_app.config.get("TEST_MODE"))

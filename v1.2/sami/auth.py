@@ -46,6 +46,21 @@ def require_admin():
         return redirect(url_for("dashboard.index"))
 
 
+def require_permission(permission: str):
+    """`before_request` dos blueprints que exigem uma permissão do cadastro de usuários
+    (User.PERMISSIONS, ex.: "faturamento") — vale para todas as rotas do blueprint."""
+
+    def check():
+        if not current_user.is_authenticated:
+            return current_app.login_manager.unauthorized()
+        if not current_user.has_permission(permission):
+            label = User.PERMISSIONS[permission][0]
+            flash(f"Acesso restrito a usuários com a permissão \"{label}\" (cadastro de usuários).", "danger")
+            return redirect(url_for("dashboard.index"))
+
+    return check
+
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if current_user.is_authenticated:

@@ -58,6 +58,18 @@ FEATURES: dict[str, Feature] = {
             "Licenças de software (tabela ZZY): chave, NF, vencimento e colaborador que usa (IDENT).",
             "VIEW_BI_TI_SOFT",
         ),
+        Feature(
+            "faturamento",
+            "Faturamento Microsoft",
+            "Colaboradores (FILIAL, MAT, NOME, ADMISSA, DEMISSA, CENTRO_CUSTO, SITUACAO, EMAIL): filial que paga "
+            "as licenças de cada conta do Microsoft 365.",
+        ),
+        Feature(
+            "telefonia",
+            "Faturamento Telefonia",
+            "Movimentação das linhas telefônicas (RA_FILIAL, RA_MAT, RA_NOME, ZAC_NUMERO, ZAC_OPERAD, ZAC_STATUS, "
+            "ZZ4_DTINI, ZZ4_DTFIM, ZZ4_DESCPT...): quem usou cada linha no período do rateio da conta da operadora.",
+        ),
     )
 }
 

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from sami.config import is_test_mode
 from sami.extensions import db
 from sami.models import (
     M365Config,
@@ -302,7 +303,10 @@ def import_history(path: Path, items: list[dict] | None = None) -> str:
 
 def ensure_fresh(max_age_seconds: int = MIN_REFRESH_SECONDS) -> None:
     """Chamado pelos widgets: lê o Graph se a última leitura tem mais de `max_age_seconds`.
-    Se outra requisição já está lendo, devolve na hora (o widget recebe o que há no banco)."""
+    Se outra requisição já está lendo, devolve na hora (o widget recebe o que há no banco).
+    No modo de teste não lê (só o botão "Atualizar agora" do módulo)."""
+    if is_test_mode():
+        return
     config = get_config()
     if config.last_checked_at and datetime.utcnow() - config.last_checked_at < timedelta(seconds=max_age_seconds):
         return

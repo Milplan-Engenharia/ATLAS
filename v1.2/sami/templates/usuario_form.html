@@ -71,9 +71,16 @@
                 <input type="hidden" name="is_admin" value="on">
                 <div class="form-text">Você não pode remover o seu próprio perfil de administrador.</div>
             {% else %}
-                <div class="form-text">Administradores acessam também Usuários e Configurações.</div>
             {% endif %}
         </div>
+        <h6 class="mt-4 mb-2">Permissões</h6>
+        {% for perm, (label, description) in permissions.items() %}
+        <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" role="switch" id="perm_{{ perm }}" name="perm_{{ perm }}"
+                   {{ 'checked' if user.granted(perm) }}>
+            <label class="form-check-label" for="perm_{{ perm }}">{{ label }}</label>
+        </div>
+        {% endfor %}
     </div>
     <div class="card-footer d-flex gap-2">
         <button type="submit" class="btn btn-primary">{{ 'Cadastrar' if is_new else 'Salvar' }}</button>

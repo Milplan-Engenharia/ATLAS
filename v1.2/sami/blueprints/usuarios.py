@@ -27,7 +27,7 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 @login_required
 def index():
     users = User.query.order_by(User.active.desc(), User.first_name.asc(), User.username.asc()).all()
-    return render_template("usuarios.html", users=users)
+    return render_template("usuarios.html", users=users, permissions=User.PERMISSIONS)
 
 
 @bp.route("/novo", methods=["GET", "POST"])
@@ -44,7 +44,7 @@ def novo():
         for e in errors:
             flash(e, "danger")
         user = _FormEcho(user, request.form, is_new=True)
-    return render_template("usuario_form.html", user=user, is_new=True)
+    return render_template("usuario_form.html", user=user, is_new=True, permissions=User.PERMISSIONS)
 
 
 @bp.route("/<int:user_id>", methods=["GET", "POST"])
@@ -60,7 +60,7 @@ def editar(user_id):
         for e in errors:
             flash(e, "danger")
         user = _FormEcho(user, request.form, is_new=False)
-    return render_template("usuario_form.html", user=user, is_new=False)
+    return render_template("usuario_form.html", user=user, is_new=False, permissions=User.PERMISSIONS)
 
 
 def _apply_form(user: User, is_new: bool) -> list[str]:
@@ -127,6 +127,8 @@ def _apply_form(user: User, is_new: bool) -> list[str]:
     user.email = email
     user.active = active
     user.is_admin = is_admin
+    for perm in User.PERMISSIONS:
+        setattr(user, f"can_{perm}", form.get(f"perm_{perm}") == "on")
     if password:
         user.set_password(password)
     if not is_new:
@@ -147,6 +149,13 @@ class _FormEcho:
         self.email = form.get("email", "")
         self.active = form.get("active") == "on"
         self.is_admin = form.get("is_admin") == "on"
+        self.permissions = {perm for perm in User.PERMISSIONS if form.get(f"perm_{perm}") == "on"}
         self.created_at = user.created_at
         self.updated_at = user.updated_at
         self.updated_by = user.updated_by
+
+    def granted(self, permission: str) -> bool:
+        return permission in self.permissions
+
+    def has_permission(self, permission: str) -> bool:
+        return self.is_admin or self.granted(permission)

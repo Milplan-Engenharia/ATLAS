@@ -1,0 +1,74 @@
+{# Novo snapshot do ambiente Microsoft (Faturamento): leitura do Graph agora ou importação dos
+   CSVs das coletas. Usa graph_ready e protheus_ready da rota. #}
+<div class="modal fade" id="snapshot-modal" tabindex="-1" aria-labelledby="snapshot-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="snapshot-titulo"><i class="bi bi-camera me-1"></i>Novo snapshot do ambiente Microsoft</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <ul class="nav nav-tabs mb-3" role="tablist">
+                    <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#snap-graph" type="button" role="tab">Ler do Microsoft 365 agora</button></li>
+                    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#snap-arquivos" type="button" role="tab">Importar arquivos</button></li>
+                </ul>
+                <div class="tab-content">
+                    <form method="post" action="{{ url_for('faturamento.snapshot_graph') }}" enctype="multipart/form-data"
+                          class="tab-pane fade show active" id="snap-graph" role="tabpanel">
+                        <input type="hidden" name="voltar" value="{{ request.url }}">
+                        {% if not graph_ready %}
+                        <div class="callout callout-warning small">Configure o aplicativo do Microsoft 365 em Configurações &gt; Microsoft.</div>
+                        {% endif %}
+                        <p class="small text-secondary">Lê contas e licenças atribuídas (<code>/users</code>, <code>/subscribedSkus</code>) e o armazenamento
+                            de cada site do SharePoint (relatório dos últimos 7 dias). O aplicativo do Microsoft 365 precisa das permissões de aplicativo
+                            <strong>User.Read.All</strong> (ou Directory.Read.All), <strong>Organization.Read.All</strong>, <strong>Reports.Read.All</strong>
+                            e <strong>Sites.Read.All</strong> (esta pode estar no aplicativo de Conexões &gt; SharePoint).</p>
+                        <label class="form-label" for="snap-protheus">Colaboradores do Protheus</label>
+                        <input type="file" class="form-control" id="snap-protheus" name="protheus" accept=".csv" {{ 'required' if not protheus_ready }}>
+                        <div class="form-text">{% if protheus_ready %}Em branco: lê a view configurada (funcionalidade "Faturamento Microsoft"). Ou envie o CSV da view.
+                            {% else %}A view do Protheus não está configurada: envie o CSV da view (separador ";"; colunas FILIAL, MAT, NOME, ADMISSA, DEMISSA, CENTRO_CUSTO, SITUACAO, EMAIL).{% endif %}</div>
+                        <label class="form-label mt-3" for="snap-obs">Observação</label>
+                        <input class="form-control" id="snap-obs" name="observacao" maxlength="255" placeholder="ex.: fechamento de setembro">
+                        <div class="text-end mt-3">
+                            <button type="submit" class="btn btn-primary" {{ 'disabled' if not graph_ready }}><i class="bi bi-camera me-1"></i>Tirar snapshot</button>
+                        </div>
+                    </form>
+                    <form method="post" action="{{ url_for('faturamento.snapshot_arquivos') }}" enctype="multipart/form-data"
+                          class="tab-pane fade" id="snap-arquivos" role="tabpanel">
+                        <p class="small text-secondary">CSVs gerados pelos scripts da pasta <code>Documentação\Faturamento Lattine</code>
+                            (<code>Coletar-LicencasM365.ps1</code> e <code>Coletar-ArmazenamentoSharePoint.ps1</code>).</p>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label" for="arq-licencas">Licenças por conta <span class="text-danger">*</span></label>
+                                <input type="file" class="form-control" id="arq-licencas" name="licencas" accept=".csv" required>
+                                <div class="form-text">m365_licencas_&lt;data&gt;.csv</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="arq-skus">Quantidades das licenças</label>
+                                <input type="file" class="form-control" id="arq-skus" name="skus" accept=".csv">
+                                <div class="form-text">m365_skus_&lt;data&gt;.csv (opcional)</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="arq-armazenamento">Armazenamento dos sites <span class="text-danger">*</span></label>
+                                <input type="file" class="form-control" id="arq-armazenamento" name="armazenamento" accept=".csv" required>
+                                <div class="form-text">sharepoint_armazenamento_&lt;data&gt;.csv</div>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="arq-protheus">Colaboradores do Protheus {% if not protheus_ready %}<span class="text-danger">*</span>{% endif %}</label>
+                                <input type="file" class="form-control" id="arq-protheus" name="protheus" accept=".csv" {{ 'required' if not protheus_ready }}>
+                                <div class="form-text">CSV da view ({{ 'em branco: lê a view configurada' if protheus_ready else 'a view não está configurada' }})</div>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label" for="arq-obs">Observação</label>
+                                <input class="form-control" id="arq-obs" name="observacao" maxlength="255">
+                            </div>
+                        </div>
+                        <div class="text-end mt-3">
+                            <button type="submit" class="btn btn-primary"><i class="bi bi-upload me-1"></i>Importar snapshot</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

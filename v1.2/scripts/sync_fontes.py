@@ -1,7 +1,8 @@
 """Atualiza uma fonte de dados: dispositivos do Absolute, itens de contrato da EMC,
 comprovantes de entrega da EMC (e-mail -> desktops no Envio à Obra), a view do Protheus
-(licenças de software — Softwares > Contratados) ou as licenças do Microsoft 365
-(Microsoft > Movimentações de Licenças).
+(licenças de software — Softwares > Contratados), as licenças do Microsoft 365
+(Microsoft > Movimentações de Licenças) ou o snapshot diário do ambiente Microsoft
+(Microsoft > Faturamento; tarefa "SAMI - Snapshot Microsoft", também apaga os fora da retenção).
 
 Mesma sincronização do botão "Atualizar dados" das telas (`data_sync.sync_absolute` /
 `data_sync.sync_emc`) e do "Ler comprovantes agora" do Envio à Obra
@@ -16,6 +17,7 @@ Uso:
     venv\\Scripts\\python.exe scripts\\sync_fontes.py comprovantes
     venv\\Scripts\\python.exe scripts\\sync_fontes.py protheus
     venv\\Scripts\\python.exe scripts\\sync_fontes.py m365
+    venv\\Scripts\\python.exe scripts\\sync_fontes.py snapshot
 
 Registro em logs/sync_fontes.log (só as execuções que atualizaram algo ou deram erro).
 Códigos de saída: 0 ok (ou fora da hora); 1 erro; 2 fonte inválida.
@@ -34,12 +36,13 @@ from sami.comprovantes_emc import process_receipts  # noqa: E402
 from sami.config import BASE_DIR  # noqa: E402
 from sami.data_sync import sync_absolute, sync_emc  # noqa: E402
 from sami.extensions import db  # noqa: E402
+from sami.faturamento import FaturamentoError, daily_snapshot  # noqa: E402
 from sami.licencas import sync_from_protheus  # noqa: E402
 from sami.m365 import refresh as refresh_m365  # noqa: E402
 from sami.timezone import BRASILIA  # noqa: E402
 
 LOG_PATH = os.path.join(BASE_DIR, "logs", "sync_fontes.log")
-FONTES = ("absolute", "emc", "comprovantes", "protheus", "m365")
+FONTES = ("absolute", "emc", "comprovantes", "protheus", "m365", "snapshot")
 
 log = logging.getLogger("sync_fontes")
 
@@ -73,6 +76,12 @@ def sync(fonte: str) -> tuple[bool, str]:
     if fonte == "m365":
         result = refresh_m365()
         return result.error is None, result.summary
+    if fonte == "snapshot":
+        try:
+            return True, daily_snapshot(performed_by)
+        except FaturamentoError as exc:
+            db.session.rollback()
+            return False, str(exc)
     if fonte == "protheus":
         result = sync_from_protheus(performed_by)
         if result.error:

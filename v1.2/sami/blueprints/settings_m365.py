@@ -12,7 +12,8 @@ from flask_login import current_user, login_required
 from sami import m365
 from sami.blueprints.settings import bp
 from sami.extensions import db
-from sami.models import M365ApiToken, M365Participant, M365Sku, SharePointConfig, User
+from sami.faturamento import MAX_RETENTION_DAYS, prune_snapshots
+from sami.models import M365ApiToken, M365Participant, M365Sku, M365Snapshot, SharePointConfig, User
 from sami.security import encrypt_secret
 from sami.sharepoint_client import SharePointError
 
@@ -41,7 +42,35 @@ def settings_context() -> dict:
         "m365_participants": participants,
         "m365_sessions": sessions,
         "m365_participant_count": sum(1 for p in participants.values() if p.is_requester or p.is_provisioner),
+        "snapshot_max_retention": MAX_RETENTION_DAYS,
+        "snapshot_counts": {
+            "diarios": M365Snapshot.query.filter_by(source=M365Snapshot.SOURCE_SCHEDULED).count(),
+            "mais_antigo": db.session.query(db.func.min(M365Snapshot.taken_at))
+            .filter(M365Snapshot.source == M365Snapshot.SOURCE_SCHEDULED).scalar(),
+        },
     }
+
+
+@bp.route("/m365/snapshots", methods=["POST"])
+@login_required
+def save_m365_snapshots():
+    """Retenção dos snapshots diários do Faturamento (1 a MAX_RETENTION_DAYS dias)."""
+    target = redirect(url_for("settings.index") + TAB_CONNECTION)
+    try:
+        days = int(request.form.get("snapshot_retention_days", ""))
+    except ValueError:
+        days = 0
+    if not 1 <= days <= MAX_RETENTION_DAYS:
+        flash(f"A retenção dos snapshots deve ficar entre 1 e {MAX_RETENTION_DAYS} dias.", "danger")
+        return target
+    config = m365.get_config()
+    config.snapshot_retention_days = days
+    config.updated_at = config.updated_at or datetime.utcnow()
+    db.session.commit()
+    removed = prune_snapshots(days)
+    flash(f"Snapshots diários guardados por {days} dia(s)."
+          + (f" {removed} snapshot(s) mais antigo(s) apagado(s)." if removed else ""), "success")
+    return target
 
 
 @bp.route("/m365", methods=["POST"])

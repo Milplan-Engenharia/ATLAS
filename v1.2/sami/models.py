@@ -22,6 +22,9 @@ class User(UserMixin, db.Model):
     active = db.Column(db.Boolean, nullable=False, default=True)
     # Só administradores acessam Usuários e Configurações (sami/auth.py::require_admin).
     is_admin = db.Column(db.Boolean, nullable=False, default=False)
+    # Permissão "Faturamento": Microsoft > Faturamento e as próximas telas de faturamento
+    # (sami/auth.py::require_permission, ToolModule.permission). Administradores já têm todas.
+    can_faturamento = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
@@ -34,6 +37,19 @@ class User(UserMixin, db.Model):
     @property
     def full_name(self) -> str:
         return f"{self.first_name} {self.last_name}".strip()
+
+    # Permissões por tela, além do perfil (id -> (rótulo, descrição)). Cada uma é a coluna can_<id>.
+    PERMISSIONS = {
+        "faturamento": ("Faturamento", "Microsoft > Faturamento e as próximas telas de faturamento."),
+    }
+
+    def granted(self, permission: str) -> bool:
+        """Permissão marcada no cadastro (sem contar o perfil de administrador)."""
+        return bool(getattr(self, f"can_{permission}", False))
+
+    def has_permission(self, permission: str) -> bool:
+        # Administradores têm todas as permissões.
+        return bool(self.is_admin) or self.granted(permission)
 
     def set_password(self, password: str) -> None:
         self.password_hash = generate_password_hash(password)
@@ -1031,6 +1047,8 @@ class M365Config(db.Model):
     widget_interval_minutes = db.Column(db.Integer, nullable=False, default=1)
     alert_default = db.Column(db.Integer, nullable=False, default=0)
     show_unmapped_negative = db.Column(db.Boolean, nullable=False, default=True)
+    # Microsoft > Faturamento: dias que os snapshots diários ficam guardados (1 a 180).
+    snapshot_retention_days = db.Column(db.Integer, nullable=False, default=90)
     last_checked_at = db.Column(db.DateTime, nullable=True)  # UTC: última leitura (com ou sem erro)
     last_success_at = db.Column(db.DateTime, nullable=True)  # UTC: última leitura bem-sucedida
     last_error = db.Column(db.Text, nullable=True)
@@ -1177,3 +1195,303 @@ class M365RequestEvent(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
     request = db.relationship("M365LicenseRequest")
+
+
+# ---------------------------------------------------------------------------------------
+# Microsoft > Faturamento (rateio da fatura da Lattine entre obras/filiais e sede)
+# Regras em sami/faturamento.py; tela em blueprints/faturamento.py.
+# ---------------------------------------------------------------------------------------
+
+
+class M365Snapshot(db.Model):
+    """Foto do ambiente Microsoft num dia: contas e licenças atribuídas, quantidades de cada
+    licença, armazenamento de cada site do SharePoint e a view de colaboradores do Protheus.
+    O faturamento de uma competência é calculado sobre o snapshot escolhido."""
+
+    __tablename__ = "m365_snapshots"
+
+    SOURCE_GRAPH = "graph"
+    SOURCE_FILES = "arquivos"
+    # Snapshot diário da tarefa "SAMI - Snapshot Microsoft": é o único apagado pela retenção
+    # (M365Config.snapshot_retention_days); os tirados ou importados na tela ficam até alguém excluir.
+    SOURCE_SCHEDULED = "agendado"
+    SOURCE_LABELS = {SOURCE_GRAPH: "Microsoft Graph", SOURCE_FILES: "Arquivos importados",
+                     SOURCE_SCHEDULED: "Diário (agendado)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    taken_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
+    taken_by = db.Column(db.String(80), nullable=False)
+    source = db.Column(db.String(10), nullable=False, default=SOURCE_GRAPH)
+    collected_on = db.Column(db.Date, nullable=True)  # dia dos dados de contas e licenças
+    storage_report_date = db.Column(db.Date, nullable=True)  # Report Refresh Date do Graph
+    protheus_source = db.Column(db.String(255), nullable=True)  # "view" ou nome do arquivo
+    note = db.Column(db.String(255), nullable=True)
+    accounts_count = db.Column(db.Integer, nullable=False, default=0)
+    assignments_count = db.Column(db.Integer, nullable=False, default=0)
+    sites_count = db.Column(db.Integer, nullable=False, default=0)
+    employees_count = db.Column(db.Integer, nullable=False, default=0)
+
+    @property
+    def label(self) -> str:
+        day = self.collected_on.strftime("%d/%m/%Y") if self.collected_on else "?"
+        return f"Snapshot nº {self.id} — {day}"
+
+
+class M365SnapshotSku(db.Model):
+    """Quantidade de cada licença do tenant no snapshot (/subscribedSkus)."""
+
+    __tablename__ = "m365_snapshot_skus"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=False, index=True)
+    sku = db.Column(db.String(120), nullable=False)
+    total = db.Column(db.Integer, nullable=False, default=0)  # prepaidUnits.enabled
+    consumed = db.Column(db.Integer, nullable=False, default=0)  # consumedUnits
+
+
+class M365SnapshotLicense(db.Model):
+    """Uma licença atribuída a uma conta no snapshot (conta × licença)."""
+
+    __tablename__ = "m365_snapshot_licenses"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=False, index=True)
+    user_id = db.Column(db.String(64), nullable=False)
+    display_name = db.Column(db.String(255), nullable=True)
+    mail = db.Column(db.String(255), nullable=True)
+    upn = db.Column(db.String(255), nullable=True)
+    enabled = db.Column(db.Boolean, nullable=True)
+    user_type = db.Column(db.String(20), nullable=True)
+    sku = db.Column(db.String(120), nullable=False)
+
+
+class M365SnapshotSite(db.Model):
+    """Armazenamento de um site do SharePoint no snapshot (getSharePointSiteUsageDetail)."""
+
+    __tablename__ = "m365_snapshot_sites"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=False, index=True)
+    site_id = db.Column(db.String(64), nullable=True)
+    url = db.Column(db.String(500), nullable=True)
+    name = db.Column(db.String(255), nullable=True)
+    storage_bytes = db.Column(db.BigInteger, nullable=False, default=0)
+    is_deleted = db.Column(db.Boolean, nullable=False, default=False)
+    template = db.Column(db.String(60), nullable=True)
+
+
+class M365SnapshotEmployee(db.Model):
+    """Registro da view de colaboradores do Protheus no snapshot (só as colunas do rateio;
+    CPF, função e setor não são guardados)."""
+
+    __tablename__ = "m365_snapshot_employees"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=False, index=True)
+    filial = db.Column(db.String(10), nullable=True)
+    matricula = db.Column(db.String(20), nullable=True)
+    nome = db.Column(db.String(120), nullable=True)
+    admissao = db.Column(db.Date, nullable=True)
+    demissao = db.Column(db.Date, nullable=True)
+    centro_custo = db.Column(db.String(30), nullable=True)
+    situacao = db.Column(db.String(30), nullable=True)
+    email = db.Column(db.String(255), nullable=True)
+
+
+class LattineSkuMap(db.Model):
+    """De-para do nome da licença no pedido da Lattine para a licença do Graph (skuPartNumber),
+    o tipo de cobrança e o grupo (licenças do mesmo grupo dividem o valor entre todas as contas)."""
+
+    __tablename__ = "lattine_sku_map"
+
+    TIPO_USUARIO = "USUARIO"
+    TIPO_ARMAZENAMENTO = "ARMAZENAMENTO"
+    TIPO_CONSUMO = "CONSUMO"
+    TIPO_LABELS = {TIPO_USUARIO: "Por conta", TIPO_ARMAZENAMENTO: "Armazenamento (obras)",
+                   TIPO_CONSUMO: "Consumo (fora da NF)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    order_name = db.Column(db.String(200), unique=True, nullable=False)  # nome no pedido, maiúsculo
+    sku = db.Column(db.String(120), nullable=False, default="")
+    tipo = db.Column(db.String(15), nullable=False, default=TIPO_USUARIO)
+    grupo = db.Column(db.String(120), nullable=True)  # vazio = a própria licença
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def group_key(self) -> str:
+        return self.grupo or self.sku
+
+
+class LattineBilling(db.Model):
+    """Faturamento de uma competência: pedido da Lattine importado + snapshot usado no rateio."""
+
+    __tablename__ = "lattine_billings"
+
+    STATUS_OPEN = "aberto"
+    STATUS_CLOSED = "fechado"
+    STATUS_LABELS = {STATUS_OPEN: "Em conferência", STATUS_CLOSED: "Fechado"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    competencia = db.Column(db.String(7), unique=True, nullable=False)  # AAAA-MM
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=True)
+    file_name = db.Column(db.String(255), nullable=True)
+    imported_at = db.Column(db.DateTime, nullable=True)
+    imported_by = db.Column(db.String(80), nullable=True)
+    nf_numero = db.Column(db.String(30), nullable=True)
+    nf_valor = db.Column(db.Numeric(12, 2), nullable=True)
+    nf_vencimento = db.Column(db.Date, nullable=True)
+    status = db.Column(db.String(10), nullable=False, default=STATUS_OPEN)
+    closed_at = db.Column(db.DateTime, nullable=True)
+    closed_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    snapshot = db.relationship("M365Snapshot")
+    items = db.relationship("LattineBillingItem", order_by="LattineBillingItem.linha",
+                            cascade="all, delete-orphan", back_populates="billing")
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def is_closed(self) -> bool:
+        return self.status == self.STATUS_CLOSED
+
+
+class LattineBillingItem(db.Model):
+    """Linha do pedido da Lattine: seção (ANUAL, MENSAL, ADICOES, CONSUMO), licença, quantidade e valor."""
+
+    __tablename__ = "lattine_billing_items"
+
+    SECAO_LABELS = {"ANUAL": "Anual (parcela)", "MENSAL": "Mensal", "ADICOES": "Adições no período",
+                    "CONSUMO": "Consumo Azure"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("lattine_billings.id"), nullable=False, index=True)
+    linha = db.Column(db.Integer, nullable=False)  # linha na planilha da Lattine
+    secao = db.Column(db.String(10), nullable=False)
+    nome = db.Column(db.String(200), nullable=False)
+    contrato = db.Column(db.String(60), nullable=True)
+    quantidade = db.Column(db.Numeric(12, 2), nullable=True)
+    preco = db.Column(db.Numeric(14, 4), nullable=True)
+    valor = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+
+    billing = db.relationship("LattineBilling", back_populates="items")
+
+
+# ---------------------------------------------------------------------------------------
+# Telefonia > Faturamento (rateio da conta das operadoras entre obras/filiais e sede)
+# Regras em sami/telefonia.py; tela em blueprints/telefonia.py.
+# ---------------------------------------------------------------------------------------
+
+
+class TelecomConfig(db.Model):
+    """Regras gerais do rateio de telefonia (linha única, id=1), editáveis na tela do módulo."""
+
+    __tablename__ = "telecom_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    # Centros de custo somados à sede no rateio (como "Sede - TI" da planilha: M.002 + M.017...).
+    sede_group = db.Column(db.String(255), nullable=False, default="M.017, M.018, M.019")
+    # Centros de custo que não recebem a parte dos custos gerais (aparelhos, multas, ajuste).
+    no_general_share = db.Column(db.String(255), nullable=False, default="M.002, M.902")
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+
+class TelecomBilling(db.Model):
+    """Faturamento de uma conta de operadora numa competência: lançamentos importados da
+    operadora, situação das linhas no Protheus no período do rateio e os valores unitários."""
+
+    __tablename__ = "telecom_billings"
+    __table_args__ = (db.UniqueConstraint("operator", "account", "competencia", name="uq_telecom_billing"),)
+
+    OPERATORS = {"vivo": "Vivo", "claro": "Claro"}
+    STATUS_OPEN = "aberto"
+    STATUS_CLOSED = "fechado"
+    STATUS_LABELS = {STATUS_OPEN: "Em conferência", STATUS_CLOSED: "Fechado"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    operator = db.Column(db.String(10), nullable=False)
+    account = db.Column(db.String(30), nullable=False, default="")  # número da conta na operadora
+    competencia = db.Column(db.String(7), nullable=False)  # AAAA-MM (mês de referência da fatura)
+    invoice_start = db.Column(db.Date, nullable=True)  # período da fatura
+    invoice_end = db.Column(db.Date, nullable=True)
+    period_start = db.Column(db.Date, nullable=True)  # período do rateio (escolhido pelo analista)
+    period_end = db.Column(db.Date, nullable=True)
+    invoice_total = db.Column(db.Numeric(12, 2), nullable=True)  # total a pagar da fatura (conferência)
+    due_date = db.Column(db.Date, nullable=True)
+    adjustment = db.Column(db.Numeric(12, 2), nullable=False, default=0)  # ajuste manual (custo geral)
+    file_name = db.Column(db.String(255), nullable=True)
+    imported_at = db.Column(db.DateTime, nullable=True)
+    imported_by = db.Column(db.String(80), nullable=True)
+    protheus_source = db.Column(db.String(255), nullable=True)  # "view" ou nome do arquivo
+    protheus_loaded_at = db.Column(db.DateTime, nullable=True)
+    protheus_loaded_by = db.Column(db.String(80), nullable=True)
+    status = db.Column(db.String(10), nullable=False, default=STATUS_OPEN)
+    closed_at = db.Column(db.DateTime, nullable=True)
+    closed_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def operator_label(self) -> str:
+        return self.OPERATORS.get(self.operator, self.operator)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def is_closed(self) -> bool:
+        return self.status == self.STATUS_CLOSED
+
+
+class TelecomCharge(db.Model):
+    """Lançamentos da operadora somados por linha × tipo × descrição (o CSV da Vivo tem um
+    lançamento por ligação/sessão de dados; guardar a soma basta para o rateio)."""
+
+    __tablename__ = "telecom_charges"
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("telecom_billings.id"), nullable=False, index=True)
+    line = db.Column(db.String(20), nullable=False, index=True)
+    kind = db.Column(db.String(10), nullable=False)  # tipo da operadora (ASS, VC1, DDS...)
+    description = db.Column(db.String(255), nullable=False, default="")
+    count = db.Column(db.Integer, nullable=False, default=0)  # lançamentos somados
+    seconds = db.Column(db.Integer, nullable=False, default=0)  # duração das ligações
+    quantity = db.Column(db.Float, nullable=False, default=0)  # dados (KB) e afins
+    value = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+
+
+class TelecomAssignment(db.Model):
+    """Registro da view de movimentação de linhas do Protheus (só a operadora do faturamento),
+    lido para o período do rateio."""
+
+    __tablename__ = "telecom_assignments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("telecom_billings.id"), nullable=False, index=True)
+    line = db.Column(db.String(20), nullable=False, index=True)
+    filial = db.Column(db.String(10), nullable=True)
+    matricula = db.Column(db.String(20), nullable=True)
+    nome = db.Column(db.String(120), nullable=True)
+    start = db.Column(db.Date, nullable=True)  # ZZ4_DTINI
+    end = db.Column(db.Date, nullable=True)  # ZZ4_DTFIM
+    line_status = db.Column(db.String(5), nullable=True)  # ZAC_STATUS
+    device = db.Column(db.String(200), nullable=True)  # ZZ4_DESCPT
+
+
+class TelecomBudget(db.Model):
+    """Valor unitário de um centro de custo no faturamento, informado pelo analista: um número (não
+    R$) pelo qual o total do centro de custo é dividido ("consumo do valor unitário")."""
+
+    __tablename__ = "telecom_budgets"
+    __table_args__ = (db.UniqueConstraint("billing_id", "cost_center", name="uq_telecom_budget"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("telecom_billings.id"), nullable=False, index=True)
+    cost_center = db.Column(db.String(20), nullable=False)
+    value = db.Column(db.Numeric(12, 2), nullable=False, default=0)

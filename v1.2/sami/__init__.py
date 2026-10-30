@@ -5,7 +5,7 @@ from datetime import timedelta
 import click
 from flask import Flask, request
 
-from sami.catalog import TOOL_CATEGORIES
+from sami.catalog import visible_categories
 from sami.config import Config, INSTANCE_DIR
 from sami.extensions import db, login_manager
 from sami.timezone import format_brasilia
@@ -37,6 +37,7 @@ def create_app(config_class=Config):
     from sami.blueprints import (
         contratados,
         dashboard,
+        faturamento,
         geral,
         m365,
         m365_api,
@@ -47,6 +48,7 @@ def create_app(config_class=Config):
         notificacoes,
         registro,
         settings,
+        telefonia,
         usuarios,
     )
 
@@ -62,12 +64,17 @@ def create_app(config_class=Config):
     app.register_blueprint(contratados.bp)
     app.register_blueprint(m365.bp)
     app.register_blueprint(m365_api.bp)
+    app.register_blueprint(faturamento.bp)
+    app.register_blueprint(telefonia.bp)
     app.register_blueprint(registro.bp)
     app.register_blueprint(usuarios.bp)
 
     @app.context_processor
     def inject_catalog():
-        return {"tool_categories": TOOL_CATEGORIES}
+        # sami_test_mode: selo "Modo de teste" no topo (várias telas passam o próprio `config`).
+        from flask_login import current_user
+
+        return {"tool_categories": visible_categories(current_user), "sami_test_mode": app.config["TEST_MODE"]}
 
     # Datas do banco (UTC) sempre exibidas no horário de Brasília: {{ dt|brt }}.
     app.add_template_filter(format_brasilia, "brt")

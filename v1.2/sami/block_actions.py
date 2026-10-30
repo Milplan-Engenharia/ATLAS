@@ -7,6 +7,7 @@ sempre ações manuais, com confirmação explícita do analista, sempre logadas
 não precise ser reimplementada em cada módulo.
 """
 from sami.absolute_client import AbsoluteApiError, AbsoluteClient
+from sami.config import TEST_MODE_MESSAGE, is_test_mode
 from sami.extensions import db
 from sami.models import AbsoluteCredential, AuditLog, Device
 from sami.security import decrypt_secret
@@ -94,6 +95,8 @@ def freeze_devices(
     """Executa o bloqueio (freeze) e grava o audit_log. Retorna (sucesso, mensagem).
 
     `reverts_log_id`: id do registro que este bloqueio desfaz (tela Registro)."""
+    if is_test_mode():
+        return False, TEST_MODE_MESSAGE
     client = _get_absolute_client()
     if client is None:
         return False, "Configure as credenciais do Absolute antes de bloquear máquinas."
@@ -135,6 +138,8 @@ def remove_freeze(
     """Executa o desbloqueio (remove-freeze) e grava o audit_log. Retorna (sucesso, mensagem).
 
     `reverts_log_id`: id do registro que este desbloqueio desfaz (tela Registro)."""
+    if is_test_mode():
+        return False, TEST_MODE_MESSAGE
     client = _get_absolute_client()
     if client is None:
         return False, "Configure as credenciais do Absolute antes de desbloquear máquinas."
