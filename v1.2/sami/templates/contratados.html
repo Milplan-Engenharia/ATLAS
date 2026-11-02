@@ -12,6 +12,10 @@
     <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importar-modal">
         <i class="bi bi-upload me-1"></i>Importar planilha
     </button>
+    <a href="{{ url_for('contratados.planilha_xlsx') }}{{ ('?' ~ request.query_string.decode()) if request.query_string }}"
+       class="btn btn-outline-primary btn-sm" title="Licenças da lista (com os filtros atuais) na planilha de importação: altere e importe de volta">
+        <i class="bi bi-file-earmark-spreadsheet me-1"></i>Baixar para atualizar
+    </a>
     {% endif %}
     <a href="{{ url_for('contratados.catalogo') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-journal-bookmark me-1"></i>Catálogo</a>
     <a href="{{ url_for('contratados.exportar_csv') }}{{ ('?' ~ request.query_string.decode()) if request.query_string }}"
@@ -41,9 +45,8 @@
 <div class="callout callout-info mb-3 d-flex flex-wrap align-items-center gap-3">
     <div class="flex-grow-1">
         <h5 class="mb-1"><i class="bi bi-database-down me-1"></i>Copiar as licenças da view do Protheus (uma única vez)</h5>
-        As licenças passam a ser geridas só pelo SAMI. A cópia lê a VIEW_BI_TI_SOFT, padroniza (códigos, duplicidades,
-        softwares, fornecedores, vencimentos) e mostra uma prévia antes de gravar.
-        {% if old_copy_count %}<div class="small text-secondary mt-1">{{ old_copy_count }} licença(s) da sincronização antiga serão convertidas.</div>{% endif %}
+        As licenças passam a ser geridas só pelo SAMI. A cópia lê a VIEW_BI_TI_SOFT, padroniza (cada licença com código
+        próprio, softwares, fornecedores e vencimentos) e mostra as licenças como ficarão no SAMI antes de gravar.
     </div>
     <a href="{{ url_for('contratados.copia_protheus') }}" class="btn btn-info btn-sm text-nowrap"><i class="bi bi-eye me-1"></i>Ver prévia da cópia</a>
 </div>
@@ -78,7 +81,7 @@
 {% if total_count %}
     {% call filter_card(url_for('contratados.index'), url_for('contratados.index'), filters) %}
         {{ text_filter('descricao', 'Software', filters.descricao) }}
-        {{ text_filter('codigo', 'Código (SAMI ou Protheus)', filters.codigo) }}
+        {{ text_filter('codigo', 'Código', filters.codigo) }}
         {{ text_filter('colaborador', 'Colaborador', filters.colaborador) }}
         {{ text_filter('matricula', 'Matrícula', filters.matricula) }}
         {{ text_filter('centro_custo', 'Centro de custo', filters.centro_custo) }}
@@ -180,7 +183,6 @@
                     <td class="ps-3 text-nowrap">
                         <a href="{{ url_for('contratados.detalhe', license_id=lic.id) }}" class="fw-semibold font-monospace">{{ lic.codigo }}</a>
                         {% if pend %}<i class="bi bi-exclamation-circle-fill text-danger ms-1" title="Pendências: {{ pend|join('; ') }}"></i>{% endif %}
-                        {% if lic.codigo_legado %}<div class="small text-secondary" title="Código no Protheus">{{ lic.codigo_legado }}</div>{% endif %}
                     </td>
                     <td class="fw-semibold">{{ lic.descricao or '—' }}</td>
                     <td class="text-nowrap">
@@ -230,25 +232,24 @@
     <div class="modal-dialog modal-lg">
         <form method="post" action="{{ url_for('contratados.importar') }}" enctype="multipart/form-data" class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="importar-titulo"><i class="bi bi-upload me-1"></i>Importar planilha de licenças</h5>
+                <h5 class="modal-title" id="importar-titulo"><i class="bi bi-upload me-1"></i>Importar planilha (incluir ou atualizar licenças)</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
             <div class="modal-body">
-                <label for="arquivo" class="form-label">Planilha (.xlsx ou .csv, até 5 MB)</label>
+                <label for="arquivo" class="form-label">Planilha .xlsx (até 5 MB)</label>
                 <input type="file" class="form-control" id="arquivo" name="arquivo" accept=".xlsx,.csv" required>
                 <ul class="small text-secondary mt-3 mb-0">
-                    <li>Primeira linha = cabeçalho: Software, Sigla, Código, Chave, Perpétua, Vencimento, Valor, Fornecedor, CNPJ, NF,
-                        Data NF, Locado, Filial compra, Status, Matrícula, Colaborador, Centro de custo, Observação
-                        (os nomes da view do Protheus, ZZY_*, também valem). <a href="{{ url_for('contratados.modelo_csv') }}">Baixar planilha modelo</a>.</li>
-                    <li>Código já cadastrado (SAMI ou o antigo do Protheus) é atualizado; linha sem código vira licença nova com o próximo código da sigla.</li>
-                    <li>Software e fornecedor entram no catálogo (grafias parecidas do mesmo fornecedor são unificadas).</li>
-                    <li>Colunas ausentes não são alteradas. Datas em dd/mm/aaaa, valores em 1.234,56, Perpétua/Locado em S/N.</li>
-                    <li>Se alguma linha tiver erro, nada é gravado — a tela mostra as linhas a corrigir.</li>
+                    <li><strong>Atualizar em massa:</strong> use <a href="{{ url_for('contratados.planilha_xlsx') }}">Baixar para atualizar</a>
+                        (as licenças atuais na planilha), altere o que precisar e importe. Para incluir: <a href="{{ url_for('contratados.modelo_xlsx') }}">planilha modelo</a>.</li>
+                    <li>Código preenchido atualiza a licença; linha sem código vira licença nova (o código é gerado pela sigla do software).</li>
+                    <li>Célula vazia ou coluna ausente não altera nada. Nova NF sem vencimento na linha: vencimento = data da NF + 12 meses.</li>
+                    <li>Matrícula nova completa nome e centro de custo pelo cadastro de colaboradores do Protheus.</li>
+                    <li><strong>Nada é gravado ao enviar:</strong> o SAMI mostra o relatório do que será incluído e alterado, e só grava depois da sua confirmação.</li>
                 </ul>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-                <button type="submit" class="btn btn-primary"><i class="bi bi-upload me-1"></i>Importar</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-file-earmark-text me-1"></i>Ver relatório</button>
             </div>
         </form>
     </div>

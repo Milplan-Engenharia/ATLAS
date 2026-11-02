@@ -882,7 +882,8 @@ class SoftwareLicense(db.Model):
     é "sami".
 
     Identificação: `codigo` = "<SIGLA>-<NNNN>" (gerado pelo SAMI a partir da sigla do
-    software, único); `codigo_legado` guarda o ZZY_CODIGO original do Protheus.
+    software, único — cada licença tem o seu, inclusive as que tinham código repetido na view).
+    `codigo_legado` não é mais usado (coluna antiga, mantida vazia).
     Vencimento: `perpetua` True = sem vencimento; False = com `data_fim`; None = não definido
     (pendência de cadastro). Valor em centavos (`valor_centavos`) do período vigente — o
     histórico de compras/renovações fica em `software_license_renewals`.
@@ -904,7 +905,7 @@ class SoftwareLicense(db.Model):
     supplier_id = db.Column(db.Integer, db.ForeignKey("software_suppliers.id"), nullable=True, index=True)
     grupo = db.Column(db.String(50), nullable=True, index=True)  # sigla do software (cópia)
     codigo = db.Column(db.String(50), nullable=False)  # "<SIGLA>-<NNNN>"
-    codigo_legado = db.Column(db.String(50), nullable=True, index=True)  # ZZY_CODIGO original
+    codigo_legado = db.Column(db.String(50), nullable=True, index=True)  # sem uso (antigo ZZY_CODIGO)
     descricao = db.Column(db.String(255), nullable=True, index=True)  # nome do software (cópia)
     license_key_encrypted = db.Column(db.Text, nullable=True)  # ZZY_LICENC, cifrada
     locado = db.Column(db.Boolean, nullable=True)  # ZZY_LOCADO (S/N): licença alugada/assinatura
@@ -952,8 +953,10 @@ class LicenseRenewal(db.Model):
 
     SOURCE_MIGRATION = "migracao"  # cópia da view do Protheus
     SOURCE_MANUAL = "manual"
+    SOURCE_IMPORT = "planilha"  # importação de planilha (atualização em massa)
     SOURCE_EMAIL = "email"  # leitura automática de nota fiscal (próxima etapa)
-    SOURCE_LABELS = {SOURCE_MIGRATION: "Cópia do Protheus", SOURCE_MANUAL: "Manual", SOURCE_EMAIL: "Nota fiscal (e-mail)"}
+    SOURCE_LABELS = {SOURCE_MIGRATION: "Cópia do Protheus", SOURCE_MANUAL: "Manual", SOURCE_IMPORT: "Planilha",
+                     SOURCE_EMAIL: "Nota fiscal (e-mail)"}
 
     id = db.Column(db.Integer, primary_key=True)
     license_id = db.Column(db.Integer, db.ForeignKey("software_licenses.id"), nullable=False, index=True)
@@ -988,7 +991,7 @@ class LicenseAssignment(db.Model):
     centro_custo = db.Column(db.String(50), nullable=True)
     started_on = db.Column(db.Date, nullable=True)
     ended_on = db.Column(db.Date, nullable=True)
-    source = db.Column(db.String(20), nullable=False, default="manual")  # "migracao" | "manual"
+    source = db.Column(db.String(20), nullable=False, default="manual")  # "migracao" | "manual" | "planilha"
     observacao = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     created_by = db.Column(db.String(80), nullable=True)

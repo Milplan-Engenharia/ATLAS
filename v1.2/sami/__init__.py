@@ -232,11 +232,12 @@ def register_cli(app: Flask):
                 result = M.plan(prefer_cache=usar_cache)
             except M.MigrationError as exc:
                 raise click.ClickException(str(exc)) from exc
-            for line in M.report_lines(result):
+            for line in M.summary_lines(result):
                 click.echo(line)
             for p in result.licenses:
-                if p.notes:
-                    click.echo(f"  {p.codigo} ({', '.join(p.legacy_codes) or 'sem código'}): {'; '.join(dict.fromkeys(p.notes))}")
+                r = p.record
+                venc = "perpétua" if r.get("perpetua") else (f"{r['data_fim']:%d/%m/%Y}" if r.get("data_fim") else "a definir")
+                click.echo(f"  {p.codigo}  {r.get('descricao') or ''}  {venc}  {r.get('colaborador') or ''}")
             if not aplicar:
                 db.session.rollback()
                 click.echo("Prévia apenas. Rode de novo com --aplicar para gravar.")

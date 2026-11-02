@@ -4,8 +4,11 @@
   colaboradores desligados, valor vigente), filtros e exportação CSV (sem chaves).
 - Ficha da licença: dados, histórico de compras/renovações, de colaboradores e de alterações,
   com as ações do dia a dia — Renovar e Trocar colaborador.
-- Cadastro/edição (código "SIGLA-NNNN" gerado pelo SAMI), importação de planilha e catálogo
-  de softwares e fornecedores (renomear, CNPJ, mesclar fornecedores duplicados).
+- Cadastro/edição (código "SIGLA-NNNN" gerado pelo SAMI) e catálogo de softwares e
+  fornecedores (renomear, CNPJ, mesclar fornecedores duplicados).
+- Atualização em massa por planilha .xlsx: inclui e altera licenças, sempre com o relatório do
+  que será incluído/alterado antes de confirmar (como a confirmação de bloqueio de máquinas).
+  "Baixar para atualizar" gera a planilha no mesmo formato, com as licenças da lista.
 - Cópia única da VIEW_BI_TI_SOFT do Protheus com padronização (prévia + confirmação, só
   administradores) — sami/licencas_migracao.py.
 
@@ -15,15 +18,19 @@ Regras em sami/licencas.py.
 """
 import csv
 import io
-import json
+import os
+import re
+import secrets
+import time
 from collections import defaultdict
 from datetime import datetime
 
-from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
 from sami import licencas as L
 from sami import licencas_migracao as M
+from sami.config import INSTANCE_DIR
 from sami.extensions import db
 from sami.models import (
     LicenseAssignment,
@@ -42,6 +49,12 @@ MODULE_ID = "contratados"
 PERMISSION = "licencas"
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_KEYS_PER_REQUEST = 1000
+# Planilha enviada fica guardada entre o relatório e a confirmação (apagada ao confirmar,
+# cancelar ou depois de um dia).
+IMPORT_DIR = os.path.join(INSTANCE_DIR, "importacoes_licencas")
+IMPORT_MAX_AGE = 24 * 3600
+IMPORT_SESSION_KEY = "licencas_importacao"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 FILTER_COLUMNS = [
     "descricao",
@@ -94,8 +107,6 @@ def _listing():
     pend_by_id = {lic.id: L.pendencias(lic) for lic in licenses}
 
     filters = read_filters_from_args(FILTER_COLUMNS, CHOICE_COLUMNS)
-    if filters.get("codigo"):
-        filters["codigo"] = " ".join(filters["codigo"].split())  # "AEC   0020" acha "AEC 0020"
     filter_options = {
         "grupo": choice_options([lic.grupo for lic in licenses], none_label="Sem sigla"),
         "fornecedor": choice_options([lic.fornecedor for lic in licenses], none_label="Sem fornecedor"),
@@ -108,8 +119,7 @@ def _listing():
     }
     getters = {
         "descricao": lambda lic: lic.descricao,
-        "codigo": lambda lic: f"{lic.codigo} {lic.codigo_legado or ''} {' '.join((lic.codigo_legado or '').split())} "
-                              f"{(lic.codigo_legado or '').replace(' ', '')}",
+        "codigo": lambda lic: lic.codigo,
         "colaborador": lambda lic: lic.colaborador,
         "matricula": lambda lic: lic.matricula,
         "centro_custo": lambda lic: lic.centro_custo,
@@ -183,7 +193,6 @@ def index():
             "valor": sum(lic.valor_centavos or 0 for lic in licenses if L.situacao(lic, today) != L.SITUACAO_VENCIDA),
         },
         migration=cfg,
-        old_copy_count=SoftwareLicense.query.filter_by(origin=SoftwareLicense.ORIGIN_PROTHEUS).count(),
         PENDENCIA_SIM=PENDENCIA_SIM,
     )
 
@@ -540,19 +549,17 @@ def copia_protheus():
     if cfg.migrated_at is not None:
         flash("A cópia da view do Protheus já foi feita.", "info")
         return redirect(url_for("contratados.index"))
-    prefer_cache = request.values.get("fonte") == "cache"
     try:
-        result = M.plan(prefer_cache=prefer_cache)
+        result = M.plan()
     except M.MigrationError as exc:
         db.session.rollback()
         flash(f"Não foi possível ler as licenças do Protheus: {exc}.", "danger")
         return redirect(url_for("contratados.index"))
     if request.method == "POST":
-        expected = request.form.get("plano", "")
-        if expected != _plan_fingerprint(result):
+        if request.form.get("plano", "") != _plan_fingerprint(result):
             db.session.rollback()
             flash("Os dados do Protheus mudaram desde a prévia. Confira a prévia atualizada e confirme de novo.", "warning")
-            return redirect(url_for("contratados.copia_protheus", fonte="cache" if prefer_cache else None))
+            return redirect(url_for("contratados.copia_protheus"))
         try:
             summary = M.apply(result, current_user.username)
         except M.MigrationError as exc:
@@ -564,15 +571,15 @@ def copia_protheus():
               f"{summary['fornecedores']} fornecedor(es) no SAMI. A view do Protheus não será mais lida.", "success")
         return redirect(url_for("contratados.index"))
     db.session.rollback()  # a prévia não grava nada (nem produto/fornecedor)
-    return render_template("contratados_copia.html", result=result, fingerprint=_plan_fingerprint(result),
-                           report=M.report_lines(result), field_labels=M.FIELD_LABELS, prefer_cache=prefer_cache)
+    return render_template("contratados_copia.html", result=result, fingerprint=_plan_fingerprint(result))
 
 
 def _plan_fingerprint(result) -> str:
     """Identifica a prévia confirmada (se a view mudar entre a prévia e a confirmação, pede de novo)."""
     import hashlib
+    import json
 
-    data = json.dumps([[p.codigo, p.legacy_codes, sorted((k, str(v)) for k, v in p.record.items() if k != "license_key")]
+    data = json.dumps([[p.codigo, p.reuse_id, sorted((k, str(v)) for k, v in p.record.items() if k != "license_key")]
                        for p in result.licenses], ensure_ascii=False)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()[:16]
 
@@ -580,48 +587,137 @@ def _plan_fingerprint(result) -> str:
 # --- planilha e exportação -------------------------------------------------------------
 
 
+def _import_path(token: str, filename: str) -> str:
+    ext = ".csv" if filename.lower().endswith(".csv") else ".xlsx"
+    return os.path.join(IMPORT_DIR, f"{token}{ext}")
+
+
+def _clean_old_imports() -> None:
+    if not os.path.isdir(IMPORT_DIR):
+        return
+    for name in os.listdir(IMPORT_DIR):
+        path = os.path.join(IMPORT_DIR, name)
+        try:
+            if time.time() - os.path.getmtime(path) > IMPORT_MAX_AGE:
+                os.remove(path)
+        except OSError:
+            pass
+
+
+def _pending_import() -> tuple[str, str] | None:
+    """(nome do arquivo, caminho) da planilha deste usuário aguardando confirmação."""
+    info = session.get(IMPORT_SESSION_KEY) or {}
+    token, filename = info.get("token", ""), info.get("filename", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", token) or not filename:
+        return None
+    path = _import_path(token, filename)
+    return (filename, path) if os.path.isfile(path) else None
+
+
+def _discard_import() -> None:
+    pending = _pending_import()
+    session.pop(IMPORT_SESSION_KEY, None)
+    if pending:
+        try:
+            os.remove(pending[1])
+        except OSError:
+            pass
+
+
+def _import_report(plan, notice: str | None = None):
+    return render_template("contratados_importar.html", plan=plan, fingerprint=plan.fingerprint(), notice=notice)
+
+
 @bp.route("/importar", methods=["POST"])
 @login_required
 def importar():
+    """Recebe a planilha e mostra o relatório do que será incluído/alterado (nada é gravado)."""
     denied = _denied()
     if denied:
         return denied
     upload = request.files.get("arquivo")
     if upload is None or not upload.filename:
-        flash("Escolha a planilha (.xlsx ou .csv).", "warning")
+        flash("Escolha a planilha (.xlsx).", "warning")
         return redirect(url_for("contratados.index"))
     data = upload.read(MAX_IMPORT_BYTES + 1)
     if len(data) > MAX_IMPORT_BYTES:
         flash("Planilha maior que 5 MB.", "danger")
         return redirect(url_for("contratados.index"))
+    filename = os.path.basename(upload.filename.replace("\\", "/"))[:120]
     try:
-        result = L.import_file(upload.filename, data, current_user.username)
+        plan = L.plan_import(filename, data)
     except ValueError as exc:
         db.session.rollback()
-        flash(f"Importação cancelada: {exc}.", "danger")
+        flash(f"Planilha não lida: {exc}.", "danger")
         return redirect(url_for("contratados.index"))
-    if result.errors:
+    db.session.rollback()  # o relatório não grava nada
+    _discard_import()
+    _clean_old_imports()
+    if plan.entries and not plan.errors:
+        os.makedirs(IMPORT_DIR, exist_ok=True)
+        token = secrets.token_urlsafe(24)
+        with open(_import_path(token, filename), "wb") as fh:
+            fh.write(data)
+        session[IMPORT_SESSION_KEY] = {"token": token, "filename": filename}
+    return _import_report(plan)
+
+
+@bp.route("/importar/confirmar", methods=["POST"])
+@login_required
+def importar_confirmar():
+    denied = _denied()
+    if denied:
+        return denied
+    pending = _pending_import()
+    if pending is None:
+        flash("A planilha não está mais aguardando confirmação. Envie de novo.", "warning")
+        return redirect(url_for("contratados.index"))
+    filename, path = pending
+    with open(path, "rb") as fh:
+        data = fh.read()
+    try:
+        plan = L.plan_import(filename, data)
+    except ValueError as exc:
         db.session.rollback()
-        more = f" e mais {len(result.errors) - 10} erro(s)" if len(result.errors) > 10 else ""
-        flash("Importação cancelada, nada foi gravado. Corrija a planilha: " + "; ".join(result.errors[:10]) + more + ".", "danger")
+        _discard_import()
+        flash(f"Planilha não lida: {exc}.", "danger")
         return redirect(url_for("contratados.index"))
+    if plan.errors or plan.fingerprint() != request.form.get("relatorio", ""):
+        # Alguém alterou as licenças entre o relatório e a confirmação: mostra o relatório novo.
+        db.session.rollback()
+        if plan.errors or not plan.entries:
+            _discard_import()
+        return _import_report(plan, "As licenças mudaram desde o relatório. Confira o relatório atualizado e confirme de novo.")
+    created, updated = L.apply_import(plan, current_user.username)
     db.session.commit()
-    flash(f"Planilha importada: {result.created} licença(s) incluída(s) e {result.updated} atualizada(s).", "success")
+    _discard_import()
+    flash(f"Planilha {filename} importada: {created} licença(s) incluída(s) e {updated} alterada(s).", "success")
     return redirect(url_for("contratados.index"))
 
 
-@bp.route("/modelo.csv")
+@bp.route("/importar/cancelar", methods=["POST"])
 @login_required
-def modelo_csv():
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, delimiter=";")
-    writer.writerow(["Software", "Sigla", "Código", "Chave", "Perpétua", "Vencimento", "Valor", "Fornecedor", "CNPJ",
-                     "NF", "Data NF", "Locado", "Filial compra", "Status", "Matrícula", "Colaborador", "Centro de custo",
-                     "Observação"])
-    writer.writerow(["ZWCAD", "ZWCAD", "", "XXXX-XXXX-XXXX-XXXX", "N", "15/01/2027", "1.250,00", "TOTALCAD COMERCIO E",
-                     "00.000.000/0000-00", "12345", "15/01/2026", "N", "0001", "", "123456", "NOME DO COLABORADOR", "0002", ""])
-    return Response("﻿" + buffer.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": "attachment; filename=sami_modelo_licencas.csv"})
+def importar_cancelar():
+    _discard_import()
+    flash("Importação cancelada. Nada foi gravado.", "info")
+    return redirect(url_for("contratados.index"))
+
+
+@bp.route("/modelo.xlsx")
+@login_required
+def modelo_xlsx():
+    return Response(L.sheet_xlsx([]), mimetype=XLSX_MIME,
+                    headers={"Content-Disposition": "attachment; filename=sami_modelo_licencas.xlsx"})
+
+
+@bp.route("/planilha.xlsx")
+@login_required
+def planilha_xlsx():
+    """Licenças da lista (com os filtros atuais) no formato da importação — sem as chaves."""
+    data = _listing()
+    stamp = today_brasilia().strftime("%Y%m%d")
+    return Response(L.sheet_xlsx(data["filtered"]), mimetype=XLSX_MIME,
+                    headers={"Content-Disposition": f"attachment; filename=sami_licencas_{stamp}.xlsx"})
 
 
 @bp.route("/exportar.csv")
@@ -632,12 +728,12 @@ def exportar_csv():
     today = data["today"]
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
-    writer.writerow(["codigo", "codigo_protheus", "sigla", "software", "perpetua", "vencimento", "situacao",
+    writer.writerow(["codigo", "sigla", "software", "perpetua", "vencimento", "situacao",
                      "dias_para_vencer", "valor", "fornecedor", "cnpj_fornecedor", "nota_fiscal", "data_nf", "locado",
                      "filial_compra", "status", "matricula", "colaborador", "centro_custo", "uso", "pendencias", "tem_chave"])
     for lic in data["filtered"]:
         writer.writerow([
-            lic.codigo, lic.codigo_legado, lic.grupo, lic.descricao,
+            lic.codigo, lic.grupo, lic.descricao,
             "" if lic.perpetua is None else ("Sim" if lic.perpetua else "Não"),
             lic.data_fim.strftime("%d/%m/%Y") if lic.data_fim else "", L.situacao(lic, today),
             L.days_left(lic, today) if L.days_left(lic, today) is not None else "",

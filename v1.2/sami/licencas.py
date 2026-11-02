@@ -2,15 +2,15 @@
 
 Desde nov/2026 o SAMI é a fonte única das licenças: a VIEW_BI_TI_SOFT do Protheus (tabela ZZY)
 é copiada uma única vez e padronizada (sami/licencas_migracao.py); daí em diante cadastro,
-renovação, troca de colaborador e importação de planilha são feitos aqui.
+renovação, troca de colaborador e atualização em massa por planilha (relatório do que será
+incluído/alterado + confirmação: `plan_import` / `apply_import`) são feitos aqui.
 
 Boas práticas de identificação (para não voltar a ter duplicidade):
 - software = catálogo `SoftwareProduct` com sigla única (ex.: "AEC") e nome único;
 - fornecedor = catálogo `SoftwareSupplier`, identificado pelo CNPJ quando conhecido e com
   nome único (variações como "TOTAL CAD COMERCIO E" x "TOTALCAD COMERCIO E" são unificadas
   pela chave de `supplier_key`);
-- licença = código "<SIGLA>-<NNNN>" gerado pelo SAMI (`next_code`), único; o ZZY_CODIGO
-  original fica em `codigo_legado`;
+- licença = código "<SIGLA>-<NNNN>" gerado pelo SAMI (`next_code`), único;
 - histórico: compras/renovações em `LicenseRenewal`, colaboradores em `LicenseAssignment`,
   auditoria (quem viu chave, quem alterou) em `LicenseLog`.
 
@@ -651,18 +651,130 @@ def assign(lic: SoftwareLicense, *, matricula: str | None, colaborador: str | No
     lic.updated_by = performed_by[:80]
 
 
-# --- planilha ----------------------------------------------------------------------------
+# --- planilha (atualização em massa: relatório + confirmação) ------------------------------
+
+# Colunas da planilha do SAMI (modelo e "Baixar para atualizar"), na ordem.
+SHEET_COLUMNS = (
+    ("Código", "Código da licença no SAMI. Preenchido: atualiza a licença. Em branco: inclui uma licença nova (o código é gerado)."),
+    ("Software", "Nome do software, como no Catálogo. Obrigatório para licença nova."),
+    ("Sigla", "Sigla do software (opcional; software novo: forma os códigos, ex.: AEC)."),
+    ("Chave", "Chave de ativação. Em branco mantém a chave cadastrada (as chaves nunca saem nas planilhas do SAMI)."),
+    ("Perpétua", "S = perpétua (sem vencimento); N = com vencimento."),
+    ("Vencimento", "dd/mm/aaaa. Licença não perpétua sem vencimento: data da NF + 12 meses."),
+    ("Valor", "Valor pago, em reais (1.234,56)."),
+    ("Fornecedor", "Nome do fornecedor (fornecedor novo entra no Catálogo)."),
+    ("CNPJ", "CNPJ do fornecedor (identifica o fornecedor nas notas fiscais)."),
+    ("NF", "Número da nota fiscal."),
+    ("Data NF", "dd/mm/aaaa. Nova NF sem vencimento na linha: vencimento = data da NF + 12 meses."),
+    ("Locado", "S = locada/assinatura; N = não."),
+    ("Filial compra", "Filial que comprou."),
+    ("Status", "Status livre."),
+    ("Matrícula", "Matrícula do colaborador (nome e centro de custo vêm do cadastro do Protheus quando em branco)."),
+    ("Colaborador", "Nome do colaborador."),
+    ("Centro de custo", "Centro de custo do colaborador."),
+    ("Observação", "Substitui a observação da licença."),
+)
+
+PURCHASE_FIELDS = ("perpetua", "data_fim", "data_nf", "nota_fiscal", "valor_centavos")
+SIMPLE_FIELDS = (  # campo -> rótulo no relatório
+    ("valor_centavos", "Valor"),
+    ("nota_fiscal", "NF"),
+    ("data_nf", "Data da NF"),
+    ("locado", "Locado"),
+    ("filial_compra", "Filial da compra"),
+    ("status", "Status"),
+    ("observacao", "Observação"),
+)
+
+
+def _show(name: str, value) -> str:
+    if value is None or value == "":
+        return "—"
+    if isinstance(value, date):
+        return value.strftime("%d/%m/%Y")
+    if name == "valor_centavos":
+        return format_money(value)
+    if name == "locado":
+        return "Sim" if value else "Não"
+    if name == "perpetua":
+        return "Perpétua" if value else "Com vencimento"
+    return str(value)
+
+
+def _person(triple) -> str:
+    matricula, nome, cc = triple
+    text = " ".join(p for p in (matricula, nome) if p)
+    return (text + (f" (CC {cc})" if cc else "")) if text else "sem colaborador"
 
 
 @dataclass
-class ImportResult:
-    created: int = 0
-    updated: int = 0
+class ImportChange:
+    label: str
+    before: str
+    after: str
+
+
+@dataclass
+class ImportEntry:
+    line: int
+    codigo: str
+    software: str
+    lic_id: int | None  # None = licença nova
+    changes: list[ImportChange] = field(default_factory=list)
+    values: dict = field(default_factory=dict)  # campo do model -> valor a gravar
+    product_ref: str | None = None  # "id:<n>" (catálogo) ou "new:<sigla>"
+    supplier_ref: str | None = None  # "id:<n>" ou "new:<supplier_key>"
+    supplier_nome: str | None = None
+    license_key: str | None = None  # chave nova (nunca exibida)
+    assignment: tuple | None = None  # (matrícula, colaborador, centro de custo) novo
+    auto_due: bool = False  # vencimento calculado (NF + 12 meses)
+
+    @property
+    def is_new(self) -> bool:
+        return self.lic_id is None
+
+    @property
+    def renewal(self) -> bool:
+        """Mudou NF/valor/vencimento: vira um período no histórico de compras/renovações."""
+        return any(name in self.values for name in PURCHASE_FIELDS)
+
+
+@dataclass
+class ImportPlan:
+    filename: str
+    entries: list[ImportEntry] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)  # códigos sem alteração
     errors: list[str] = field(default_factory=list)
+    new_products: dict[str, str] = field(default_factory=dict)  # sigla -> nome
+    new_suppliers: dict[str, list] = field(default_factory=dict)  # supplier_key -> [nome, cnpj]
+    supplier_cnpjs: dict[int, list] = field(default_factory=dict)  # fornecedor do catálogo sem CNPJ -> [nome, CNPJ]
+
+    @property
+    def created(self) -> list[ImportEntry]:
+        return [e for e in self.entries if e.is_new]
+
+    @property
+    def updated(self) -> list[ImportEntry]:
+        return [e for e in self.entries if not e.is_new]
+
+    def fingerprint(self) -> str:
+        """Identifica o relatório confirmado: se o banco (ou a planilha) mudar entre o relatório
+        e a confirmação, o relatório é refeito e precisa ser confirmado de novo."""
+        import hashlib
+        import json
+
+        data = json.dumps([
+            [[e.line, e.codigo, e.lic_id, e.product_ref, e.supplier_ref, bool(e.license_key), e.assignment,
+              sorted((k, str(v)) for k, v in e.values.items()), [(c.label, c.before, c.after) for c in e.changes]]
+             for e in self.entries],
+            self.unchanged, sorted(self.new_products.items()), sorted(self.new_suppliers.items()),
+            sorted(self.supplier_cnpjs.items()),
+        ], ensure_ascii=False, default=str)
+        return hashlib.sha256(data.encode("utf-8")).hexdigest()[:16]
 
 
-def read_table(filename: str, data: bytes) -> tuple[list, list[list]]:
-    """(cabeçalho, linhas) de um .xlsx ou .csv."""
+def read_table(filename: str, data: bytes) -> tuple[list, list[tuple[int, list]]]:
+    """(cabeçalho, [(número da linha na planilha, valores)]) de um .xlsx ou .csv."""
     name = filename.lower()
     if name.endswith(".xlsx"):
         from openpyxl import load_workbook
@@ -685,90 +797,294 @@ def read_table(filename: str, data: bytes) -> tuple[list, list[list]]:
         delimiter = ";" if sample.count(";") >= sample.count(",") else ","
         rows = [list(r) for r in csv.reader(io.StringIO(text), delimiter=delimiter)]
     else:
-        raise ValueError("envie um arquivo .xlsx ou .csv")
-    rows = [r for r in rows if any(clean_text(v) for v in r)]
-    if not rows:
+        raise ValueError("envie uma planilha .xlsx (ou .csv)")
+    numbered = [(n, r) for n, r in enumerate(rows, start=1) if any(clean_text(v) for v in r)]
+    if not numbered:
         raise ValueError("a planilha está vazia")
-    return rows[0], rows[1:]
+    return numbered[0][1], numbered[1:]
 
 
-def import_file(filename: str, data: bytes, performed_by: str) -> ImportResult:
-    """Importa licenças de uma planilha. Código já cadastrado (padrão "SIGLA-NNNN" ou o código
-    antigo do Protheus) é atualizado; linha sem código ganha o próximo código da sigla.
-    Colunas ausentes e células vazias não alteram nada; qualquer linha com erro cancela tudo.
-    Sem commit."""
-    result = ImportResult()
+def _free_sigla(nome: str, plan: ImportPlan) -> str:
+    base = normalize_sigla(re.sub(r"\s+", "", nome))[:10] or "SW"
+    sigla, n = base, 2
+    while sigla in plan.new_products or SoftwareProduct.query.filter_by(sigla=sigla).first():
+        sigla, n = f"{base}{n}", n + 1
+    return sigla
+
+
+def _plan_product(record: dict, plan: ImportPlan) -> tuple[str, str, str] | None:
+    """(ref, nome, sigla) do software da linha — do catálogo ou novo. ValueError se o nome e a
+    sigla apontarem para softwares diferentes."""
+    nome, sigla = record["descricao"], record["grupo"]
+    if not (nome or sigla):
+        return None
+    product = (find_product(sigla=sigla) if sigla else None) or (find_product(nome=nome) if nome else None)
+    if product:
+        if sigla and product.sigla != sigla:
+            raise ValueError(f"o software {product.nome} tem a sigla {product.sigla}, não {sigla}")
+        if nome and _key(product.nome) != _key(nome):
+            raise ValueError(f"a sigla {sigla} é do software {product.nome}, não {nome} (para renomear, use o Catálogo)")
+        return f"id:{product.id}", product.nome, product.sigla
+    for s, n in plan.new_products.items():  # software novo que já apareceu em outra linha
+        if s == sigla or (nome and _key(n) == _key(nome)):
+            if (sigla and s != sigla) or (nome and _key(n) != _key(nome)):
+                raise ValueError(f"o software novo {n} está com a sigla {s} em outra linha")
+            return f"new:{s}", n, s
+    if not nome:
+        raise ValueError(f"a sigla {sigla} não está no Catálogo: informe também o nome do software")
+    sigla = sigla or _free_sigla(nome, plan)
+    plan.new_products[sigla] = nome
+    return f"new:{sigla}", nome, sigla
+
+
+def _plan_supplier(record: dict, plan: ImportPlan) -> tuple[str, str] | None:
+    """(ref, nome) do fornecedor da linha — do catálogo (pelo CNPJ ou pelo nome) ou novo."""
+    nome, cnpj = record["fornecedor"], record["cnpj"]
+    if not (nome or cnpj):
+        return None
+    supplier = find_supplier(nome, cnpj)
+    if supplier:
+        if cnpj and supplier.cnpj and supplier.cnpj != cnpj:
+            raise ValueError(f"o fornecedor {supplier.nome} tem o CNPJ {supplier.cnpj_fmt}")
+        if cnpj and not supplier.cnpj:
+            other = plan.supplier_cnpjs.get(supplier.id)
+            if other and other[1] != cnpj:
+                raise ValueError(f"o fornecedor {supplier.nome} está com outro CNPJ em outra linha")
+            plan.supplier_cnpjs[supplier.id] = [supplier.nome, cnpj]
+        return f"id:{supplier.id}", supplier.nome
+    if not nome:
+        raise ValueError(f"o CNPJ {cnpj} não está no Catálogo: informe também o nome do fornecedor")
+    key = supplier_key(nome)
+    planned = plan.new_suppliers.setdefault(key, [nome, None])
+    if cnpj:
+        if planned[1] and planned[1] != cnpj:
+            raise ValueError(f"o fornecedor novo {planned[0]} está com outro CNPJ em outra linha")
+        if any(k != key and v[1] == cnpj for k, v in plan.new_suppliers.items()):
+            raise ValueError(f"o CNPJ {cnpj} está em dois fornecedores novos")
+        planned[1] = cnpj
+    return f"new:{key}", planned[0]
+
+
+def plan_import(filename: str, data: bytes) -> ImportPlan:
+    """Lê a planilha e monta o relatório do que será incluído/alterado, sem gravar nada.
+
+    Código preenchido = atualiza a licença (o código precisa existir); código em branco =
+    licença nova com o próximo código da sigla. Coluna ausente ou célula vazia não altera nada.
+    Qualquer linha com erro impede a confirmação da planilha inteira."""
+    plan = ImportPlan(filename)
     header, rows = read_table(filename, data)
     mapping = map_columns(header)
     present = set(mapping.values())
     if not present & {"descricao", "grupo", "codigo"}:
-        raise ValueError("a planilha precisa da coluna Software (ou Sigla/Código)")
-    if "ident" in present:
-        present |= {"centro_custo", "matricula", "colaborador"}
+        raise ValueError("a planilha precisa da coluna Código (para atualizar) ou Software (para incluir)")
+    if not rows:
+        raise ValueError("a planilha não tem nenhuma licença (só o cabeçalho)")
 
     by_code = {lic.codigo: lic for lic in SoftwareLicense.query.all()}
-    by_legacy = {_key(lic.codigo_legado): lic for lic in by_code.values() if lic.codigo_legado}
-    parsed = []
-    seen = set()
-    for line, raw in enumerate(rows, start=2):
+    directory = employees() if present & {"matricula", "ident"} else {}
+    seen: dict[str, int] = {}
+    reserved: set[str] = set()
+    for line, raw in rows:
         row = {name: (raw[index] if index < len(raw) else None) for index, name in mapping.items()}
         try:
             record, _warnings = record_from_row(row)
+            lic = None
+            if record["codigo"]:
+                parts = split_code(record["codigo"])
+                std = format_code(*parts) if parts else record["codigo"]
+                if std in seen:
+                    raise ValueError(f"código {std} repetido (também na linha {seen[std]})")
+                seen[std] = line
+                lic = by_code.get(std)
+                if lic is None:
+                    raise ValueError(f"código {record['codigo']} não está cadastrado "
+                                     "(deixe o Código em branco para incluir uma licença nova)")
+            product = _plan_product(record, plan)
+            supplier = _plan_supplier(record, plan)
+            entry = _plan_entry(line, record, lic, product, supplier, directory, reserved)
         except ValueError as exc:
-            result.errors.append(f"linha {line}: {exc}")
+            plan.errors.append(f"linha {line}: {exc}")
             continue
-        code = record["codigo"]
-        if code:
-            parts = split_code(code)
-            std = format_code(*parts) if parts else code
-            if std in seen:
-                result.errors.append(f"linha {line}: código {code} repetido na planilha")
-                continue
-            seen.add(std)
-        if not (record["descricao"] or record["grupo"] or (code and (by_code.get(code) or by_legacy.get(_key(code))))):
-            result.errors.append(f"linha {line}: informe o software (ou a sigla)")
-            continue
-        parsed.append((line, record))
-    if result.errors:
-        return result
-
-    reserved: set[str] = set()
-    now = datetime.utcnow()
-    for _line, record in parsed:
-        code = record["codigo"]
-        lic = None
-        if code:
-            parts = split_code(code)
-            lic = by_code.get(format_code(*parts) if parts else code) or by_code.get(code) or by_legacy.get(_key(code))
-        product = get_or_create_product(record["descricao"], record["grupo"] or (split_code(code)[0] if code and split_code(code) else None),
-                                        performed_by) if ({"descricao", "grupo"} & present) else None
-        if lic is None:
-            sigla = product.sigla if product else normalize_sigla(record["grupo"]) or "SW"
-            new_code = next_code(sigla, reserved)
-            reserved.add(new_code)
-            lic = SoftwareLicense(origin=SoftwareLicense.ORIGIN_SAMI, codigo=new_code, codigo_legado=code if code != new_code else None,
-                                  created_by=performed_by[:80], created_at=now)
-            db.session.add(lic)
-            result.created += 1
+        if entry.is_new or entry.changes:
+            plan.entries.append(entry)
         else:
+            plan.unchanged.append(entry.codigo)
+    return plan
+
+
+def _plan_entry(line, record, lic, product, supplier, directory, reserved) -> ImportEntry:
+    if lic is None:
+        if product is None:
+            raise ValueError("informe o Software da licença nova")
+        codigo = next_code(product[2], reserved)
+        reserved.add(codigo)
+        entry = ImportEntry(line, codigo, product[1], None, product_ref=product[0])
+    else:
+        entry = ImportEntry(line, lic.codigo, lic.descricao or "", lic.id)
+        if product and product[0] != f"id:{lic.product_id}":
+            raise ValueError(f"a licença {lic.codigo} é do software {lic.descricao}; para trocar o software, use Editar na ficha")
+
+    def change(name, label, new, current):
+        if new != current:
+            entry.values[name] = new
+            entry.changes.append(ImportChange(label, _show(name, current), _show(name, new)))
+
+    if supplier and (lic is None or supplier[0] != f"id:{lic.supplier_id}"):
+        entry.supplier_ref, entry.supplier_nome = supplier
+        entry.changes.append(ImportChange("Fornecedor", (lic.fornecedor if lic else None) or "—", supplier[1]))
+    for name, label in SIMPLE_FIELDS:
+        if record[name] is not None:
+            change(name, label, record[name], getattr(lic, name) if lic else None)
+
+    # Licenciamento: perpétua, vencimento informado ou NF + 12 meses (automação).
+    perpetua = lic.perpetua if lic else None
+    data_fim = lic.data_fim if lic else None
+    data_nf = entry.values.get("data_nf", lic.data_nf if lic else None)
+    if record["perpetua"]:
+        perpetua, data_fim = True, None
+    elif record["data_fim"]:
+        perpetua, data_fim = False, record["data_fim"]
+    elif record["perpetua"] is False or (perpetua is False and "data_nf" in entry.values):
+        perpetua = False
+        if data_nf and (data_fim is None or "data_nf" in entry.values):
+            data_fim = suggested_due_date(data_nf)
+            entry.auto_due = True
+    change("perpetua", "Licenciamento", perpetua, lic.perpetua if lic else None)
+    change("data_fim", "Vencimento (NF + 12 meses)" if entry.auto_due else "Vencimento", data_fim, lic.data_fim if lic else None)
+
+    if record["license_key"]:
+        current = None
+        if lic and lic.license_key_encrypted:
+            try:
+                current = decrypt_secret(lic.license_key_encrypted)
+            except Exception:
+                current = None
+        if record["license_key"] != current:
+            entry.license_key = record["license_key"]
+            entry.changes.append(ImportChange("Chave", "cadastrada" if lic and lic.has_key else "—", "nova chave"))
+
+    # Colaborador: a pessoa é a da matrícula (ou do nome, sem matrícula); célula vazia mantém o
+    # que já está cadastrado; pessoa nova completa nome/centro de custo pelo cadastro do Protheus.
+    matricula, nome, cc = record["matricula"], record["colaborador"], record["centro_custo"]
+    if matricula or nome or cc:
+        current = (lic.matricula, lic.colaborador, lic.centro_custo) if lic else (None, None, None)
+        same = (matricula and matricula == current[0]) or (not matricula and (not nome or _key(nome) == _key(current[1])))
+        if same:
+            new = (matricula or current[0], nome or current[1], cc or current[2])
+        else:
+            people = directory.get(matricula or "") or []
+            person = people[0] if len(people) == 1 else next((p for p in people if _key(p.nome) == _key(nome)), None)
+            new = (matricula, nome or (person.nome if person else None), cc or (person.centro_custo if person else None))
+        if new != current:
+            entry.assignment = new
+            entry.changes.append(ImportChange("Colaborador", _person(current), _person(new)))
+    return entry
+
+
+def apply_import(plan: ImportPlan, performed_by: str) -> tuple[int, int]:
+    """Grava o relatório confirmado (sem commit). Devolve (incluídas, alteradas)."""
+    now = datetime.utcnow()
+    products = {f"new:{s}": get_or_create_product(n, s, performed_by) for s, n in plan.new_products.items()}
+    suppliers = {f"new:{k}": get_or_create_supplier(n, c, performed_by) for k, (n, c) in plan.new_suppliers.items()}
+    for supplier_id, (_nome, cnpj) in plan.supplier_cnpjs.items():
+        supplier = db.session.get(SoftwareSupplier, supplier_id)
+        if supplier is not None and not supplier.cnpj:
+            supplier.cnpj = cnpj
+
+    def resolve(ref, cache, model):
+        if ref is None:
+            return None
+        if ref not in cache:
+            cache[ref] = db.session.get(model, int(ref[3:]))
+        return cache[ref]
+
+    for entry in plan.entries:
+        if entry.is_new:
+            lic = SoftwareLicense(origin=SoftwareLicense.ORIGIN_SAMI, codigo=entry.codigo, created_by=performed_by[:80],
+                                  created_at=now)
+            db.session.add(lic)
+            link_product(lic, resolve(entry.product_ref, products, SoftwareProduct))
+        else:
+            lic = db.session.get(SoftwareLicense, entry.lic_id)
             lic.updated_at, lic.updated_by = now, performed_by[:80]
-            result.updated += 1
-        if product:
-            link_product(lic, product)
-        if "fornecedor" in present or "cnpj" in present:
-            link_supplier(lic, get_or_create_supplier(record["fornecedor"], record["cnpj"], performed_by))
-        # Célula vazia não apaga o que já está cadastrado (só preenche ou altera).
-        for name in ("locado", "perpetua", "valor_centavos", "nota_fiscal", "data_nf", "data_fim", "filial_compra",
-                     "status", "centro_custo", "matricula", "colaborador", "observacao"):
-            source_field = "valor" if name == "valor_centavos" else name
-            if (source_field in present or (name == "perpetua" and "data_fim" in present)) and record[name] is not None:
-                setattr(lic, name, record[name])
-        if record["perpetua"]:
-            lic.data_fim = None
-        if "license_key" in present and record["license_key"]:
-            set_key(lic, record["license_key"])
-    log(LicenseLog.ACTION_IMPORT, performed_by, detail=f"{filename}: {result.created} incluída(s), {result.updated} atualizada(s)")
-    return result
+        previous_due = lic.data_fim
+        if entry.supplier_ref:
+            link_supplier(lic, resolve(entry.supplier_ref, suppliers, SoftwareSupplier))
+        for name, value in entry.values.items():
+            setattr(lic, name, value)
+        if entry.license_key:
+            set_key(lic, entry.license_key)
+        db.session.flush()
+        if entry.renewal or (entry.is_new and entry.supplier_ref):
+            db.session.add(LicenseRenewal(
+                license_id=lic.id, supplier_id=lic.supplier_id, nota_fiscal=lic.nota_fiscal, data_nf=lic.data_nf,
+                valor_centavos=lic.valor_centavos, perpetua=lic.perpetua, data_fim=lic.data_fim,
+                data_fim_anterior=None if entry.is_new else previous_due, source=LicenseRenewal.SOURCE_IMPORT,
+                created_by=performed_by[:80],
+            ))
+        if entry.assignment:
+            matricula, nome, cc = entry.assignment
+            assign(lic, matricula=matricula, colaborador=nome, centro_custo=cc, desde=None, observacao=None,
+                   performed_by=performed_by, source=LicenseRenewal.SOURCE_IMPORT)
+        log(LicenseLog.ACTION_CREATE if entry.is_new else LicenseLog.ACTION_IMPORT, performed_by, lic,
+            f"planilha {plan.filename}, linha {entry.line}" + (": " + ", ".join(c.label for c in entry.changes) if not entry.is_new else ""))
+    log(LicenseLog.ACTION_IMPORT, performed_by,
+        detail=f"{plan.filename}: {len(plan.created)} incluída(s), {len(plan.updated)} alterada(s), {len(plan.unchanged)} sem alteração")
+    return len(plan.created), len(plan.updated)
+
+
+def sheet_xlsx(licenses: list[SoftwareLicense]) -> bytes:
+    """Planilha no formato da importação (sem chaves): vazia = modelo; com licenças = baixar,
+    alterar e importar de volta (atualização em massa)."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Licenças"
+    head_font, head_fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E78")
+    widths = (12, 30, 10, 26, 9, 12, 12, 30, 20, 10, 12, 8, 13, 12, 11, 32, 15, 40)
+    for c, ((title, _help), width) in enumerate(zip(SHEET_COLUMNS, widths), start=1):
+        cell = ws.cell(1, c, title)
+        cell.font, cell.fill = head_font, head_fill
+        ws.column_dimensions[get_column_letter(c)].width = width
+    for r, lic in enumerate(licenses, start=2):
+        values = (
+            lic.codigo, lic.descricao, lic.grupo, None,
+            None if lic.perpetua is None else ("S" if lic.perpetua else "N"), lic.data_fim, lic.valor, lic.fornecedor,
+            lic.supplier.cnpj_fmt if lic.supplier and lic.supplier.cnpj else None, lic.nota_fiscal, lic.data_nf,
+            None if lic.locado is None else ("S" if lic.locado else "N"), lic.filial_compra, lic.status, lic.matricula,
+            lic.colaborador, lic.centro_custo, lic.observacao,
+        )
+        for c, value in enumerate(values, start=1):
+            cell = ws.cell(r, c, value)
+            if isinstance(value, date):
+                cell.number_format = "DD/MM/YYYY"
+            elif c == 7 and value is not None:
+                cell.number_format = "#,##0.00"
+            elif isinstance(value, str):
+                cell.number_format = "@"  # matrícula/NF/centro de custo continuam texto ("0447")
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(SHEET_COLUMNS))}{max(len(licenses) + 1, 1)}"
+
+    help_ws = wb.create_sheet("Instruções")
+    help_ws.column_dimensions["A"].width, help_ws.column_dimensions["B"].width = 18, 110
+    help_ws.append(["Como usar", "Preencha a aba Licenças e importe em Softwares > Contratados > Importar planilha. "
+                    "O SAMI mostra o relatório do que será incluído e alterado antes de gravar."])
+    help_ws.append(["", "Célula vazia não apaga nada. Para liberar uma licença ou trocar o software, use a ficha da licença."])
+    help_ws.append([])
+    help_ws.append(["Coluna", "O que informar"])
+    for title, text in SHEET_COLUMNS:
+        help_ws.append([title, text])
+    for row in help_ws.iter_rows(min_row=4, max_row=4):
+        for cell in row:
+            cell.font, cell.fill = head_font, head_fill
+    for row in help_ws.iter_rows():
+        row[1].alignment = Alignment(wrap_text=True, vertical="top")
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
 
 
 def most_common(values) -> str | None:

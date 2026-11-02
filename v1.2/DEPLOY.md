@@ -436,7 +436,7 @@ Tabelas e colunas novas são criadas automaticamente ao iniciar (`db.create_all(
 **Licenças de software — cópia única da view do Protheus (nov/2026).** Depois de instalar a
 versão em que o SAMI passou a gerir as licenças, faça a cópia no próprio servidor (é ele que
 alcança o Protheus): em Softwares > Contratados, como administrador, **Ver prévia da cópia** →
-conferir o relatório da padronização → **Confirmar**. Alternativa em linha de comando, com o
+conferir as licenças como ficarão no SAMI → **Confirmar**. Alternativa em linha de comando, com o
 serviço rodando ou parado:
 
 ```powershell

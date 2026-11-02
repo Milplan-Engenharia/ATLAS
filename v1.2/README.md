@@ -423,15 +423,15 @@ URL `/softwares/contratados/`).
   prévia usa a cópia que a sincronização antiga já tinha deixado no banco. Só pode ser feita
   uma vez (`license_config`).
 - **Padronização na cópia** — textos sem espaços sobrando, em maiúsculas; NF sem zeros à
-  esquerda; código `SIGLA-NNNN` (o ZZY_CODIGO original fica em `codigo_legado`, exatamente como
-  no Protheus); linhas com o mesmo código (ou idênticas) mescladas campo a campo (o valor mais
-  frequente; divergências no relatório e na observação da licença); código vazio, fora do
-  padrão ou de outra sigla recebe o próximo número livre; mesmo software em siglas diferentes
-  vira um só; grafias do mesmo fornecedor unificadas (`supplier_key`: sem acentos, pontuação e
-  palavras genéricas como COMERCIO/LTDA); sem vencimento e não locada = perpétua (deduzida);
-  locada sem vencimento = pendência. Chave usada em várias licenças é mantida (volume) e citada
-  no relatório. Licenças já sincronizadas antes são reaproveitadas (mesmo id: histórico e
-  avisos já enviados continuam valendo).
+  esquerda; **cada linha da view é uma licença** (linhas com o mesmo ZZY_CODIGO são licenças
+  distintas); código `SIGLA-NNNN` (a primeira linha de um código fica com ele, as demais — e
+  código vazio, fora do padrão ou de outra sigla — recebem o próximo número livre: todo código
+  é único); mesmo software em siglas diferentes vira um só; grafias do mesmo fornecedor
+  unificadas (`supplier_key`: sem acentos, pontuação e palavras genéricas como COMERCIO/LTDA);
+  sem vencimento e não locada = perpétua; locada sem vencimento = pendência de cadastro. A
+  prévia mostra só as licenças como ficarão no SAMI; o SAMI não guarda o código antigo nem um
+  relatório de como os dados estavam no Protheus. Licenças já sincronizadas antes são
+  reaproveitadas (mesmo id: avisos já enviados continuam valendo).
 - **Identificação** — catálogo de softwares (`software_products`: sigla única que forma os
   códigos, nome único, licenciamento padrão) e de fornecedores (`software_suppliers`: nome
   único, CNPJ único — a chave para reconhecer o fornecedor nas notas fiscais), com renomear
@@ -451,14 +451,24 @@ URL `/softwares/contratados/`).
 - **Chave de ativação** — cifrada no banco e nunca no HTML: o olho busca em
   `POST /softwares/contratados/chaves`; cada chave exibida e cada alteração vão para
   `license_log` (Registro → aba **Licenças**).
-- **Planilha** (.xlsx/.csv, modelo em `/softwares/contratados/modelo.csv`) — código existente
-  (novo ou do Protheus) é atualizado, linha sem código vira licença nova; células vazias e
-  colunas ausentes não apagam nada; qualquer erro cancela a importação inteira.
+- **Atualização em massa por planilha** (.xlsx) — **Baixar para atualizar** gera a planilha
+  com as licenças da lista (filtros atuais, sem chaves; `/planilha.xlsx`), modelo vazio em
+  `/modelo.xlsx` (aba Instruções). Ao importar, **nada é gravado**: o SAMI mostra o relatório
+  (licenças novas com o código que vão receber, licenças alteradas campo a campo "hoje no SAMI
+  → passa a ser", o que entra no Catálogo, linhas com erro) e só grava depois da confirmação —
+  como no bloqueio de máquinas. Regras (`licencas.plan_import`/`apply_import`): Código
+  preenchido atualiza (precisa existir), em branco inclui; célula vazia não altera nada; nova
+  NF sem vencimento na linha = NF + 12 meses; matrícula nova completa nome e centro de custo
+  pelo cadastro do Protheus; trocar o software ou liberar a licença só pela ficha. Mudança de
+  NF/valor/vencimento vira período em `software_license_renewals` (origem "Planilha") e troca
+  de colaborador vai para `software_license_assignments`. A planilha fica em
+  `instance\importacoes_licencas` entre o relatório e a confirmação (apagada ao confirmar,
+  cancelar ou após um dia); se as licenças mudarem nesse meio-tempo, o relatório é refeito e
+  precisa ser confirmado de novo. Qualquer linha com erro impede a confirmação.
 - **Avisos** — card na tela Início e e-mails de vencimento (Configurações > Notificações),
   como antes; perpétuas não entram.
-- **Envio ao Protheus (futuro)** — `protheus_api.license_payload`: `ZZY_CODIGO` = código
-  original do Protheus quando houver (atualiza o mesmo registro da ZZY); código do SAMI, valor e
-  perpétua no bloco `sami`. IDENT não é enviado.
+- **Envio ao Protheus (futuro)** — `protheus_api.license_payload`: `ZZY_CODIGO` = código do
+  SAMI (único por licença); valor e perpétua no bloco `sami`. IDENT não é enviado.
 - **Próximo passo de automação** — ler as notas fiscais na caixa automation@milplan.com.br
   (Graph Mail.Read, como os comprovantes da EMC) para preencher valor, fornecedor (pelo CNPJ) e
   vencimento (data de emissão + 12 meses) automaticamente (`LicenseRenewal.SOURCE_EMAIL`).

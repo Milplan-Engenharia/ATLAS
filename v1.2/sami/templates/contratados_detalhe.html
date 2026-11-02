@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Licença {{ lic.codigo }}{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">{{ lic.descricao or 'Software não informado' }}{% if lic.codigo_legado %} · código no Protheus: {{ lic.codigo_legado }}{% endif %}</p>
+<p class="text-secondary mb-0 small">{{ lic.descricao or 'Software não informado' }}</p>
 {% endblock %}
 {% block page_actions %}
 <div class="d-flex flex-wrap gap-2">

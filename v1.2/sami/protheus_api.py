@@ -117,9 +117,8 @@ def license_item(lic: SoftwareLicense, key: str | None) -> dict:
     """
     return {
         "ZZY_GRUPO": lic.grupo or "",
-        # Licença que veio do Protheus mantém o código de lá (atualiza o mesmo registro da ZZY);
-        # o código padronizado do SAMI vai no bloco "sami".
-        "ZZY_CODIGO": lic.codigo_legado or lic.codigo,
+        # Código do SAMI (único por licença; a ZZY tinha códigos repetidos).
+        "ZZY_CODIGO": lic.codigo,
         "ZZY_DESCRI": lic.descricao or "",
         "ZZY_LICENC": key or "",
         "ZZY_LOCADO": "" if lic.locado is None else ("S" if lic.locado else "N"),
