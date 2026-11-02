@@ -210,12 +210,14 @@ SOURCES: dict[str, Source] = {
         ),
         Source(
             "protheus",
-            "View do Protheus (softwares contratados)",
-            "SAMI - Protheus",
+            "View do Protheus",
+            "",
             30,
-            {"enabled": True, "frequency": SourceSchedule.FREQ_DAILY, "weekdays": "0,1,2,3,4,5,6", "send_time": "06:00"},
-            help="Lê as licenças de software (view da funcionalidade \"Softwares contratados\" em Protheus > Views). "
-            "User Login e Registros Ativo passam a usar esta mesma atualização quando forem implementados.",
+            {"enabled": False, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 60},
+            implemented=False,
+            help="Sem uso no momento: as licenças de software passaram a ser geridas no SAMI (a view foi copiada uma "
+            "única vez) e o Faturamento lê a view de colaboradores no snapshot diário. User Login e Registros Ativo "
+            "usarão esta atualização quando forem implementados.",
         ),
         Source(
             "sharepoint",

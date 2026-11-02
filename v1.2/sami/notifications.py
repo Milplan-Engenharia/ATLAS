@@ -352,7 +352,9 @@ def licenses_to_alert(cfg: LicenseNotificationConfig, today=None) -> list[tuple[
     horizon = max(thresholds)
     sent = {(a.license_id, a.data_fim, a.days) for a in LicenseAlertSent.query.all()}
     alerts = []
-    rows = SoftwareLicense.query.filter(SoftwareLicense.data_fim.isnot(None), SoftwareLicense.data_fim >= today).all()
+    rows = SoftwareLicense.query.filter(
+        SoftwareLicense.data_fim.isnot(None), SoftwareLicense.data_fim >= today, SoftwareLicense.perpetua.isnot(True)
+    ).all()
     for lic in rows:
         left = days_left(lic, today)
         if left > horizon:

@@ -214,3 +214,37 @@ def register_cli(app: Flask):
                 except Exception as exc:
                     click.echo(f"Graph indisponível ({exc}); licenças pela coluna sku do arquivo.")
             click.echo(m365.import_history(arquivo or m365.HISTORY_SEED, items))
+
+    @app.cli.command("licencas-copiar-protheus")
+    @click.option("--aplicar", is_flag=True, help="Grava a cópia (sem esta opção só mostra a prévia).")
+    @click.option("--cache", "usar_cache", is_flag=True, help="Usa a cópia antiga já sincronizada em vez de ler a view.")
+    @click.option("--usuario", default="cli", show_default=True, help="Login registrado como autor da cópia.")
+    def licencas_copiar_protheus(aplicar, usar_cache, usuario):
+        """Cópia única da VIEW_BI_TI_SOFT (licenças) para o SAMI, com padronização
+        (sami/licencas_migracao.py). Mesma rotina do botão em Softwares > Contratados."""
+        from sami import licencas_migracao as M
+
+        with app.app_context():
+            cfg = M.get_config()
+            if cfg.migrated_at is not None:
+                raise click.ClickException(f"a cópia já foi feita em {cfg.migrated_at:%d/%m/%Y %H:%M} (UTC) por {cfg.migrated_by}")
+            try:
+                result = M.plan(prefer_cache=usar_cache)
+            except M.MigrationError as exc:
+                raise click.ClickException(str(exc)) from exc
+            for line in M.report_lines(result):
+                click.echo(line)
+            for p in result.licenses:
+                if p.notes:
+                    click.echo(f"  {p.codigo} ({', '.join(p.legacy_codes) or 'sem código'}): {'; '.join(dict.fromkeys(p.notes))}")
+            if not aplicar:
+                db.session.rollback()
+                click.echo("Prévia apenas. Rode de novo com --aplicar para gravar.")
+                return
+            try:
+                summary = M.apply(result, usuario)
+            except M.MigrationError as exc:
+                db.session.rollback()
+                raise click.ClickException(str(exc)) from exc
+            db.session.commit()
+            click.echo(f"Cópia gravada: {summary['licencas']} licença(s).")

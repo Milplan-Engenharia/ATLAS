@@ -410,45 +410,58 @@ deveriam estar instalados.
 
 ## Softwares > Contratados (licenças de software)
 
-Controle das licenças de software contratadas e dos colaboradores que as utilizam
-(`sami/licencas.py`, `sami/blueprints/contratados.py`, URL `/softwares/contratados/`).
+Gestão das licenças de software contratadas, **feita só no SAMI** desde nov/2026
+(`sami/licencas.py`, `sami/licencas_migracao.py`, `sami/blueprints/contratados.py`,
+URL `/softwares/contratados/`).
 
-- **Dados** — tabela `software_licenses` (`SoftwareLicense`), duas origens:
-  - **Protheus**: view da funcionalidade "Softwares contratados" em Configurações > Conexões >
-    Protheus (padrão `VIEW_BI_TI_SOFT`, tabela ZZY). `sync_from_protheus` faz upsert por
-    `ZZY_CODIGO` + poda (não apaga se a view vier vazia). Só leitura no SAMI. Atualizada pelo
-    botão **Atualizar dados** e pela fonte agendada "View do Protheus" (tarefa
-    `SAMI - Protheus` → `scripts/sync_fontes.py protheus`, diária às 06:00 por padrão).
-  - **SAMI**: importação de planilha .xlsx/.csv (colunas da view ou nomes da tela; modelo em
-    `/softwares/contratados/modelo.csv`) e cadastro na tela. Código já cadastrado no SAMI é
-    atualizado; colunas ausentes na planilha não são alteradas; qualquer linha com erro cancela
-    a importação inteira. A atualização do Protheus nunca mexe nessas licenças.
-  - `IDENT` ("centro de custo - matrícula - nome") é separado em três colunas. Datas aceitas:
-    AAAAMMDD (Protheus), dd/mm/aaaa e células de data.
-- **Tela** — indicadores (licenças, em uso, sem colaborador, vencendo em até 30 dias, vencidas),
-  resumo por software, lista com todas as colunas da view, filtros no padrão dos módulos e
-  exportação CSV (sem chaves).
-- **Chave de ativação** — cifrada no banco e nunca enviada no HTML. O olho (só
-  administradores) busca a chave em `POST /softwares/contratados/chaves`; o olho do cabeçalho
-  mostra/oculta todas da lista. Cada chave exibida e cada cadastro/alteração/exclusão/importação
-  vai para `license_log` (Registro → aba **Licenças**).
-- **Tela Início** — card "Licenças de software vencendo" quando há licença vencendo em até 30 dias.
-- **Avisos por e-mail** — Configurações > Notificações > "Licenças de software vencendo":
-  conta de envio, destinatários, horário da conferência diária e antecedências 30/15/10/5 dias
-  (várias ao mesmo tempo). Cada licença recebe um aviso por antecedência (`license_alerts_sent`,
-  por licença x data de vencimento: renovou, avisa de novo). Enviado pela tarefa "SAMI - E-mails".
-  O e-mail não leva chaves.
-- Dependência nova: `openpyxl` (leitura de .xlsx).
-- **Envio ao Protheus (próxima etapa)** — Configurações > Conexões > Protheus > "API REST do
-  Protheus (envio de dados)" (`ProtheusApiConfig`, `sami/protheus_api.py`): URL do REST,
-  endpoint das licenças (padrão `/api/sami/v1/softwares`), autenticação Basic ou OAuth2
-  (`/api/oauth2/v1/token`, grant_type=password), cabeçalho `tenantId` (empresa,filial), tempo
-  limite, validação do certificado e chave de envio. "Testar conexão" pede o token (OAuth2) ou
-  faz um GET autenticado no endpoint (Basic). O formato do POST está em
-  `protheus_api.license_payload`: lote com as colunas da ZZY (datas AAAAMMDD, Locado S/N),
-  operação `upsert` por `ZZY_CODIGO`. IDENT não é enviado (vem da junção com outra tabela no
-  Protheus; o vínculo com o colaborador será tratado à parte). O envio em si ainda não
-  está ligado a nenhuma tela/tarefa.
+- **Cópia única da view do Protheus** — a VIEW_BI_TI_SOFT (tabela ZZY) não é mais lida
+  periodicamente: é copiada uma vez, no servidor de produção (o único que alcança o Protheus),
+  pelo botão **Ver prévia da cópia** da tela (administradores) ou por
+  `flask licencas-copiar-protheus [--aplicar] [--cache] [--usuario LOGIN]`. A prévia não grava
+  nada; ao confirmar, a cópia é gravada numa transação, a fonte agendada "View do Protheus" é
+  desligada e o instalador remove a tarefa "SAMI - Protheus". Se o Protheus não responder, a
+  prévia usa a cópia que a sincronização antiga já tinha deixado no banco. Só pode ser feita
+  uma vez (`license_config`).
+- **Padronização na cópia** — textos sem espaços sobrando, em maiúsculas; NF sem zeros à
+  esquerda; código `SIGLA-NNNN` (o ZZY_CODIGO original fica em `codigo_legado`, exatamente como
+  no Protheus); linhas com o mesmo código (ou idênticas) mescladas campo a campo (o valor mais
+  frequente; divergências no relatório e na observação da licença); código vazio, fora do
+  padrão ou de outra sigla recebe o próximo número livre; mesmo software em siglas diferentes
+  vira um só; grafias do mesmo fornecedor unificadas (`supplier_key`: sem acentos, pontuação e
+  palavras genéricas como COMERCIO/LTDA); sem vencimento e não locada = perpétua (deduzida);
+  locada sem vencimento = pendência. Chave usada em várias licenças é mantida (volume) e citada
+  no relatório. Licenças já sincronizadas antes são reaproveitadas (mesmo id: histórico e
+  avisos já enviados continuam valendo).
+- **Identificação** — catálogo de softwares (`software_products`: sigla única que forma os
+  códigos, nome único, licenciamento padrão) e de fornecedores (`software_suppliers`: nome
+  único, CNPJ único — a chave para reconhecer o fornecedor nas notas fiscais), com renomear
+  (propaga às licenças) e mesclar fornecedores duplicados (tela **Catálogo**).
+- **Licença** — software do catálogo, código gerado, chave cifrada, perpétua ou vencimento,
+  valor pago (`valor_centavos`), fornecedor, NF, data da NF, locado, filial, status,
+  colaborador. Pendências de cadastro (sem vencimento definido, fornecedor, valor ou software
+  do catálogo) aparecem no indicador e no filtro "Cadastro".
+- **Dia a dia** (ficha da licença) — **Renovar**: NF, data, valor, fornecedor e vencimento
+  (sugerido = data da NF + 12 meses; ou perpétua); o período vira histórico em
+  `software_license_renewals`. **Trocar colaborador**: busca no cadastro de colaboradores do
+  Protheus (último snapshot do Faturamento Microsoft) ou digitação; histórico em
+  `software_license_assignments`; "Liberar" deixa a licença sem colaborador. Colaborador
+  desligado no Protheus é apontado na lista (indicador e filtro "Uso").
+- **Permissão** "Licenças de software" (Usuários): cadastrar, renovar, trocar colaborador,
+  editar o catálogo, importar planilha e ver chaves. A cópia do Protheus é só de administradores.
+- **Chave de ativação** — cifrada no banco e nunca no HTML: o olho busca em
+  `POST /softwares/contratados/chaves`; cada chave exibida e cada alteração vão para
+  `license_log` (Registro → aba **Licenças**).
+- **Planilha** (.xlsx/.csv, modelo em `/softwares/contratados/modelo.csv`) — código existente
+  (novo ou do Protheus) é atualizado, linha sem código vira licença nova; células vazias e
+  colunas ausentes não apagam nada; qualquer erro cancela a importação inteira.
+- **Avisos** — card na tela Início e e-mails de vencimento (Configurações > Notificações),
+  como antes; perpétuas não entram.
+- **Envio ao Protheus (futuro)** — `protheus_api.license_payload`: `ZZY_CODIGO` = código
+  original do Protheus quando houver (atualiza o mesmo registro da ZZY); código do SAMI, valor e
+  perpétua no bloco `sami`. IDENT não é enviado.
+- **Próximo passo de automação** — ler as notas fiscais na caixa automation@milplan.com.br
+  (Graph Mail.Read, como os comprovantes da EMC) para preencher valor, fornecedor (pelo CNPJ) e
+  vencimento (data de emissão + 12 meses) automaticamente (`LicenseRenewal.SOURCE_EMAIL`).
 
 ## Microsoft > Movimentações de Licenças (licenças M365 + Widget de Licenças)
 

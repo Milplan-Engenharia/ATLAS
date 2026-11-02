@@ -45,6 +45,12 @@ _COLUMNS = [
     ("m365_sku_history", "changed_by", "VARCHAR(120)"),
     ("m365_config", "snapshot_retention_days", "INTEGER NOT NULL DEFAULT 90"),
     ("users", "can_faturamento", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("users", "can_licencas", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("software_licenses", "product_id", "INTEGER"),
+    ("software_licenses", "supplier_id", "INTEGER"),
+    ("software_licenses", "codigo_legado", "VARCHAR(50)"),
+    ("software_licenses", "perpetua", "BOOLEAN"),
+    ("software_licenses", "valor_centavos", "INTEGER"),
 ]
 
 

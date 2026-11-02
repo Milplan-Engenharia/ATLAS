@@ -433,6 +433,20 @@ Tabelas e colunas novas são criadas automaticamente ao iniciar (`db.create_all(
 `sami/db_migrations.py`). O robocopy do passo 4 não toca em `instance\`, `.env`, `logs\` nem
 `exports\`.
 
+**Licenças de software — cópia única da view do Protheus (nov/2026).** Depois de instalar a
+versão em que o SAMI passou a gerir as licenças, faça a cópia no próprio servidor (é ele que
+alcança o Protheus): em Softwares > Contratados, como administrador, **Ver prévia da cópia** →
+conferir o relatório da padronização → **Confirmar**. Alternativa em linha de comando, com o
+serviço rodando ou parado:
+
+```powershell
+cd C:\SAMI
+.\venv\Scripts\python -m flask --app run.py licencas-copiar-protheus             # prévia
+.\venv\Scripts\python -m flask --app run.py licencas-copiar-protheus --aplicar --usuario seu.login
+```
+
+A cópia só pode ser feita uma vez; depois dela a view não é mais lida.
+
 ## 18. Desativar a instância antiga
 
 Depois de validar o servidor:

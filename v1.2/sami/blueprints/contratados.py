@@ -1,50 +1,45 @@
-"""Softwares > Contratados — licenças de software contratadas pela empresa.
+"""Softwares > Contratados — gestão das licenças de software contratadas (fonte única: SAMI).
 
-Lista as licenças (cópia da view do Protheus + cadastradas no SAMI — sami/licencas.py) com o
-colaborador que usa cada uma, um resumo por software (quantas temos, em uso, livres,
-vencendo) e os mesmos filtros/exportação dos outros módulos.
+- Lista com resumo por software, indicadores (vencendo, vencidas, pendências de cadastro,
+  colaboradores desligados, valor vigente), filtros e exportação CSV (sem chaves).
+- Ficha da licença: dados, histórico de compras/renovações, de colaboradores e de alterações,
+  com as ações do dia a dia — Renovar e Trocar colaborador.
+- Cadastro/edição (código "SIGLA-NNNN" gerado pelo SAMI), importação de planilha e catálogo
+  de softwares e fornecedores (renomear, CNPJ, mesclar fornecedores duplicados).
+- Cópia única da VIEW_BI_TI_SOFT do Protheus com padronização (prévia + confirmação, só
+  administradores) — sami/licencas_migracao.py.
 
-Chave de ativação: nunca vai no HTML da lista. O ícone de olho (só administradores) pede a
-chave ao servidor (`/chaves`), que registra quem viu em Registro > Licenças. A exportação
-CSV não leva as chaves.
-
-Licenças do Protheus são só leitura aqui (a fonte é o Protheus); as cadastradas no SAMI
-(importação de planilha ou "Nova licença") são editáveis por administradores.
+Permissão "Licenças de software" (User.PERMISSIONS): alterar licenças/catálogo e ver chaves
+(o olho busca a chave em `/chaves`; cada chave exibida vai para Registro > Licenças).
+Regras em sami/licencas.py.
 """
 import csv
 import io
+import json
 from collections import defaultdict
 from datetime import datetime
 
 from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
+from sami import licencas as L
+from sami import licencas_migracao as M
 from sami.extensions import db
-from sami.licencas import (
-    COLUMN_ALIASES,
-    EXPIRING_DAYS,
-    SITUACAO_LABELS,
-    SITUACAO_VENCENDO,
-    SITUACAO_VENCIDA,
-    USO_EM_USO,
-    USO_LIVRE,
-    apply_record,
-    days_left,
-    import_file,
-    log,
-    record_from_row,
-    reveal_key,
-    situacao,
-    sync_from_protheus,
-    uso,
+from sami.models import (
+    LicenseAssignment,
+    LicenseLog,
+    LicenseRenewal,
+    SoftwareLicense,
+    SoftwareProduct,
+    SoftwareSupplier,
 )
-from sami.models import LicenseLog, ProtheusCredential, SoftwareLicense, SyncState
 from sami.table_filters import apply_filters, choice_options, read_filters_from_args
 from sami.timezone import today_brasilia
 
 bp = Blueprint("contratados", __name__, url_prefix="/softwares/contratados")
 
 MODULE_ID = "contratados"
+PERMISSION = "licencas"
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_KEYS_PER_REQUEST = 1000
 
@@ -54,159 +49,182 @@ FILTER_COLUMNS = [
     "colaborador",
     "matricula",
     "centro_custo",
-    "fornecedor",
     "nota_fiscal",
     "grupo",
+    "fornecedor",
     "situacao",
     "uso",
+    "pendencia",
     "locado",
     "filial_compra",
     "status",
-    "origem",
 ]
-CHOICE_COLUMNS = ("grupo", "situacao", "uso", "locado", "filial_compra", "status", "origem")
+CHOICE_COLUMNS = ("grupo", "fornecedor", "situacao", "uso", "pendencia", "locado", "filial_compra", "status")
 
 LOCADO_LABELS = {"S": "Sim", "N": "Não"}
-
-# Campos do formulário de cadastro/edição (licenças do SAMI).
-FORM_FIELDS = ("grupo", "codigo", "descricao", "locado", "nota_fiscal", "fornecedor", "data_nf", "data_fim",
-               "filial_compra", "status", "centro_custo", "matricula", "colaborador", "observacao")
+PENDENCIA_SIM = "Com pendência de cadastro"
+PENDENCIA_NAO = "Cadastro completo"
 
 
-def _admin_only():
-    if not current_user.is_admin:
-        flash("Só administradores do SAMI podem alterar licenças ou ver chaves de ativação.", "danger")
-        return redirect(url_for("contratados.index"))
+def can_manage() -> bool:
+    return current_user.is_authenticated and current_user.has_permission(PERMISSION)
+
+
+@bp.app_context_processor
+def _inject():
+    return {"can_manage_licenses": can_manage, "brl": L.format_money}
+
+
+def _denied(back: str | None = None):
+    if not can_manage():
+        flash("É preciso a permissão \"Licenças de software\" para alterar licenças ou ver chaves de ativação.", "danger")
+        return redirect(back or url_for("contratados.index"))
     return None
 
 
-def _locado_key(lic: SoftwareLicense) -> str | None:
+def _locado_key(lic) -> str | None:
     return None if lic.locado is None else ("S" if lic.locado else "N")
 
 
 def _listing():
     licenses = SoftwareLicense.query.order_by(SoftwareLicense.descricao.asc(), SoftwareLicense.codigo.asc()).all()
-    total_count = len(licenses)
     today = today_brasilia()
+    directory = L.employees()
+    uso_by_id = {lic.id: L.uso(lic, directory) for lic in licenses}
+    pend_by_id = {lic.id: L.pendencias(lic) for lic in licenses}
 
     filters = read_filters_from_args(FILTER_COLUMNS, CHOICE_COLUMNS)
+    if filters.get("codigo"):
+        filters["codigo"] = " ".join(filters["codigo"].split())  # "AEC   0020" acha "AEC 0020"
     filter_options = {
-        "grupo": choice_options([lic.grupo for lic in licenses], none_label="Sem grupo"),
-        "situacao": [(s, s) for s in SITUACAO_LABELS],
-        "uso": [(USO_EM_USO, USO_EM_USO), (USO_LIVRE, USO_LIVRE)],
+        "grupo": choice_options([lic.grupo for lic in licenses], none_label="Sem sigla"),
+        "fornecedor": choice_options([lic.fornecedor for lic in licenses], none_label="Sem fornecedor"),
+        "situacao": [(s, s) for s in L.SITUACAO_LABELS],
+        "uso": [(u, u) for u in (L.USO_EM_USO, L.USO_LIVRE, L.USO_DESLIGADO)],
+        "pendencia": [(PENDENCIA_SIM, PENDENCIA_SIM), (PENDENCIA_NAO, PENDENCIA_NAO)],
         "locado": choice_options(LOCADO_LABELS, LOCADO_LABELS, none_label="Não informado"),
         "filial_compra": choice_options([lic.filial_compra for lic in licenses], none_label="Sem filial"),
         "status": choice_options([lic.status for lic in licenses], none_label="Sem status"),
-        "origem": choice_options(SoftwareLicense.ORIGIN_LABELS, SoftwareLicense.ORIGIN_LABELS),
     }
     getters = {
         "descricao": lambda lic: lic.descricao,
-        "codigo": lambda lic: lic.codigo,
+        "codigo": lambda lic: f"{lic.codigo} {lic.codigo_legado or ''} {' '.join((lic.codigo_legado or '').split())} "
+                              f"{(lic.codigo_legado or '').replace(' ', '')}",
         "colaborador": lambda lic: lic.colaborador,
         "matricula": lambda lic: lic.matricula,
         "centro_custo": lambda lic: lic.centro_custo,
-        "fornecedor": lambda lic: lic.fornecedor,
         "nota_fiscal": lambda lic: lic.nota_fiscal,
         "grupo": lambda lic: lic.grupo,
-        "situacao": lambda lic: situacao(lic, today),
-        "uso": uso,
+        "fornecedor": lambda lic: lic.fornecedor,
+        "situacao": lambda lic: L.situacao(lic, today),
+        "uso": lambda lic: uso_by_id[lic.id],
+        "pendencia": lambda lic: PENDENCIA_SIM if pend_by_id[lic.id] else PENDENCIA_NAO,
         "locado": _locado_key,
         "filial_compra": lambda lic: lic.filial_compra,
         "status": lambda lic: lic.status,
-        "origem": lambda lic: lic.origin,
     }
     filtered = apply_filters(licenses, filters, getters)
-    return licenses, filtered, total_count, filters, filter_options, today
+    return {
+        "all": licenses, "filtered": filtered, "filters": filters, "filter_options": filter_options, "today": today,
+        "uso_by_id": uso_by_id, "pend_by_id": pend_by_id,
+    }
 
 
-def _summary(licenses, today) -> list[dict]:
-    """Resumo por software (descrição): quantas licenças, em uso, livres, vencidas,
-    vencendo e o próximo vencimento."""
-    groups = defaultdict(lambda: {"total": 0, "em_uso": 0, "livres": 0, "vencidas": 0, "vencendo": 0,
-                                  "proximo": None, "grupos": set()})
+def _summary(licenses, today, uso_by_id) -> list[dict]:
+    groups = defaultdict(lambda: {"total": 0, "em_uso": 0, "livres": 0, "desligados": 0, "vencidas": 0, "vencendo": 0,
+                                  "perpetuas": 0, "valor": 0, "proximo": None, "sigla": None})
     for lic in licenses:
-        g = groups[lic.descricao or "(sem descrição)"]
+        g = groups[lic.descricao or "(sem software)"]
+        g["sigla"] = lic.grupo
         g["total"] += 1
-        g["em_uso" if uso(lic) == USO_EM_USO else "livres"] += 1
-        sit = situacao(lic, today)
-        if sit == SITUACAO_VENCIDA:
-            g["vencidas"] += 1
-        elif sit == SITUACAO_VENCENDO:
-            g["vencendo"] += 1
-        if lic.data_fim and lic.data_fim >= today and (g["proximo"] is None or lic.data_fim < g["proximo"]):
+        u = uso_by_id[lic.id]
+        g["em_uso" if u == L.USO_EM_USO else ("livres" if u == L.USO_LIVRE else "desligados")] += 1
+        sit = L.situacao(lic, today)
+        g["vencidas"] += sit == L.SITUACAO_VENCIDA
+        g["vencendo"] += sit == L.SITUACAO_VENCENDO
+        g["perpetuas"] += sit == L.SITUACAO_PERPETUA
+        g["valor"] += lic.valor_centavos or 0
+        if lic.data_fim and not lic.perpetua and lic.data_fim >= today and (g["proximo"] is None or lic.data_fim < g["proximo"]):
             g["proximo"] = lic.data_fim
-        if lic.grupo:
-            g["grupos"].add(lic.grupo)
-    return [dict(software=name, **values) for name, values in sorted(groups.items(), key=lambda kv: kv[0].lower())]
+    return [dict(software=name, **v) for name, v in sorted(groups.items(), key=lambda kv: kv[0].lower())]
 
 
 @bp.route("/")
 @login_required
 def index():
-    licenses, filtered, total_count, filters, filter_options, today = _listing()
-    protheus_cred = db.session.get(ProtheusCredential, 1)
+    data = _listing()
+    licenses, today = data["all"], data["today"]
+    cfg = M.get_config()
+    db.session.commit()  # cria a linha de configuração na primeira vez
+    sits = [L.situacao(lic, today) for lic in licenses]
     return render_template(
         "contratados.html",
-        licenses=filtered,
-        total_count=total_count,
-        filters=filters,
-        filter_options=filter_options,
-        summary=_summary(filtered, today),
+        licenses=data["filtered"],
+        total_count=len(licenses),
+        filters=data["filters"],
+        filter_options=data["filter_options"],
+        summary=_summary(data["filtered"], today, data["uso_by_id"]),
         today=today,
-        situacao=situacao,
-        days_left=days_left,
-        expiring_days=EXPIRING_DAYS,
-        situacao_vencida=SITUACAO_VENCIDA,
-        situacao_vencendo=SITUACAO_VENCENDO,
+        uso_by_id=data["uso_by_id"],
+        pend_by_id=data["pend_by_id"],
+        situacao=L.situacao,
+        days_left=L.days_left,
+        expiring_days=L.EXPIRING_DAYS,
+        L=L,
         counts={
-            "total": total_count,
-            "em_uso": sum(1 for lic in licenses if uso(lic) == USO_EM_USO),
-            "livres": sum(1 for lic in licenses if uso(lic) == USO_LIVRE),
-            "vencendo": sum(1 for lic in licenses if situacao(lic, today) == SITUACAO_VENCENDO),
-            "vencidas": sum(1 for lic in licenses if situacao(lic, today) == SITUACAO_VENCIDA),
+            "total": len(licenses),
             "softwares": len({lic.descricao for lic in licenses}),
+            "em_uso": sum(1 for u in data["uso_by_id"].values() if u == L.USO_EM_USO),
+            "livres": sum(1 for u in data["uso_by_id"].values() if u == L.USO_LIVRE),
+            "desligados": sum(1 for u in data["uso_by_id"].values() if u == L.USO_DESLIGADO),
+            "vencendo": sits.count(L.SITUACAO_VENCENDO),
+            "vencidas": sits.count(L.SITUACAO_VENCIDA),
+            "pendencias": sum(1 for p in data["pend_by_id"].values() if p),
+            "valor": sum(lic.valor_centavos or 0 for lic in licenses if L.situacao(lic, today) != L.SITUACAO_VENCIDA),
         },
-        sync_state=SyncState.query.filter_by(source="protheus").first(),
-        protheus_configured=bool(protheus_cred and protheus_cred.is_configured()),
-        origin_labels=SoftwareLicense.ORIGIN_LABELS,
-        import_columns=[aliases[-1] if name != "ident" else "IDENT" for name, aliases in COLUMN_ALIASES.items()],
+        migration=cfg,
+        old_copy_count=SoftwareLicense.query.filter_by(origin=SoftwareLicense.ORIGIN_PROTHEUS).count(),
+        PENDENCIA_SIM=PENDENCIA_SIM,
     )
-
-
-@bp.route("/atualizar", methods=["POST"])
-@login_required
-def atualizar():
-    result = sync_from_protheus(current_user.username)
-    if result.error:
-        db.session.rollback()
-        flash(f"Protheus: {result.error}", "danger")
-    else:
-        db.session.commit()
-        extra = f" ({result.skipped} linha(s) sem código ignorada(s))" if result.skipped else ""
-        flash(f"Protheus: {result.count} licença(s) atualizadas, {result.removed} removida(s) da cópia local.{extra}", "success")
-    return redirect(url_for("contratados.index"))
 
 
 @bp.route("/chaves", methods=["POST"])
 @login_required
 def chaves():
-    """Chaves de ativação das licenças pedidas (ícone de olho). Só administradores; cada
-    chave entregue fica registrada em Registro > Licenças."""
-    if not current_user.is_admin:
-        return jsonify(error="Só administradores podem ver as chaves de ativação."), 403
+    """Chaves de ativação pedidas pelo olho (permissão "Licenças de software"); cada chave
+    entregue fica registrada em Registro > Licenças."""
+    if not can_manage():
+        return jsonify(error="É preciso a permissão \"Licenças de software\" para ver as chaves."), 403
     data = request.get_json(silent=True) or {}
     ids = [i for i in data.get("ids", []) if isinstance(i, int)][:MAX_KEYS_PER_REQUEST]
     keys = {}
     for lic in SoftwareLicense.query.filter(SoftwareLicense.id.in_(ids)).all() if ids else []:
         try:
-            keys[lic.id] = reveal_key(lic, current_user.username)
+            keys[lic.id] = L.reveal_key(lic, current_user.username)
         except Exception:
             keys[lic.id] = None  # cifra corrompida: não derruba as demais
     db.session.commit()
     return jsonify(keys={str(k): v for k, v in keys.items()})
 
 
-# --- cadastro no SAMI ------------------------------------------------------------------
+@bp.route("/colaboradores")
+@login_required
+def colaboradores():
+    """Busca de colaboradores (view do Protheus no último snapshot) para trocar o usuário."""
+    q = L._key(request.args.get("q", ""))
+    if len(q) < 2:
+        return jsonify(items=[])
+    items = []
+    for matricula, people in L.employees().items():
+        for e in people:
+            if q in L._key(e.nome) or q in L._key(matricula):
+                items.append({"matricula": e.matricula, "nome": e.nome, "centro_custo": e.centro_custo or "",
+                              "filial": e.filial or "", "demitido": e.demitido})
+    items.sort(key=lambda i: (i["demitido"], i["nome"]))
+    return jsonify(items=items[:25])
+
+
+# --- ficha da licença e ações do dia a dia ------------------------------------------------
 
 
 def _license_or_404(license_id: int) -> SoftwareLicense:
@@ -216,81 +234,356 @@ def _license_or_404(license_id: int) -> SoftwareLicense:
     return lic
 
 
+@bp.route("/<int:license_id>")
+@login_required
+def detalhe(license_id):
+    lic = _license_or_404(license_id)
+    directory = L.employees()
+    return render_template(
+        "contratados_detalhe.html",
+        lic=lic,
+        today=today_brasilia(),
+        situacao=L.situacao(lic),
+        left=L.days_left(lic),
+        pendencias=L.pendencias(lic),
+        uso=L.uso(lic, directory),
+        employee=L.employee_for(lic, directory),
+        renewals=LicenseRenewal.query.filter_by(license_id=lic.id).order_by(LicenseRenewal.created_at.desc(), LicenseRenewal.id.desc()).all(),
+        assignments=LicenseAssignment.query.filter_by(license_id=lic.id).order_by(LicenseAssignment.created_at.desc(), LicenseAssignment.id.desc()).all(),
+        logs=LicenseLog.query.filter_by(license_id=lic.id).order_by(LicenseLog.created_at.desc()).limit(50).all(),
+        suppliers=SoftwareSupplier.query.order_by(SoftwareSupplier.nome).all(),
+        suggested_due=L.suggested_due_date(today_brasilia()),
+        renewal_months=L.RENEWAL_MONTHS,
+        source_labels=LicenseRenewal.SOURCE_LABELS,
+        action_labels=LicenseLog.ACTION_LABELS,
+    )
+
+
+def _supplier_from_form(prefix: str = "") -> tuple[SoftwareSupplier | None, str | None]:
+    """Fornecedor escolhido na lista ou um novo (nome + CNPJ) digitado no formulário."""
+    value = request.form.get(f"{prefix}supplier_id", "")
+    if value.isdigit():
+        return db.session.get(SoftwareSupplier, int(value)), None
+    nome = L.upper_text(request.form.get(f"{prefix}supplier_nome"))
+    if not nome:
+        return None, None
+    try:
+        cnpj = L.normalize_cnpj(request.form.get(f"{prefix}supplier_cnpj"))
+    except ValueError as exc:
+        return None, str(exc)
+    return L.get_or_create_supplier(nome, cnpj, current_user.username), None
+
+
+@bp.route("/<int:license_id>/renovar", methods=["POST"])
+@login_required
+def renovar(license_id):
+    lic = _license_or_404(license_id)
+    back = url_for("contratados.detalhe", license_id=lic.id)
+    denied = _denied(back)
+    if denied:
+        return denied
+    form = request.form
+    try:
+        data_nf = L.parse_date(form.get("data_nf"))
+        valor = L.parse_money(form.get("valor"))
+        perpetua = form.get("perpetua") == "1"
+        data_fim = None if perpetua else L.parse_date(form.get("data_fim"))
+    except ValueError as exc:
+        flash(f"Renovação não registrada: {exc}.", "danger")
+        return redirect(back)
+    if not perpetua and not (data_fim or data_nf):
+        flash("Informe a data da nota fiscal (vencimento = NF + 12 meses) ou o novo vencimento.", "danger")
+        return redirect(back)
+    supplier, error = _supplier_from_form()
+    if error:
+        flash(f"Renovação não registrada: {error}.", "danger")
+        return redirect(back)
+    previous = lic.data_fim
+    renewal = L.renew(lic, data_nf=data_nf, nota_fiscal=L.normalize_nf(form.get("nota_fiscal")), valor_centavos=valor,
+                      supplier=supplier or lic.supplier, perpetua=perpetua, data_fim=data_fim,
+                      observacao=L.clean_text(form.get("observacao")), performed_by=current_user.username)
+    detail = "perpétua" if perpetua else f"vencimento {previous.strftime('%d/%m/%Y') if previous else '—'} -> {renewal.data_fim:%d/%m/%Y}"
+    if valor is not None:
+        detail += f", {L.format_money(valor)}"
+    L.log(LicenseLog.ACTION_RENEW, current_user.username, lic, detail)
+    db.session.commit()
+    flash(f"Licença {lic.codigo} renovada ({detail}).", "success")
+    return redirect(back)
+
+
+@bp.route("/<int:license_id>/colaborador", methods=["POST"])
+@login_required
+def trocar_colaborador(license_id):
+    lic = _license_or_404(license_id)
+    back = url_for("contratados.detalhe", license_id=lic.id)
+    denied = _denied(back)
+    if denied:
+        return denied
+    form = request.form
+    liberar = form.get("liberar") == "1"
+    matricula = None if liberar else L.clean_text(form.get("matricula"))
+    nome = None if liberar else L.upper_text(form.get("colaborador"))
+    cc = None if liberar else L.clean_text(form.get("centro_custo"))
+    if not liberar and not (matricula or nome):
+        flash("Informe o colaborador (ou marque \"Liberar a licença\").", "danger")
+        return redirect(back)
+    try:
+        desde = L.parse_date(form.get("desde")) or today_brasilia()
+    except ValueError as exc:
+        flash(f"Troca não registrada: {exc}.", "danger")
+        return redirect(back)
+    before = f"{lic.matricula or ''} {lic.colaborador or ''}".strip() or "sem colaborador"
+    L.assign(lic, matricula=matricula, colaborador=nome, centro_custo=cc, desde=desde,
+             observacao=L.clean_text(form.get("observacao")), performed_by=current_user.username)
+    after = f"{matricula or ''} {nome or ''}".strip() or "liberada (sem colaborador)"
+    L.log(LicenseLog.ACTION_ASSIGN, current_user.username, lic, f"{before} -> {after}")
+    db.session.commit()
+    flash(f"Licença {lic.codigo}: {after}.", "success")
+    return redirect(back)
+
+
+# --- cadastro ------------------------------------------------------------------------------
+
+
 @bp.route("/nova", methods=["GET", "POST"])
 @bp.route("/<int:license_id>/editar", methods=["GET", "POST"])
 @login_required
 def form(license_id=None):
-    denied = _admin_only()
+    lic = _license_or_404(license_id) if license_id else None
+    denied = _denied(url_for("contratados.detalhe", license_id=lic.id) if lic else None)
     if denied:
         return denied
-    lic = _license_or_404(license_id) if license_id else None
-    if lic is not None and not lic.editable:
-        flash("Licenças do Protheus são alteradas no próprio Protheus.", "warning")
-        return redirect(url_for("contratados.index"))
+    products = SoftwareProduct.query.order_by(SoftwareProduct.nome).all()
+    suppliers = SoftwareSupplier.query.order_by(SoftwareSupplier.nome).all()
+
+    def again():
+        return render_template("contratados_form.html", lic=lic, values=request.form, products=products, suppliers=suppliers,
+                               renewal_months=L.RENEWAL_MONTHS)
 
     if request.method == "POST":
-        row = {name: request.form.get(name) for name in FORM_FIELDS}
-        new_key = request.form.get("license_key", "").strip()
+        f = request.form
+        product_id = f.get("product_id", "")
+        product = db.session.get(SoftwareProduct, int(product_id)) if product_id.isdigit() else None
+        if product is None:
+            flash("Escolha o software (cadastre-o antes no Catálogo, se for novo).", "danger")
+            return again()
         try:
-            record = record_from_row(row)
+            perpetua = {"1": True, "0": False}.get(f.get("perpetua"))
+            data_fim = None if perpetua else L.parse_date(f.get("data_fim"))
+            data_nf = L.parse_date(f.get("data_nf"))
+            valor = L.parse_money(f.get("valor"))
+            locado = L.parse_bool(f.get("locado"))
         except ValueError as exc:
-            flash(str(exc).capitalize() + ".", "danger")
-            return render_template("contratados_form.html", lic=lic, values=request.form)
-        if not record["codigo"]:
-            flash("Informe o código da licença.", "danger")
-            return render_template("contratados_form.html", lic=lic, values=request.form)
-        duplicate = SoftwareLicense.query.filter(
-            SoftwareLicense.origin == SoftwareLicense.ORIGIN_SAMI,
-            SoftwareLicense.codigo == record["codigo"],
-            SoftwareLicense.id != (lic.id if lic else 0),
-        ).first()
-        if duplicate:
-            flash(f"Já existe uma licença cadastrada no SAMI com o código {record['codigo']}.", "danger")
-            return render_template("contratados_form.html", lic=lic, values=request.form)
+            flash(str(exc)[:1].upper() + str(exc)[1:] + ".", "danger")
+            return again()
+        if perpetua is False and data_fim is None and data_nf:
+            data_fim = L.suggested_due_date(data_nf)  # automação: NF + 12 meses
+        supplier, error = _supplier_from_form()
+        if error:
+            flash(error[:1].upper() + error[1:] + ".", "danger")
+            return again()
 
-        record.pop("ident", None)
-        record.pop("license_key", None)
-        if new_key or request.form.get("clear_key"):
-            record["license_key"] = new_key or None  # vazio no campo = mantém a chave atual
         creating = lic is None
         if creating:
-            lic = SoftwareLicense(origin=SoftwareLicense.ORIGIN_SAMI, codigo=record["codigo"], created_by=current_user.username)
+            lic = SoftwareLicense(origin=SoftwareLicense.ORIGIN_SAMI, codigo=L.next_code(product.sigla),
+                                  created_by=current_user.username)
             db.session.add(lic)
         else:
-            lic.updated_at = datetime.utcnow()
-            lic.updated_by = current_user.username
-        apply_record(lic, record)
+            lic.updated_at, lic.updated_by = datetime.utcnow(), current_user.username
+        old_product = lic.product_id
+        L.link_product(lic, product)
+        if not creating and old_product != product.id and L.split_code(lic.codigo) and L.split_code(lic.codigo)[0] != product.sigla:
+            lic.codigo = L.next_code(product.sigla)  # mudou de software: código da nova sigla
+        L.link_supplier(lic, supplier)
+        lic.locado, lic.perpetua, lic.data_fim = locado, perpetua, data_fim
+        lic.data_nf, lic.valor_centavos, lic.nota_fiscal = data_nf, valor, L.normalize_nf(f.get("nota_fiscal"))
+        lic.filial_compra, lic.status = L.upper_text(f.get("filial_compra")), L.upper_text(f.get("status"))
+        lic.observacao = L.clean_text(f.get("observacao"))
+        new_key = f.get("license_key", "").strip()
+        if new_key or f.get("clear_key"):
+            L.set_key(lic, new_key or None)
         db.session.flush()
-        log(LicenseLog.ACTION_CREATE if creating else LicenseLog.ACTION_UPDATE, current_user.username, lic,
-            "chave alterada" if "license_key" in record and not creating else None)
+        if creating:
+            if data_nf or valor is not None or data_fim or lic.nota_fiscal:
+                db.session.add(LicenseRenewal(license_id=lic.id, supplier_id=lic.supplier_id, nota_fiscal=lic.nota_fiscal,
+                                              data_nf=data_nf, valor_centavos=valor, perpetua=perpetua, data_fim=data_fim,
+                                              source=LicenseRenewal.SOURCE_MANUAL, created_by=current_user.username))
+            matricula, nome = L.clean_text(f.get("matricula")), L.upper_text(f.get("colaborador"))
+            if matricula or nome:
+                L.assign(lic, matricula=matricula, colaborador=nome, centro_custo=L.clean_text(f.get("centro_custo")),
+                         desde=today_brasilia(), observacao=None, performed_by=current_user.username)
+        L.log(LicenseLog.ACTION_CREATE if creating else LicenseLog.ACTION_UPDATE, current_user.username, lic,
+              "chave alterada" if (new_key or f.get("clear_key")) and not creating else None)
         db.session.commit()
         flash(f"Licença {lic.codigo} {'cadastrada' if creating else 'alterada'}.", "success")
-        return redirect(url_for("contratados.index"))
+        return redirect(url_for("contratados.detalhe", license_id=lic.id))
 
-    return render_template("contratados_form.html", lic=lic, values=None)
+    return render_template("contratados_form.html", lic=lic, values=None, products=products, suppliers=suppliers,
+                           renewal_months=L.RENEWAL_MONTHS)
 
 
 @bp.route("/<int:license_id>/excluir", methods=["POST"])
 @login_required
 def excluir(license_id):
-    denied = _admin_only()
+    lic = _license_or_404(license_id)
+    denied = _denied(url_for("contratados.detalhe", license_id=lic.id))
     if denied:
         return denied
-    lic = _license_or_404(license_id)
-    if not lic.editable:
-        flash("Licenças do Protheus só saem do SAMI quando saem da view do Protheus.", "warning")
-        return redirect(url_for("contratados.index"))
-    log(LicenseLog.ACTION_DELETE, current_user.username, lic)
+    L.log(LicenseLog.ACTION_DELETE, current_user.username, lic)
+    LicenseRenewal.query.filter_by(license_id=lic.id).delete()
+    LicenseAssignment.query.filter_by(license_id=lic.id).delete()
     db.session.delete(lic)
     db.session.commit()
     flash(f"Licença {lic.codigo} excluída.", "success")
     return redirect(url_for("contratados.index"))
 
 
+# --- catálogo ------------------------------------------------------------------------------
+
+
+@bp.route("/catalogo")
+@login_required
+def catalogo():
+    counts = dict(db.session.query(SoftwareLicense.product_id, db.func.count()).group_by(SoftwareLicense.product_id).all())
+    supplier_counts = dict(db.session.query(SoftwareLicense.supplier_id, db.func.count()).group_by(SoftwareLicense.supplier_id).all())
+    suppliers = SoftwareSupplier.query.order_by(SoftwareSupplier.nome).all()
+    similar = defaultdict(list)
+    for s in suppliers:
+        similar[L.supplier_key(s.nome)].append(s)
+    return render_template(
+        "contratados_catalogo.html",
+        products=SoftwareProduct.query.order_by(SoftwareProduct.nome).all(),
+        suppliers=suppliers,
+        product_counts=counts,
+        supplier_counts=supplier_counts,
+        similar_suppliers=[group for group in similar.values() if len(group) > 1],
+    )
+
+
+@bp.route("/catalogo/softwares", methods=["POST"])
+@bp.route("/catalogo/softwares/<int:product_id>", methods=["POST"])
+@login_required
+def salvar_software(product_id=None):
+    back = url_for("contratados.catalogo") + "#softwares"
+    denied = _denied(back)
+    if denied:
+        return denied
+    product = db.session.get(SoftwareProduct, product_id) if product_id else SoftwareProduct()
+    if product is None:
+        abort(404)
+    f = request.form
+    error = L.save_product(product, f.get("nome"), f.get("sigla"), f.get("fabricante"),
+                           {"1": True, "0": False}.get(f.get("perpetua_padrao")), current_user.username)
+    if error:
+        db.session.rollback()
+        flash(f"Software não salvo: {error}.", "danger")
+        return redirect(back)
+    L.log(LicenseLog.ACTION_CATALOG, current_user.username, detail=f"software {product.sigla} = {product.nome}")
+    db.session.commit()
+    flash(f"Software {product.nome} ({product.sigla}) salvo.", "success")
+    return redirect(back)
+
+
+@bp.route("/catalogo/fornecedores", methods=["POST"])
+@bp.route("/catalogo/fornecedores/<int:supplier_id>", methods=["POST"])
+@login_required
+def salvar_fornecedor(supplier_id=None):
+    back = url_for("contratados.catalogo") + "#fornecedores"
+    denied = _denied(back)
+    if denied:
+        return denied
+    supplier = db.session.get(SoftwareSupplier, supplier_id) if supplier_id else SoftwareSupplier()
+    if supplier is None:
+        abort(404)
+    error = L.save_supplier(supplier, request.form.get("nome"), request.form.get("cnpj"), current_user.username)
+    if error:
+        db.session.rollback()
+        flash(f"Fornecedor não salvo: {error}.", "danger")
+        return redirect(back)
+    L.log(LicenseLog.ACTION_CATALOG, current_user.username, detail=f"fornecedor {supplier.nome}")
+    db.session.commit()
+    flash(f"Fornecedor {supplier.nome} salvo.", "success")
+    return redirect(back)
+
+
+@bp.route("/catalogo/fornecedores/<int:supplier_id>/mesclar", methods=["POST"])
+@login_required
+def mesclar_fornecedor(supplier_id):
+    back = url_for("contratados.catalogo") + "#fornecedores"
+    denied = _denied(back)
+    if denied:
+        return denied
+    remove = db.session.get(SoftwareSupplier, supplier_id)
+    target = request.form.get("target_id", "")
+    keep = db.session.get(SoftwareSupplier, int(target)) if target.isdigit() else None
+    if remove is None or keep is None or keep.id == remove.id:
+        flash("Escolha o fornecedor que vai ficar.", "danger")
+        return redirect(back)
+    nome = remove.nome
+    moved = L.merge_suppliers(keep, remove)
+    L.log(LicenseLog.ACTION_CATALOG, current_user.username, detail=f"fornecedor {nome} mesclado em {keep.nome} ({moved} licença(s))")
+    db.session.commit()
+    flash(f"{nome} mesclado em {keep.nome}: {moved} licença(s) atualizada(s).", "success")
+    return redirect(back)
+
+
+# --- cópia única da view do Protheus ---------------------------------------------------
+
+
+@bp.route("/copia-protheus", methods=["GET", "POST"])
+@login_required
+def copia_protheus():
+    if not current_user.is_admin:
+        flash("Só administradores podem fazer a cópia da view do Protheus.", "danger")
+        return redirect(url_for("contratados.index"))
+    cfg = M.get_config()
+    if cfg.migrated_at is not None:
+        flash("A cópia da view do Protheus já foi feita.", "info")
+        return redirect(url_for("contratados.index"))
+    prefer_cache = request.values.get("fonte") == "cache"
+    try:
+        result = M.plan(prefer_cache=prefer_cache)
+    except M.MigrationError as exc:
+        db.session.rollback()
+        flash(f"Não foi possível ler as licenças do Protheus: {exc}.", "danger")
+        return redirect(url_for("contratados.index"))
+    if request.method == "POST":
+        expected = request.form.get("plano", "")
+        if expected != _plan_fingerprint(result):
+            db.session.rollback()
+            flash("Os dados do Protheus mudaram desde a prévia. Confira a prévia atualizada e confirme de novo.", "warning")
+            return redirect(url_for("contratados.copia_protheus", fonte="cache" if prefer_cache else None))
+        try:
+            summary = M.apply(result, current_user.username)
+        except M.MigrationError as exc:
+            db.session.rollback()
+            flash(f"Cópia não feita: {exc}.", "danger")
+            return redirect(url_for("contratados.index"))
+        db.session.commit()
+        flash(f"Cópia concluída: {summary['licencas']} licença(s), {summary['softwares']} software(s) e "
+              f"{summary['fornecedores']} fornecedor(es) no SAMI. A view do Protheus não será mais lida.", "success")
+        return redirect(url_for("contratados.index"))
+    db.session.rollback()  # a prévia não grava nada (nem produto/fornecedor)
+    return render_template("contratados_copia.html", result=result, fingerprint=_plan_fingerprint(result),
+                           report=M.report_lines(result), field_labels=M.FIELD_LABELS, prefer_cache=prefer_cache)
+
+
+def _plan_fingerprint(result) -> str:
+    """Identifica a prévia confirmada (se a view mudar entre a prévia e a confirmação, pede de novo)."""
+    import hashlib
+
+    data = json.dumps([[p.codigo, p.legacy_codes, sorted((k, str(v)) for k, v in p.record.items() if k != "license_key")]
+                       for p in result.licenses], ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()[:16]
+
+
+# --- planilha e exportação -------------------------------------------------------------
+
+
 @bp.route("/importar", methods=["POST"])
 @login_required
 def importar():
-    denied = _admin_only()
+    denied = _denied()
     if denied:
         return denied
     upload = request.files.get("arquivo")
@@ -302,7 +595,7 @@ def importar():
         flash("Planilha maior que 5 MB.", "danger")
         return redirect(url_for("contratados.index"))
     try:
-        result = import_file(upload.filename, data, current_user.username)
+        result = L.import_file(upload.filename, data, current_user.username)
     except ValueError as exc:
         db.session.rollback()
         flash(f"Importação cancelada: {exc}.", "danger")
@@ -320,42 +613,39 @@ def importar():
 @bp.route("/modelo.csv")
 @login_required
 def modelo_csv():
-    """Planilha modelo para importação (mesmas colunas da view do Protheus)."""
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
-    writer.writerow(["ZZY_GRUPO", "ZZY_CODIGO", "ZZY_DESCRI", "ZZY_LICENC", "ZZY_LOCADO", "ZZY_NF", "ZZY_FORNEC",
-                     "ZZY_DTNF", "ZZY_DTFIM", "ZZY_FILCOM", "ZZY_STATUS", "IDENT", "Observação"])
-    writer.writerow(["ZWCAD", "ZWCAD 0099", "ZWCAD", "XXXX-XXXX-XXXX-XXXX", "N", "12345", "FORNECEDOR LTDA",
-                     "15/01/2026", "15/01/2027", "0001", "", "0002 - 123456 - NOME DO COLABORADOR", ""])
-    return Response(
-        "﻿" + buffer.getvalue(),
-        mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=sami_modelo_licencas.csv"},
-    )
+    writer.writerow(["Software", "Sigla", "Código", "Chave", "Perpétua", "Vencimento", "Valor", "Fornecedor", "CNPJ",
+                     "NF", "Data NF", "Locado", "Filial compra", "Status", "Matrícula", "Colaborador", "Centro de custo",
+                     "Observação"])
+    writer.writerow(["ZWCAD", "ZWCAD", "", "XXXX-XXXX-XXXX-XXXX", "N", "15/01/2027", "1.250,00", "TOTALCAD COMERCIO E",
+                     "00.000.000/0000-00", "12345", "15/01/2026", "N", "0001", "", "123456", "NOME DO COLABORADOR", "0002", ""])
+    return Response("﻿" + buffer.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=sami_modelo_licencas.csv"})
 
 
 @bp.route("/exportar.csv")
 @login_required
 def exportar_csv():
     """Licenças com os filtros atuais — sem as chaves de ativação."""
-    _licenses, filtered, *_rest = _listing()
-    today = today_brasilia()
+    data = _listing()
+    today = data["today"]
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
-    writer.writerow(["grupo", "codigo", "software", "locado", "nota_fiscal", "fornecedor", "data_nf", "vencimento",
-                     "situacao", "dias_para_vencer", "filial_compra", "status", "centro_custo", "matricula",
-                     "colaborador", "origem", "tem_chave"])
-    for lic in filtered:
+    writer.writerow(["codigo", "codigo_protheus", "sigla", "software", "perpetua", "vencimento", "situacao",
+                     "dias_para_vencer", "valor", "fornecedor", "cnpj_fornecedor", "nota_fiscal", "data_nf", "locado",
+                     "filial_compra", "status", "matricula", "colaborador", "centro_custo", "uso", "pendencias", "tem_chave"])
+    for lic in data["filtered"]:
         writer.writerow([
-            lic.grupo, lic.codigo, lic.descricao, LOCADO_LABELS.get(_locado_key(lic) or "", ""), lic.nota_fiscal,
-            lic.fornecedor, lic.data_nf.strftime("%d/%m/%Y") if lic.data_nf else "",
-            lic.data_fim.strftime("%d/%m/%Y") if lic.data_fim else "", situacao(lic, today),
-            days_left(lic, today) if lic.data_fim else "", lic.filial_compra, lic.status, lic.centro_custo,
-            lic.matricula, lic.colaborador, SoftwareLicense.ORIGIN_LABELS.get(lic.origin, lic.origin),
-            "Sim" if lic.has_key else "Não",
+            lic.codigo, lic.codigo_legado, lic.grupo, lic.descricao,
+            "" if lic.perpetua is None else ("Sim" if lic.perpetua else "Não"),
+            lic.data_fim.strftime("%d/%m/%Y") if lic.data_fim else "", L.situacao(lic, today),
+            L.days_left(lic, today) if L.days_left(lic, today) is not None else "",
+            f"{lic.valor:.2f}".replace(".", ",") if lic.valor is not None else "",
+            lic.fornecedor, lic.supplier.cnpj_fmt if lic.supplier else "", lic.nota_fiscal,
+            lic.data_nf.strftime("%d/%m/%Y") if lic.data_nf else "", LOCADO_LABELS.get(_locado_key(lic) or "", ""),
+            lic.filial_compra, lic.status, lic.matricula, lic.colaborador, lic.centro_custo,
+            data["uso_by_id"][lic.id], "; ".join(data["pend_by_id"][lic.id]), "Sim" if lic.has_key else "Não",
         ])
-    return Response(
-        buffer.getvalue(),
-        mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=sami_softwares_contratados.csv"},
-    )
+    return Response(buffer.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=sami_softwares_contratados.csv"})

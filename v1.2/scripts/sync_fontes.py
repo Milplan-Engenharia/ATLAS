@@ -15,7 +15,6 @@ Uso:
     venv\\Scripts\\python.exe scripts\\sync_fontes.py absolute              (atualiza agora)
     venv\\Scripts\\python.exe scripts\\sync_fontes.py emc --agendado        (só se estiver na hora)
     venv\\Scripts\\python.exe scripts\\sync_fontes.py comprovantes
-    venv\\Scripts\\python.exe scripts\\sync_fontes.py protheus
     venv\\Scripts\\python.exe scripts\\sync_fontes.py m365
     venv\\Scripts\\python.exe scripts\\sync_fontes.py snapshot
 
@@ -37,12 +36,11 @@ from sami.config import BASE_DIR  # noqa: E402
 from sami.data_sync import sync_absolute, sync_emc  # noqa: E402
 from sami.extensions import db  # noqa: E402
 from sami.faturamento import FaturamentoError, daily_snapshot  # noqa: E402
-from sami.licencas import sync_from_protheus  # noqa: E402
 from sami.m365 import refresh as refresh_m365  # noqa: E402
 from sami.timezone import BRASILIA  # noqa: E402
 
 LOG_PATH = os.path.join(BASE_DIR, "logs", "sync_fontes.log")
-FONTES = ("absolute", "emc", "comprovantes", "protheus", "m365", "snapshot")
+FONTES = ("absolute", "emc", "comprovantes", "m365", "snapshot")
 
 log = logging.getLogger("sync_fontes")
 
@@ -82,13 +80,6 @@ def sync(fonte: str) -> tuple[bool, str]:
         except FaturamentoError as exc:
             db.session.rollback()
             return False, str(exc)
-    if fonte == "protheus":
-        result = sync_from_protheus(performed_by)
-        if result.error:
-            db.session.rollback()
-            return False, result.error
-        db.session.commit()
-        return True, f"{result.count} licença(s) de software lidas, {result.removed} removida(s)."
     if fonte == "absolute":
         count, _inactive, removed, error = sync_absolute(performed_by)
         message = error or f"{count} dispositivo(s) com agente ativo atualizados, {removed} removido(s) do cache."

@@ -25,6 +25,9 @@ class User(UserMixin, db.Model):
     # Permissão "Faturamento": Microsoft > Faturamento e as próximas telas de faturamento
     # (sami/auth.py::require_permission, ToolModule.permission). Administradores já têm todas.
     can_faturamento = db.Column(db.Boolean, nullable=False, default=False)
+    # Permissão "Licenças de software": Softwares > Contratados (cadastrar, renovar, trocar
+    # colaborador, ver chaves de ativação).
+    can_licencas = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
@@ -41,6 +44,10 @@ class User(UserMixin, db.Model):
     # Permissões por tela, além do perfil (id -> (rótulo, descrição)). Cada uma é a coluna can_<id>.
     PERMISSIONS = {
         "faturamento": ("Faturamento", "Microsoft > Faturamento e as próximas telas de faturamento."),
+        "licencas": (
+            "Licenças de software",
+            "Softwares > Contratados: cadastrar, renovar, trocar colaborador e ver chaves de ativação.",
+        ),
     }
 
     def granted(self, permission: str) -> bool:
@@ -822,17 +829,66 @@ class ApprovalNotificationRecipient(db.Model):
     created_by = db.Column(db.String(80), nullable=True)
 
 
+class SoftwareProduct(db.Model):
+    """Catálogo dos softwares contratados (Softwares > Contratados > Catálogo).
+
+    Identificação estável de cada software: `sigla` (ex.: "AEC", "ZWCAD" — vinha do ZZY_GRUPO)
+    é única e forma o código das licenças ("AEC-0021"); `nome` também é único (sem diferenciar
+    maiúsculas). As licenças guardam uma cópia do nome/sigla (descricao/grupo) para a lista e
+    os filtros — renomear aqui atualiza todas (sami/licencas.py::save_product).
+    """
+
+    __tablename__ = "software_products"
+
+    id = db.Column(db.Integer, primary_key=True)
+    sigla = db.Column(db.String(20), unique=True, nullable=False)
+    nome = db.Column(db.String(255), unique=True, nullable=False)
+    fabricante = db.Column(db.String(120), nullable=True)
+    # Padrão sugerido ao cadastrar/renovar licenças deste software.
+    perpetua_padrao = db.Column(db.Boolean, nullable=True)
+    observacao = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+
+class SoftwareSupplier(db.Model):
+    """Fornecedores das licenças. Identificação pelo CNPJ (só dígitos, único) quando conhecido —
+    é o que vem nas notas fiscais; `nome` único sem diferenciar maiúsculas."""
+
+    __tablename__ = "software_suppliers"
+
+    id = db.Column(db.Integer, primary_key=True)
+    nome = db.Column(db.String(255), unique=True, nullable=False)
+    cnpj = db.Column(db.String(14), unique=True, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def cnpj_fmt(self) -> str:
+        c = self.cnpj or ""
+        return f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}" if len(c) == 14 else c
+
+
 class SoftwareLicense(db.Model):
-    """Licença de software contratada (módulo Softwares > Contratados — sami/licencas.py).
+    """Licença de software contratada (Softwares > Contratados — sami/licencas.py).
 
-    Duas origens:
-    - "protheus": cópia da view de softwares do Protheus (VIEW_BI_TI_SOFT, tabela ZZY),
-      regravada a cada atualização (upsert por `codigo` + poda). Só leitura no SAMI;
-    - "sami": cadastradas no próprio SAMI (importação de planilha ou cadastro na tela),
-      editáveis; a atualização do Protheus nunca mexe nelas.
+    Desde nov/2026 gerida só pelo SAMI: a VIEW_BI_TI_SOFT do Protheus (tabela ZZY) é copiada
+    uma única vez e padronizada (sami/licencas_migracao.py). Origem "protheus" só existe em
+    bancos que tinham a sincronização antiga e ainda não fizeram essa cópia; depois dela tudo
+    é "sami".
 
-    A chave de ativação fica cifrada em repouso e só é enviada ao navegador quando um
-    administrador pede para vê-la (registrado em `license_log`).
+    Identificação: `codigo` = "<SIGLA>-<NNNN>" (gerado pelo SAMI a partir da sigla do
+    software, único); `codigo_legado` guarda o ZZY_CODIGO original do Protheus.
+    Vencimento: `perpetua` True = sem vencimento; False = com `data_fim`; None = não definido
+    (pendência de cadastro). Valor em centavos (`valor_centavos`) do período vigente — o
+    histórico de compras/renovações fica em `software_license_renewals`.
+
+    A chave de ativação fica cifrada em repouso e só é enviada ao navegador quando alguém com
+    a permissão "Licenças de software" pede para vê-la (registrado em `license_log`).
     """
 
     __tablename__ = "software_licenses"
@@ -844,28 +900,36 @@ class SoftwareLicense(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     origin = db.Column(db.String(10), nullable=False, index=True)
-    grupo = db.Column(db.String(50), nullable=True, index=True)  # ZZY_GRUPO
-    codigo = db.Column(db.String(50), nullable=False)  # ZZY_CODIGO (código da licença)
-    descricao = db.Column(db.String(255), nullable=True, index=True)  # ZZY_DESCRI (software)
+    product_id = db.Column(db.Integer, db.ForeignKey("software_products.id"), nullable=True, index=True)
+    supplier_id = db.Column(db.Integer, db.ForeignKey("software_suppliers.id"), nullable=True, index=True)
+    grupo = db.Column(db.String(50), nullable=True, index=True)  # sigla do software (cópia)
+    codigo = db.Column(db.String(50), nullable=False)  # "<SIGLA>-<NNNN>"
+    codigo_legado = db.Column(db.String(50), nullable=True, index=True)  # ZZY_CODIGO original
+    descricao = db.Column(db.String(255), nullable=True, index=True)  # nome do software (cópia)
     license_key_encrypted = db.Column(db.Text, nullable=True)  # ZZY_LICENC, cifrada
     locado = db.Column(db.Boolean, nullable=True)  # ZZY_LOCADO (S/N): licença alugada/assinatura
-    nota_fiscal = db.Column(db.String(50), nullable=True)  # ZZY_NF
-    fornecedor = db.Column(db.String(255), nullable=True)  # ZZY_FORNEC
+    perpetua = db.Column(db.Boolean, nullable=True)
+    valor_centavos = db.Column(db.Integer, nullable=True)  # valor pago no período vigente
+    nota_fiscal = db.Column(db.String(50), nullable=True)  # ZZY_NF (sem zeros à esquerda)
+    fornecedor = db.Column(db.String(255), nullable=True)  # nome do fornecedor (cópia)
     data_nf = db.Column(db.Date, nullable=True)  # ZZY_DTNF
-    data_fim = db.Column(db.Date, nullable=True, index=True)  # ZZY_DTFIM: vencimento (vazio = sem vencimento)
+    data_fim = db.Column(db.Date, nullable=True, index=True)  # ZZY_DTFIM: vencimento
     filial_compra = db.Column(db.String(50), nullable=True)  # ZZY_FILCOM
     status = db.Column(db.String(50), nullable=True)  # ZZY_STATUS
-    # IDENT = "<centro de custo> - <matrícula> - <nome>" do colaborador que usa a licença hoje.
+    # IDENT do Protheus (só referência histórica) e o colaborador que usa a licença hoje.
     ident = db.Column(db.String(500), nullable=True)
     centro_custo = db.Column(db.String(50), nullable=True)
     matricula = db.Column(db.String(20), nullable=True, index=True)
     colaborador = db.Column(db.String(255), nullable=True)
-    observacao = db.Column(db.Text, nullable=True)  # só nas cadastradas no SAMI
+    observacao = db.Column(db.Text, nullable=True)
     last_synced_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     created_by = db.Column(db.String(80), nullable=True)
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
+
+    product = db.relationship("SoftwareProduct")
+    supplier = db.relationship("SoftwareSupplier")
 
     @property
     def has_key(self) -> bool:
@@ -874,6 +938,72 @@ class SoftwareLicense(db.Model):
     @property
     def editable(self) -> bool:
         return self.origin == self.ORIGIN_SAMI
+
+    @property
+    def valor(self) -> float | None:
+        return None if self.valor_centavos is None else self.valor_centavos / 100
+
+
+class LicenseRenewal(db.Model):
+    """Período contratado de uma licença (compra inicial e cada renovação): nota fiscal, valor,
+    fornecedor e vigência. O período mais recente é o que está copiado na própria licença."""
+
+    __tablename__ = "software_license_renewals"
+
+    SOURCE_MIGRATION = "migracao"  # cópia da view do Protheus
+    SOURCE_MANUAL = "manual"
+    SOURCE_EMAIL = "email"  # leitura automática de nota fiscal (próxima etapa)
+    SOURCE_LABELS = {SOURCE_MIGRATION: "Cópia do Protheus", SOURCE_MANUAL: "Manual", SOURCE_EMAIL: "Nota fiscal (e-mail)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    license_id = db.Column(db.Integer, db.ForeignKey("software_licenses.id"), nullable=False, index=True)
+    supplier_id = db.Column(db.Integer, db.ForeignKey("software_suppliers.id"), nullable=True)
+    nota_fiscal = db.Column(db.String(50), nullable=True)
+    data_nf = db.Column(db.Date, nullable=True)
+    valor_centavos = db.Column(db.Integer, nullable=True)
+    perpetua = db.Column(db.Boolean, nullable=True)
+    data_fim = db.Column(db.Date, nullable=True)
+    data_fim_anterior = db.Column(db.Date, nullable=True)
+    source = db.Column(db.String(20), nullable=False, default=SOURCE_MANUAL)
+    observacao = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+    supplier = db.relationship("SoftwareSupplier")
+
+    @property
+    def valor(self) -> float | None:
+        return None if self.valor_centavos is None else self.valor_centavos / 100
+
+
+class LicenseAssignment(db.Model):
+    """Quem usou a licença e quando (troca de colaborador). `ended_on` vazio = uso atual."""
+
+    __tablename__ = "software_license_assignments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    license_id = db.Column(db.Integer, db.ForeignKey("software_licenses.id"), nullable=False, index=True)
+    matricula = db.Column(db.String(20), nullable=True)
+    colaborador = db.Column(db.String(255), nullable=True)
+    centro_custo = db.Column(db.String(50), nullable=True)
+    started_on = db.Column(db.Date, nullable=True)
+    ended_on = db.Column(db.Date, nullable=True)
+    source = db.Column(db.String(20), nullable=False, default="manual")  # "migracao" | "manual"
+    observacao = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class LicenseConfig(db.Model):
+    """Estado do módulo Contratados (linha única): quando a cópia única da view do Protheus
+    foi feita, por quem e o resumo da padronização."""
+
+    __tablename__ = "license_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    migrated_at = db.Column(db.DateTime, nullable=True)
+    migrated_by = db.Column(db.String(80), nullable=True)
+    migration_summary = db.Column(db.Text, nullable=True)
 
 
 class LicenseLog(db.Model):
@@ -888,12 +1018,20 @@ class LicenseLog(db.Model):
     ACTION_UPDATE = "alteracao"
     ACTION_DELETE = "exclusao"
     ACTION_IMPORT = "importacao"
+    ACTION_RENEW = "renovacao"
+    ACTION_ASSIGN = "troca_colaborador"
+    ACTION_MIGRATE = "migracao"
+    ACTION_CATALOG = "catalogo"
     ACTION_LABELS = {
         ACTION_VIEW_KEY: "Visualizou a chave",
         ACTION_CREATE: "Cadastrou",
         ACTION_UPDATE: "Alterou",
         ACTION_DELETE: "Excluiu",
         ACTION_IMPORT: "Importou planilha",
+        ACTION_RENEW: "Renovou",
+        ACTION_ASSIGN: "Trocou o colaborador",
+        ACTION_MIGRATE: "Copiou da view do Protheus",
+        ACTION_CATALOG: "Alterou o catálogo",
     }
 
     id = db.Column(db.Integer, primary_key=True)

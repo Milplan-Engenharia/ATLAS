@@ -55,7 +55,8 @@ FEATURES: dict[str, Feature] = {
         Feature(
             "contratados",
             "Softwares contratados",
-            "Licenças de software (tabela ZZY): chave, NF, vencimento e colaborador que usa (IDENT).",
+            "Licenças de software (tabela ZZY). Usada só na cópia única para o SAMI (Softwares > Contratados), "
+            "que passou a ser a fonte das licenças.",
             "VIEW_BI_TI_SOFT",
         ),
         Feature(

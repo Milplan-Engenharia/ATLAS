@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Catálogo de softwares e fornecedores{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Identificação única de cada software (sigla) e fornecedor (CNPJ). Renomear aqui atualiza todas as licenças.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('contratados.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Licenças</a>
+{% endblock %}
+
+{% block content %}
+{% set editable = can_manage_licenses() %}
+<div class="row g-3">
+    <div class="col-12 col-xxl-6" id="softwares">
+        <div class="card card-outline card-primary h-100 mb-0">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-app me-1"></i>Softwares <span class="badge text-bg-primary ms-1">{{ products|length }}</span></h3>
+            </div>
+            {% if editable %}
+            <form method="post" action="{{ url_for('contratados.salvar_software') }}" class="card-body border-bottom">
+                <div class="row g-2 align-items-end">
+                    <div class="col-sm-5"><label class="form-label small mb-1" for="np_nome">Nome</label>
+                        <input type="text" class="form-control form-control-sm" id="np_nome" name="nome" required maxlength="255" placeholder="ex.: AUTODESK AEC COLLECTION"></div>
+                    <div class="col-sm-2"><label class="form-label small mb-1" for="np_sigla">Sigla</label>
+                        <input type="text" class="form-control form-control-sm text-uppercase" id="np_sigla" name="sigla" required maxlength="20" placeholder="AEC"></div>
+                    <div class="col-sm-3"><label class="form-label small mb-1" for="np_padrao">Licenciamento</label>
+                        <select class="form-select form-select-sm" id="np_padrao" name="perpetua_padrao">
+                            <option value="">Não definido</option><option value="1">Perpétua</option><option value="0">Com vencimento</option>
+                        </select></div>
+                    <div class="col-sm-2"><button type="submit" class="btn btn-primary btn-sm w-100"><i class="bi bi-plus-lg me-1"></i>Adicionar</button></div>
+                </div>
+                <div class="form-text">A sigla não muda depois de criada: ela forma o código das licenças (SIGLA-0001).</div>
+            </form>
+            {% endif %}
+            <div class="card-body p-0 table-scroll" style="max-height: 60vh;">
+                <table class="table table-sm table-hover align-middle mb-0" data-no-sort>
+                    <thead class="table-light"><tr><th class="ps-3">Sigla</th><th>Nome</th><th>Licenciamento</th><th class="text-end pe-3">Licenças</th>{% if editable %}<th data-no-sort></th>{% endif %}</tr></thead>
+                    <tbody>
+                        {% for p in products %}
+                        <tr>
+                            <td class="ps-3"><code class="text-body">{{ p.sigla }}</code></td>
+                            <td class="fw-semibold">{{ p.nome }}</td>
+                            <td class="small">{{ 'Perpétua' if p.perpetua_padrao else ('Com vencimento' if p.perpetua_padrao is false else '—') }}</td>
+                            <td class="text-end pe-3"><a href="{{ url_for('contratados.index', f_grupo=p.sigla) }}">{{ product_counts.get(p.id, 0) }}</a></td>
+                            {% if editable %}
+                            <td class="text-end pe-3">
+                                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#edit-p-{{ p.id }}" title="Editar"><i class="bi bi-pencil"></i></button>
+                            </td>
+                            {% endif %}
+                        </tr>
+                        {% if editable %}
+                        <tr class="collapse" id="edit-p-{{ p.id }}">
+                            <td colspan="5" class="bg-body-tertiary">
+                                <form method="post" action="{{ url_for('contratados.salvar_software', product_id=p.id) }}" class="row g-2 align-items-end px-2 py-1">
+                                    <input type="hidden" name="sigla" value="{{ p.sigla }}">
+                                    <div class="col-sm-6"><input type="text" class="form-control form-control-sm" name="nome" value="{{ p.nome }}" required aria-label="Nome"></div>
+                                    <div class="col-sm-3"><select class="form-select form-select-sm" name="perpetua_padrao" aria-label="Licenciamento">
+                                        <option value="" {{ 'selected' if p.perpetua_padrao is none }}>Não definido</option>
+                                        <option value="1" {{ 'selected' if p.perpetua_padrao }}>Perpétua</option>
+                                        <option value="0" {{ 'selected' if p.perpetua_padrao is false }}>Com vencimento</option></select></div>
+                                    <div class="col-sm-3"><button type="submit" class="btn btn-primary btn-sm w-100">Salvar</button></div>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endif %}
+                        {% else %}
+                        <tr><td colspan="5" class="ps-3 small text-secondary">Nenhum software no catálogo.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-xxl-6" id="fornecedores">
+        <div class="card card-outline card-primary h-100 mb-0">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-truck me-1"></i>Fornecedores <span class="badge text-bg-primary ms-1">{{ suppliers|length }}</span></h3>
+            </div>
+            {% if similar_suppliers %}
+            <div class="card-body border-bottom">
+                <div class="callout callout-warning mb-0 small">
+                    <strong>Possíveis duplicados</strong> (mesmo nome sem palavras genéricas): use "Mesclar" para juntar.
+                    <ul class="mb-0">{% for group in similar_suppliers %}<li>{{ group|map(attribute='nome')|join(' · ') }}</li>{% endfor %}</ul>
+                </div>
+            </div>
+            {% endif %}
+            {% if editable %}
+            <form method="post" action="{{ url_for('contratados.salvar_fornecedor') }}" class="card-body border-bottom">
+                <div class="row g-2 align-items-end">
+                    <div class="col-sm-6"><label class="form-label small mb-1" for="ns_nome">Nome</label>
+                        <input type="text" class="form-control form-control-sm" id="ns_nome" name="nome" required maxlength="255"></div>
+                    <div class="col-sm-4"><label class="form-label small mb-1" for="ns_cnpj">CNPJ</label>
+                        <input type="text" class="form-control form-control-sm" id="ns_cnpj" name="cnpj" maxlength="18" placeholder="00.000.000/0000-00"></div>
+                    <div class="col-sm-2"><button type="submit" class="btn btn-primary btn-sm w-100"><i class="bi bi-plus-lg me-1"></i>Adicionar</button></div>
+                </div>
+                <div class="form-text">O CNPJ é a identificação usada para reconhecer o fornecedor nas notas fiscais.</div>
+            </form>
+            {% endif %}
+            <div class="card-body p-0 table-scroll" style="max-height: 60vh;">
+                <table class="table table-sm table-hover align-middle mb-0" data-no-sort>
+                    <thead class="table-light"><tr><th class="ps-3">Nome</th><th>CNPJ</th><th class="text-end pe-3">Licenças</th>{% if editable %}<th data-no-sort></th>{% endif %}</tr></thead>
+                    <tbody>
+                        {% for s in suppliers %}
+                        <tr>
+                            <td class="ps-3 fw-semibold">{{ s.nome }}</td>
+                            <td class="font-monospace small">{{ s.cnpj_fmt or '—' }}</td>
+                            <td class="text-end pe-3"><a href="{{ url_for('contratados.index', f_fornecedor=s.nome) }}">{{ supplier_counts.get(s.id, 0) }}</a></td>
+                            {% if editable %}
+                            <td class="text-end pe-3 text-nowrap">
+                                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#edit-s-{{ s.id }}" title="Editar ou mesclar"><i class="bi bi-pencil"></i></button>
+                            </td>
+                            {% endif %}
+                        </tr>
+                        {% if editable %}
+                        <tr class="collapse" id="edit-s-{{ s.id }}">
+                            <td colspan="4" class="bg-body-tertiary">
+                                <form method="post" action="{{ url_for('contratados.salvar_fornecedor', supplier_id=s.id) }}" class="row g-2 align-items-end px-2 py-1">
+                                    <div class="col-sm-6"><input type="text" class="form-control form-control-sm" name="nome" value="{{ s.nome }}" required aria-label="Nome"></div>
+                                    <div class="col-sm-4"><input type="text" class="form-control form-control-sm" name="cnpj" value="{{ s.cnpj_fmt }}" placeholder="CNPJ" aria-label="CNPJ"></div>
+                                    <div class="col-sm-2"><button type="submit" class="btn btn-primary btn-sm w-100">Salvar</button></div>
+                                </form>
+                                <form method="post" action="{{ url_for('contratados.mesclar_fornecedor', supplier_id=s.id) }}" class="row g-2 align-items-center px-2 pb-2"
+                                      onsubmit="return confirm({{ ('Mesclar ' ~ s.nome ~ ' no fornecedor escolhido? As licenças passam para ele e este cadastro é apagado.')|tojson|forceescape }});">
+                                    <div class="col-sm-8"><select class="form-select form-select-sm" name="target_id" required aria-label="Mesclar em">
+                                        <option value="">Mesclar em…</option>
+                                        {% for o in suppliers if o.id != s.id %}<option value="{{ o.id }}">{{ o.nome }}</option>{% endfor %}
+                                    </select></div>
+                                    <div class="col-sm-4"><button type="submit" class="btn btn-outline-danger btn-sm w-100"><i class="bi bi-intersect me-1"></i>Mesclar</button></div>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endif %}
+                        {% else %}
+                        <tr><td colspan="4" class="ps-3 small text-secondary">Nenhum fornecedor no catálogo.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
