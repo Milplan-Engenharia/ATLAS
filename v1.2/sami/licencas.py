@@ -510,9 +510,7 @@ def pendencias(lic: SoftwareLicense) -> list[str]:
         found.append("sem data de vencimento")
     if not lic.supplier_id:
         found.append("sem fornecedor")
-    if lic.valor_centavos is None:
-        found.append("sem valor pago")
-    return found
+    return found  # valor pago é opcional: não gera pendência
 
 
 def expiring(days: int = EXPIRING_DAYS, today: date | None = None) -> list[SoftwareLicense]:

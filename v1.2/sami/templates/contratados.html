@@ -64,7 +64,7 @@
     <div class="col">{{ info_box('bi-cash-coin', 'info', 'Valor vigente', brl(counts.valor) or 'R$ 0,00', 'licenças não vencidas') }}</div>
     <div class="col">
         <a href="{{ url_for('contratados.index', f_pendencia=PENDENCIA_SIM) }}" class="text-reset text-decoration-none d-block h-100"
-           title="Licenças sem vencimento definido, fornecedor, valor ou software do catálogo">
+           title="Licenças sem vencimento definido, fornecedor ou software do catálogo">
             {{ info_box('bi-clipboard-x', 'danger' if counts.pendencias else 'secondary', 'Pendências de cadastro', counts.pendencias) }}
         </a>
     </div>

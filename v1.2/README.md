@@ -438,8 +438,8 @@ URL `/softwares/contratados/`).
   (propaga às licenças) e mesclar fornecedores duplicados (tela **Catálogo**).
 - **Licença** — software do catálogo, código gerado, chave cifrada, perpétua ou vencimento,
   valor pago (`valor_centavos`), fornecedor, NF, data da NF, locado, filial, status,
-  colaborador. Pendências de cadastro (sem vencimento definido, fornecedor, valor ou software
-  do catálogo) aparecem no indicador e no filtro "Cadastro".
+  colaborador. Pendências de cadastro (sem vencimento definido, fornecedor ou software do
+  catálogo) aparecem no indicador e no filtro "Cadastro"; valor pago é opcional.
 - **Dia a dia** (ficha da licença) — **Renovar**: NF, data, valor, fornecedor e vencimento
   (sugerido = data da NF + 12 meses; ou perpétua); o período vira histórico em
   `software_license_renewals`. **Trocar colaborador**: busca no cadastro de colaboradores do
