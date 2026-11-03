@@ -145,6 +145,8 @@
     </div>
 </div>
 
+{# Operações em massa: as licenças marcadas vão para a tela de confirmação (nada é gravado aqui). #}
+{% if can_manage_licenses() %}<form method="post" id="lote-form"><input type="hidden" name="voltar" value="{{ request.full_path.rstrip('?') }}">{% endif %}
 <div class="card mb-0">
     <div class="card-header">
         <h3 class="card-title fw-semibold">Licenças</h3>
@@ -154,7 +156,10 @@
         <table class="table table-hover table-striped table-sm align-middle mb-0 table-sami" id="licencas-tabela">
             <thead class="table-light">
                 <tr>
-                    <th class="ps-3">Código</th>
+                    {% if can_manage_licenses() %}
+                    <th class="ps-3" style="width:36px;" data-no-sort><input class="form-check-input" type="checkbox" id="select-all" aria-label="Marcar todas as licenças da lista"></th>
+                    {% endif %}
+                    <th class="{{ '' if can_manage_licenses() else 'ps-3' }}">Código</th>
                     <th>Software</th>
                     <th data-no-sort class="text-nowrap">
                         Chave de ativação
@@ -180,7 +185,13 @@
                 {% set u = uso_by_id[lic.id] %}
                 {% set pend = pend_by_id[lic.id] %}
                 <tr>
-                    <td class="ps-3 text-nowrap">
+                    {% if can_manage_licenses() %}
+                    <td class="ps-3"><input class="form-check-input row-check" type="checkbox" name="ids" value="{{ lic.id }}"
+                                            data-software="{{ lic.product_id or ('d:' ~ (lic.descricao or '')) }}"
+                                            data-vencimento="{{ lic.data_fim.isoformat() if lic.data_fim and not lic.perpetua else '' }}"
+                                            aria-label="Marcar {{ lic.codigo }}"></td>
+                    {% endif %}
+                    <td class="{{ '' if can_manage_licenses() else 'ps-3' }} text-nowrap">
                         <a href="{{ url_for('contratados.detalhe', license_id=lic.id) }}" class="fw-semibold font-monospace">{{ lic.codigo }}</a>
                         {% if pend %}<i class="bi bi-exclamation-circle-fill text-danger ms-1" title="Pendências: {{ pend|join('; ') }}"></i>{% endif %}
                     </td>
@@ -216,11 +227,19 @@
         </table>
     </div>
     {% if can_manage_licenses() %}
-    <div class="card-footer small text-secondary">
-        <i class="bi bi-shield-lock me-1"></i>As chaves ficam ocultas e só são buscadas ao clicar no olho; cada chave exibida fica registrada em Registro &gt; Licenças.
+    <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
+        <button type="submit" formaction="{{ url_for('contratados.lote', action='renovar') }}" class="btn btn-primary btn-sm" id="lote-renovar" disabled>
+            <i class="bi bi-arrow-repeat me-1"></i>Renovar selecionadas (<span data-selected-count>0</span>)
+        </button>
+        <button type="submit" formaction="{{ url_for('contratados.lote', action='excluir') }}" class="btn btn-outline-danger btn-sm" id="lote-excluir" disabled>
+            <i class="bi bi-trash me-1"></i>Excluir selecionadas (<span data-selected-count>0</span>)
+        </button>
+        <span class="small text-secondary" id="lote-motivo">Marque licenças para renovar (mesmo vencimento) ou excluir (mesmo software).</span>
+        <span class="small text-secondary ms-auto"><i class="bi bi-shield-lock me-1"></i>Chaves só ao clicar no olho (registrado em Registro &gt; Licenças).</span>
     </div>
     {% endif %}
 </div>
+{% if can_manage_licenses() %}</form>{% endif %}
 {% elif total_count %}
     {{ empty_state('bi-search', 'Nenhuma licença encontrada com os filtros aplicados.') }}
 {% else %}
@@ -260,5 +279,34 @@
 {% block scripts %}
 {% if can_manage_licenses() %}
 {% include "_contratados_chaves_js.html" %}
+<script>
+// Operações em massa: Renovar só com o mesmo vencimento (todas com data, não perpétuas);
+// Excluir só com o mesmo software. O servidor confere as mesmas regras.
+document.addEventListener("DOMContentLoaded", function () {
+    var form = document.getElementById("lote-form");
+    if (!form) return;
+    var renovar = document.getElementById("lote-renovar"), excluir = document.getElementById("lote-excluir");
+    var motivo = document.getElementById("lote-motivo");
+    function refresh() {
+        var marked = Array.from(form.querySelectorAll(".row-check:checked"));
+        var softwares = new Set(marked.map(function (c) { return c.dataset.software; }));
+        var dues = new Set(marked.map(function (c) { return c.dataset.vencimento; }));
+        var canRenew = marked.length > 0 && dues.size === 1 && !dues.has("");
+        var canDelete = marked.length > 0 && softwares.size === 1;
+        renovar.disabled = !canRenew;
+        excluir.disabled = !canDelete;
+        var reasons = [];
+        if (!marked.length) reasons.push("Marque licenças para renovar (mesmo vencimento) ou excluir (mesmo software).");
+        else {
+            if (!canRenew) reasons.push(dues.has("") ? "Renovar: há licença sem vencimento ou perpétua." : "Renovar: vencimentos diferentes.");
+            if (!canDelete) reasons.push("Excluir: softwares diferentes.");
+        }
+        motivo.textContent = reasons.join(" ");
+    }
+    // Delegado no form: roda depois do "marcar todas" de sami.js.
+    form.addEventListener("change", refresh);
+    refresh();
+});
+</script>
 {% endif %}
 {% endblock %}

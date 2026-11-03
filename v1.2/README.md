@@ -453,6 +453,15 @@ URL `/softwares/contratados/`).
 - **Chave de ativação** — cifrada no banco e nunca no HTML: o olho busca em
   `POST /softwares/contratados/chaves`; cada chave exibida e cada alteração vão para
   `license_log` (Registro → aba **Licenças**).
+- **Operações em massa na lista** (permissão "Licenças de software") — checkboxes nas licenças
+  (e "marcar todas" da lista filtrada). **Excluir selecionadas** só habilita com licenças de um
+  mesmo software; **Renovar selecionadas** só com licenças de mesmo vencimento (todas com data,
+  nenhuma perpétua). As duas abrem uma tela de confirmação com as licenças marcadas (nada é
+  gravado antes); o servidor confere as mesmas regras ao abrir e ao confirmar
+  (`contratados.bulk_error`). Renovação: um período novo igual para todas (NF, data da NF,
+  vencimento, fornecedor; valor em branco = cada licença mantém o seu), recusada se o vencimento
+  mudou desde que a tela abriu. Exclusão apaga licença, histórico de compras e de colaboradores;
+  cada licença fica em `license_log` ("exclusão em massa" / "renovação em massa").
 - **Atualização em massa por planilha** (.xlsx) — **Baixar para atualizar** gera a planilha
   com as licenças da lista (filtros atuais, sem chaves; `/planilha.xlsx`), modelo vazio em
   `/modelo.xlsx` (aba Instruções). Ao importar, **nada é gravado**: o SAMI mostra o relatório

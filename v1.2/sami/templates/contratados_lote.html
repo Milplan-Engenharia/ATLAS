@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% set excluir = action == 'excluir' %}
+{% block title %}Confirmar {{ 'exclusão' if excluir else 'renovação' }}{% endblock %}
+{% block page_title %}Confirmar {{ 'exclusão' if excluir else 'renovação' }} de licenças{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">{{ licenses|length }} licença(s) de {{ softwares|join(', ') }}. Nada foi gravado ainda.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ voltar }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Licenças</a>
+{% endblock %}
+
+{% block content %}
+<div class="callout callout-danger mb-3">
+    <h5 class="mb-1"><i class="bi bi-shield-exclamation me-1"></i>Confirmação obrigatória</h5>
+    {% if excluir %}
+    A exclusão é definitiva: as licenças abaixo, com os históricos de compras/renovações e de colaboradores, são apagadas
+    do SAMI. Fica só o registro de quem excluiu em Registro &gt; Licenças.
+    {% else %}
+    Todas as licenças abaixo vencem em <strong>{{ due.strftime('%d/%m/%Y') }}</strong> e recebem o mesmo período novo. O período
+    atual de cada uma vai para o histórico de compras e renovações.
+    {% endif %}
+</div>
+{% if notice %}
+<div class="callout callout-warning mb-3"><i class="bi bi-exclamation-triangle me-1"></i>{{ notice }}</div>
+{% endif %}
+
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Licenças selecionadas</h3>
+        <div class="card-tools"><span class="badge text-bg-{{ 'danger' if excluir else 'primary' }}">{{ licenses|length }}</span></div>
+    </div>
+    <div class="card-body p-0 table-scroll" style="max-height: 50vh;">
+        <table class="table table-striped table-sm align-middle mb-0 table-sami">
+            <thead class="table-light">
+                <tr><th class="ps-3">Código</th><th>Software</th><th>Colaborador</th><th>Vencimento</th><th class="text-end">Valor</th>
+                    <th>Fornecedor</th><th class="pe-3">NF</th></tr>
+            </thead>
+            <tbody>
+                {% for lic in licenses %}
+                <tr>
+                    <td class="ps-3 font-monospace fw-semibold text-nowrap">
+                        <a href="{{ url_for('contratados.detalhe', license_id=lic.id) }}" target="_blank">{{ lic.codigo }}</a></td>
+                    <td>{{ lic.descricao or '—' }}</td>
+                    <td>{{ lic.colaborador or '—' }}{% if lic.matricula %} <span class="small text-secondary">({{ lic.matricula }})</span>{% endif %}</td>
+                    <td class="text-nowrap" data-sort="{{ lic.data_fim.isoformat() if lic.data_fim else '' }}">
+                        {{ 'Perpétua' if lic.perpetua else (lic.data_fim.strftime('%d/%m/%Y') if lic.data_fim else '—') }}</td>
+                    <td class="text-end text-nowrap" data-sort="{{ lic.valor_centavos if lic.valor_centavos is not none else -1 }}">{{ brl(lic.valor_centavos) or '—' }}</td>
+                    <td class="small">{{ lic.fornecedor or '—' }}</td>
+                    <td class="pe-3">{{ lic.nota_fiscal or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<form method="post" action="{{ url_for('contratados.lote_excluir_confirmar' if excluir else 'contratados.lote_renovar_confirmar') }}"
+      class="card card-outline card-{{ 'danger' if excluir else 'primary' }}" autocomplete="off">
+    {% for lic in licenses %}<input type="hidden" name="ids" value="{{ lic.id }}">{% endfor %}
+    <input type="hidden" name="voltar" value="{{ voltar }}">
+    {% if not excluir %}
+    <input type="hidden" name="vencimento_atual" value="{{ due.isoformat() }}">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-arrow-repeat me-1"></i>Novo período (vale para todas)</h3></div>
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-4">
+                <label for="r_nota_fiscal" class="form-label">Nota fiscal</label>
+                <input type="text" class="form-control" id="r_nota_fiscal" name="nota_fiscal" maxlength="50">
+            </div>
+            <div class="col-md-4">
+                <label for="r_data_nf" class="form-label">Data da NF</label>
+                <input type="date" class="form-control" id="r_data_nf" name="data_nf" value="{{ today.isoformat() }}">
+            </div>
+            <div class="col-md-4">
+                <label for="r_valor" class="form-label">Valor pago por licença (R$)</label>
+                <input type="text" class="form-control" id="r_valor" name="valor" inputmode="decimal" placeholder="manter o de cada licença"
+                       value="{{ ('%.2f'|format(valor_comum / 100))|replace('.', ',') if valor_comum is not none else '' }}">
+                <div class="form-text">Em branco: cada licença mantém o valor atual.</div>
+            </div>
+            <div class="col-md-4 d-flex align-items-end">
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" role="switch" id="r_perpetua" name="perpetua" value="1">
+                    <label class="form-check-label" for="r_perpetua">Passam a ser perpétuas</label>
+                </div>
+            </div>
+            <div class="col-md-4" data-vencimento>
+                <label for="r_data_fim" class="form-label">Novo vencimento</label>
+                <input type="date" class="form-control" id="r_data_fim" name="data_fim" value="{{ suggested_due.isoformat() if suggested_due }}">
+                <div class="form-text">Sugerido: data da NF + {{ renewal_months }} meses.</div>
+            </div>
+            <div class="col-md-4">
+                <label for="r_supplier" class="form-label">Fornecedor</label>
+                <select class="form-select" id="r_supplier" name="supplier_id">
+                    <option value="">— manter o de cada licença —</option>
+                    {% for s in suppliers %}<option value="{{ s.id }}">{{ s.nome }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-12">
+                <label for="r_obs" class="form-label">Observação</label>
+                <input type="text" class="form-control" id="r_obs" name="observacao" maxlength="500">
+            </div>
+        </div>
+    </div>
+    {% endif %}
+    <div class="card-footer d-flex flex-wrap gap-2">
+        {% if excluir %}
+        <button type="submit" class="btn btn-danger" data-once><i class="bi bi-trash me-1"></i>Confirmar exclusão de {{ licenses|length }} licença(s)</button>
+        {% else %}
+        <button type="submit" class="btn btn-primary" data-once><i class="bi bi-check2 me-1"></i>Confirmar renovação de {{ licenses|length }} licença(s)</button>
+        {% endif %}
+        <a href="{{ voltar }}" class="btn btn-outline-secondary">Cancelar</a>
+    </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("form").forEach(function (form) {
+        form.addEventListener("submit", function () {
+            form.querySelectorAll("[data-once]").forEach(function (b) { b.disabled = true; });
+        });
+    });
+    // Renovar: perpétua esconde o vencimento; vencimento acompanha a data da NF (+12 meses)
+    // até o analista mexer nele.
+    var perp = document.getElementById("r_perpetua");
+    if (!perp) return;
+    var venc = document.querySelector("[data-vencimento]");
+    var dataNf = document.getElementById("r_data_nf"), dataFim = document.getElementById("r_data_fim");
+    var fimManual = false;
+    function syncPerp() { venc.classList.toggle("d-none", perp.checked); }
+    perp.addEventListener("change", syncPerp); syncPerp();
+    dataFim.addEventListener("input", function () { fimManual = true; });
+    dataNf.addEventListener("change", function () {
+        if (fimManual || !dataNf.value) return;
+        var d = new Date(dataNf.value + "T12:00:00");
+        var day = d.getDate();
+        d.setMonth(d.getMonth() + {{ renewal_months }});
+        if (d.getDate() !== day) d.setDate(0);  // 31/01 + 1 mês = último dia do mês
+        dataFim.value = d.toISOString().slice(0, 10);
+    });
+});
+</script>
+{% endblock %}

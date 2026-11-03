@@ -4,6 +4,8 @@
   colaboradores desligados, valor vigente), filtros e exportação CSV (sem chaves).
 - Ficha da licença: dados, histórico de compras/renovações, de colaboradores e de alterações,
   com as ações do dia a dia — Renovar e Trocar colaborador.
+- Operações em massa nas licenças marcadas na lista (excluir do mesmo software, renovar com o
+  mesmo vencimento), sempre com tela de confirmação.
 - Cadastro/edição (código "SIGLA-NNNN" gerado pelo SAMI) e catálogo de softwares e
   fornecedores (renomear, CNPJ, mesclar fornecedores duplicados).
 - Atualização em massa por planilha .xlsx: inclui e altera licenças, sempre com o relatório do
@@ -445,6 +447,140 @@ def excluir(license_id):
     db.session.commit()
     flash(f"Licença {lic.codigo} excluída.", "success")
     return redirect(url_for("contratados.index"))
+
+
+# --- operações em massa (licenças marcadas na lista) ------------------------------------------
+# Sempre passam por uma tela de confirmação com as licenças selecionadas. Regras (conferidas
+# também ao confirmar): excluir só licenças do mesmo software; renovar só licenças com o mesmo
+# vencimento (todas com data definida, não perpétuas).
+
+
+def _software_key(lic) -> tuple:
+    return ("p", lic.product_id) if lic.product_id else ("d", lic.descricao or "")
+
+
+def _due_key(lic):
+    return None if lic.perpetua else lic.data_fim
+
+
+def bulk_error(licenses, action: str) -> str | None:
+    if not licenses:
+        return "Marque ao menos uma licença na lista."
+    if action == "excluir" and len({_software_key(lic) for lic in licenses}) > 1:
+        return "Para excluir em massa, marque licenças de um mesmo software."
+    if action == "renovar":
+        dues = {_due_key(lic) for lic in licenses}
+        if None in dues:
+            return "Para renovar em massa, todas as licenças marcadas precisam ter vencimento definido (não perpétuas)."
+        if len(dues) > 1:
+            return "Para renovar em massa, marque licenças com a mesma data de vencimento."
+    return None
+
+
+def _selected_licenses() -> list[SoftwareLicense]:
+    ids = {int(i) for i in request.form.getlist("ids") if i.isdigit()}
+    if not ids:
+        return []
+    return (SoftwareLicense.query.filter(SoftwareLicense.id.in_(ids))
+            .order_by(SoftwareLicense.descricao.asc(), SoftwareLicense.codigo.asc()).all())
+
+
+def _back_to_list() -> str:
+    """Volta para a lista com os mesmos filtros (só caminhos da própria lista)."""
+    back = request.form.get("voltar") or ""
+    base = url_for("contratados.index")
+    return back if back.startswith(base) and not back.startswith("//") else base
+
+
+def _bulk_page(action: str, licenses, notice: str | None = None):
+    valores = {lic.valor_centavos for lic in licenses}
+    valor = valores.pop() if len(valores) == 1 else None
+    data_nf = today_brasilia()
+    return render_template(
+        "contratados_lote.html", action=action, licenses=licenses, notice=notice, voltar=_back_to_list(),
+        today=data_nf, due=_due_key(licenses[0]) if action == "renovar" else None,
+        valor_comum=valor, suggested_due=L.suggested_due_date(data_nf), renewal_months=L.RENEWAL_MONTHS,
+        suppliers=SoftwareSupplier.query.order_by(SoftwareSupplier.nome).all(),
+        softwares=sorted({lic.descricao or "(sem software)" for lic in licenses}),
+    )
+
+
+def _bulk_start(action: str):
+    denied = _denied(_back_to_list())
+    if denied:
+        return None, denied
+    licenses = _selected_licenses()
+    error = bulk_error(licenses, action)
+    if error:
+        flash(error, "danger")
+        return None, redirect(_back_to_list())
+    return licenses, None
+
+
+@bp.route("/lote/<any(excluir, renovar):action>", methods=["POST"])
+@login_required
+def lote(action):
+    """Tela de confirmação da operação em massa (nada é gravado aqui)."""
+    licenses, response = _bulk_start(action)
+    return response or _bulk_page(action, licenses)
+
+
+@bp.route("/lote/excluir/confirmar", methods=["POST"])
+@login_required
+def lote_excluir_confirmar():
+    licenses, response = _bulk_start("excluir")
+    if response:
+        return response
+    codes = [lic.codigo for lic in licenses]
+    for lic in licenses:
+        L.log(LicenseLog.ACTION_DELETE, current_user.username, lic, "exclusão em massa")
+        LicenseRenewal.query.filter_by(license_id=lic.id).delete()
+        LicenseAssignment.query.filter_by(license_id=lic.id).delete()
+        db.session.delete(lic)
+    db.session.commit()
+    flash(f"{len(codes)} licença(s) de {licenses[0].descricao or 'software sem nome'} excluída(s): {', '.join(codes)}.",
+          "success")
+    return redirect(_back_to_list())
+
+
+@bp.route("/lote/renovar/confirmar", methods=["POST"])
+@login_required
+def lote_renovar_confirmar():
+    licenses, response = _bulk_start("renovar")
+    if response:
+        return response
+    form = request.form
+    if form.get("vencimento_atual") != _due_key(licenses[0]).isoformat():
+        return _bulk_page("renovar", licenses, "O vencimento das licenças mudou desde que a tela foi aberta. "
+                                               "Confira e confirme de novo.")
+    try:
+        data_nf = L.parse_date(form.get("data_nf"))
+        valor = L.parse_money(form.get("valor"))
+        perpetua = form.get("perpetua") == "1"
+        data_fim = None if perpetua else L.parse_date(form.get("data_fim"))
+    except ValueError as exc:
+        return _bulk_page("renovar", licenses, f"Renovação não registrada: {exc}.")
+    if not perpetua and not (data_fim or data_nf):
+        return _bulk_page("renovar", licenses, "Informe a data da nota fiscal (vencimento = NF + 12 meses) ou o novo vencimento.")
+    supplier, error = _supplier_from_form()
+    if error:
+        return _bulk_page("renovar", licenses, f"Renovação não registrada: {error}.")
+    previous = licenses[0].data_fim
+    nota_fiscal, observacao = L.normalize_nf(form.get("nota_fiscal")), L.clean_text(form.get("observacao"))
+    for lic in licenses:
+        # Valor em branco: cada licença mantém o valor que já tinha.
+        lic_valor = valor if valor is not None else lic.valor_centavos
+        renewal = L.renew(lic, data_nf=data_nf, nota_fiscal=nota_fiscal, valor_centavos=lic_valor,
+                          supplier=supplier or lic.supplier, perpetua=perpetua, data_fim=data_fim,
+                          observacao=observacao, performed_by=current_user.username)
+        detail = "perpétua" if perpetua else f"vencimento {previous:%d/%m/%Y} -> {renewal.data_fim:%d/%m/%Y}"
+        if lic_valor is not None:
+            detail += f", {L.format_money(lic_valor)}"
+        L.log(LicenseLog.ACTION_RENEW, current_user.username, lic, f"{detail} (renovação em massa)")
+    db.session.commit()
+    novo = "perpétuas" if perpetua else f"novo vencimento {licenses[0].data_fim:%d/%m/%Y}"
+    flash(f"{len(licenses)} licença(s) renovada(s) ({novo}): {', '.join(lic.codigo for lic in licenses)}.", "success")
+    return redirect(_back_to_list())
 
 
 # --- catálogo ------------------------------------------------------------------------------
