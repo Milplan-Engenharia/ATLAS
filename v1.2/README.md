@@ -445,7 +445,9 @@ URL `/softwares/contratados/`).
   `software_license_renewals`. **Trocar colaborador**: busca no cadastro de colaboradores do
   Protheus (último snapshot do Faturamento Microsoft) ou digitação; histórico em
   `software_license_assignments`; "Liberar" deixa a licença sem colaborador. Colaborador
-  desligado no Protheus é apontado na lista (indicador e filtro "Uso").
+  desligado no Protheus é apontado na lista (indicador e filtro "Uso"): desligado = todos os
+  registros dele na view com DEMISSA preenchida (registro sem DEMISSA = ativo; SITUACAO não conta;
+  matrícula com registro desligado e outro ativo, ou ativo com o mesmo nome em outra matrícula = ativo).
 - **Permissão** "Licenças de software" (Usuários): cadastrar, renovar, trocar colaborador,
   editar o catálogo, importar planilha e ver chaves. A cópia do Protheus é só de administradores.
 - **Chave de ativação** — cifrada no banco e nunca no HTML: o olho busca em

@@ -535,38 +535,72 @@ class Employee:
     demissao: date | None
 
 
-def employees() -> dict[str, list[Employee]]:
-    """matrícula -> colaboradores do snapshot mais recente que tem a view de colaboradores
-    (a mesma matrícula pode existir em mais de uma filial)."""
+def _mat_key(matricula) -> str:
+    """Matrícula comparável: "076559", " 76559" e 76559 (planilha) são a mesma."""
+    return (clean_text(matricula) or "").lstrip("0")
+
+
+class EmployeeDirectory(dict):
+    """matrícula -> registros do colaborador na view (a mesma matrícula pode ter mais de um:
+    outra filial, readmissão), com índice por nome para achar o registro ativo de quem trocou
+    de matrícula."""
+
+    def __init__(self):
+        super().__init__()
+        self.by_name: dict[str, list[Employee]] = {}
+
+    def add(self, employee: Employee) -> None:
+        self.setdefault(_mat_key(employee.matricula), []).append(employee)
+        self.by_name.setdefault(_key(employee.nome), []).append(employee)
+
+    def get(self, matricula, default=None):
+        return super().get(_mat_key(matricula), default)
+
+
+def employees() -> EmployeeDirectory:
+    """Colaboradores do snapshot mais recente que tem a view de colaboradores do Protheus.
+
+    Desligado = DEMISSA preenchida. Registro sem data em DEMISSA = colaborador ativo (a coluna
+    SITUACAO não é usada: afastamento, férias etc. não são desligamento)."""
     snapshot = (
         M365Snapshot.query.filter(M365Snapshot.employees_count > 0).order_by(M365Snapshot.taken_at.desc()).first()
     )
-    result: dict[str, list[Employee]] = {}
+    result = EmployeeDirectory()
     if snapshot is None:
         return result
     for e in M365SnapshotEmployee.query.filter_by(snapshot_id=snapshot.id).all():
         if not e.matricula or not e.nome:
             continue
-        situacao_txt = _key(e.situacao)
-        demitido = bool(e.demissao) or situacao_txt.startswith("demit") or situacao_txt == "d"
-        result.setdefault(e.matricula.strip(), []).append(
-            Employee(e.matricula.strip(), upper_text(e.nome), clean_text(e.centro_custo), clean_text(e.filial),
-                     demitido, e.demissao)
-        )
+        result.add(Employee(e.matricula.strip(), upper_text(e.nome), clean_text(e.centro_custo), clean_text(e.filial),
+                            e.demissao is not None, e.demissao))
     return result
 
 
-def employee_for(lic: SoftwareLicense, directory: dict[str, list[Employee]]) -> Employee | None:
-    """Colaborador da licença no cadastro do Protheus: pela matrícula e, havendo mais de um,
-    pelo nome."""
-    candidates = directory.get((lic.matricula or "").strip()) or []
-    if len(candidates) == 1:
-        return candidates[0]
-    name = _key(lic.colaborador)
-    return next((e for e in candidates if _key(e.nome) == name), None)
+def pick_employee(people: list[Employee], nome: str | None = None) -> Employee | None:
+    """Registro que representa a pessoa: com o mesmo nome (se informado e houver) e, entre eles,
+    o ativo (sem DEMISSA); só desligado se todos os registros tiverem data de demissão."""
+    if nome:
+        same = [e for e in people if _key(e.nome) == _key(nome)]
+        people = same or (people if len(people) == 1 else [])
+    if not people:
+        return None
+    return sorted(people, key=lambda e: (e.demitido, -(e.demissao or date.min).toordinal()))[0]
 
 
-def uso(lic: SoftwareLicense, directory: dict[str, list[Employee]] | None = None) -> str:
+def employee_for(lic: SoftwareLicense, directory: EmployeeDirectory) -> Employee | None:
+    """Colaborador da licença no cadastro do Protheus, pela matrícula (e pelo nome, se a
+    matrícula tiver mais de um registro). Se o registro da matrícula estiver desligado mas
+    houver registro ativo com o mesmo nome (transferência/readmissão com outra matrícula),
+    vale o ativo."""
+    employee = pick_employee(directory.get(lic.matricula) or [], lic.colaborador)
+    if (employee is None or employee.demitido) and lic.colaborador:
+        active = [e for e in directory.by_name.get(_key(lic.colaborador), []) if not e.demitido]
+        if active and (employee is not None or not lic.matricula):
+            return active[0]
+    return employee
+
+
+def uso(lic: SoftwareLicense, directory: EmployeeDirectory | None = None) -> str:
     if not (lic.colaborador or lic.matricula):
         return USO_LIVRE
     if directory:
@@ -970,8 +1004,7 @@ def _plan_entry(line, record, lic, product, supplier, directory, reserved) -> Im
         if same:
             new = (matricula or current[0], nome or current[1], cc or current[2])
         else:
-            people = directory.get(matricula or "") or []
-            person = people[0] if len(people) == 1 else next((p for p in people if _key(p.nome) == _key(nome)), None)
+            person = pick_employee(directory.get(matricula) or [], nome)
             new = (matricula, nome or (person.nome if person else None), cc or (person.centro_custo if person else None))
         if new != current:
             entry.assignment = new
