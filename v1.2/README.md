@@ -567,13 +567,21 @@ Substitui as planilhas `Conta_Vivo.xlsm` / `Conta_VIVO_SEDE_<ano>.xlsx`. Regras 
 `sami/telefonia.py`; telas em `blueprints/telefonia.py` (`/telefonia/faturamento`, permissão
 "Faturamento").
 
-- **Novo faturamento** — escolhe a operadora (por enquanto só **Vivo**; Claro entra com um leitor
-  próprio em `telefonia.READERS`) e importa o CSV detalhado da Vivo
-  (`FAT_<MMAAAA>_<conta>_Detalhado.CSV`, sem cabeçalho). Conta e competência saem do nome; o
-  período da fatura, das assinaturas. Os lançamentos ficam somados por linha × tipo × descrição
-  (`telecom_charges`). O PDF da fatura não tem texto: o total a pagar é digitado para conferência.
+- **Novo faturamento** — escolhe a operadora (um leitor por operadora em `telefonia.READERS`) e
+  importa o arquivo detalhado dela. Os lançamentos ficam somados por linha × tipo × descrição
+  (`telecom_charges`).
+  - **Vivo**: CSV `FAT_<MMAAAA>_<conta>_Detalhado.CSV`, sem cabeçalho. Conta e competência saem do
+    nome; o período da fatura, das assinaturas. O PDF da fatura não tem texto: o total a pagar é
+    digitado para conferência.
+  - **Claro**: TXT `<cliente>_<conta>_<AAAA>_<MM>_<dia>_<n>.txt` (Minha Claro Empresas). O
+    cabeçalho traz período de referência, vencimento, total a pagar ("Valor") e o nº da conta
+    (identificação do débito automático); a competência sai do nome (`AAAA_MM`). Vale o "Valor
+    Cobrado". O tipo sai da Sub-Seção/Seção: Mensalidades e Franquias → Assinatura, Ligações
+    Locais → locais, Interurbanas → Interurbano (minutos), Internet → Dados, Torpedos → SMS.
+    Lançamentos sem linha (parcelamento de aparelho) e multas vão para os custos gerais. O PDF não é
+    necessário.
 - **Linhas no Protheus** — view da funcionalidade **Faturamento Telefonia** (Conexões > Protheus)
-  ou o arquivo da consulta, só a operadora (`ZAC_OPERAD`), gravados no faturamento
+  ou o arquivo da consulta, só a operadora (`ZAC_OPERAD`: `V` Vivo, `C` Claro), gravados no faturamento
   (`telecom_assignments`). Para o período do rateio: filial de quem está com a linha no fim do
   período (`ZZ4_DTINI` até o fim e `ZZ4_DTFIM` em branco), mesmo com troca de usuário no período;
   senão, de quem a devolveu no período (`ZZ4_DTFIM`); senão sede (M.002) como DISPONIVEL, SEM USO

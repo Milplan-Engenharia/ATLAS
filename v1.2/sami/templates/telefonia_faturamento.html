@@ -69,18 +69,24 @@
                     </div>
                     {% endfor %}
                 </div>
-                <div data-campos="vivo">
+                <div>
                     <div class="row g-3">
                         <div class="col-12">
-                            <label for="arquivo" class="form-label">Faturamento detalhado da Vivo (.csv) <span class="text-danger">*</span></label>
+                            <label for="arquivo" class="form-label">
+                                <span data-op="vivo">Faturamento detalhado da Vivo (.csv)</span>
+                                <span data-op="claro" hidden>Conta detalhada da Claro (.txt)</span>
+                                <span class="text-danger">*</span></label>
                             <input type="file" class="form-control" id="arquivo" name="arquivo" accept=".csv" required>
-                            <div class="form-text">Arquivo "FAT_&lt;MMAAAA&gt;_&lt;conta&gt;_Detalhado.CSV" do portal Vivo Empresas: a conta e a competência saem do nome,
+                            <div class="form-text" data-op="vivo">Arquivo "FAT_&lt;MMAAAA&gt;_&lt;conta&gt;_Detalhado.CSV" do portal Vivo Empresas: a conta e a competência saem do nome,
                                 o período da fatura das assinaturas.</div>
+                            <div class="form-text" data-op="claro" hidden>Arquivo "&lt;cliente&gt;_&lt;conta&gt;_&lt;AAAA&gt;_&lt;MM&gt;_...txt" do Minha Claro Empresas: conta, competência,
+                                período, vencimento e total a pagar saem do próprio arquivo — o PDF não é necessário.</div>
                         </div>
                         <div class="col-sm-4">
                             <label for="total_fatura" class="form-label">Total a pagar da fatura (R$)</label>
                             <input class="form-control" id="total_fatura" name="total_fatura" inputmode="decimal" placeholder="20.501,07">
-                            <div class="form-text">Do PDF da fatura, para conferência.</div>
+                            <div class="form-text" data-op="vivo">Do PDF da fatura, para conferência.</div>
+                            <div class="form-text" data-op="claro" hidden>Em branco: o do arquivo.</div>
                         </div>
                         <div class="col-sm-4">
                             <label for="vencimento" class="form-label">Vencimento</label>
@@ -98,7 +104,7 @@
                             <label for="periodo_fim" class="form-label">Período do rateio — fim</label>
                             <input type="date" class="form-control" id="periodo_fim" name="periodo_fim">
                         </div>
-                        <div class="col-12 form-text mt-1">Em branco, o período do rateio é o da fatura (ex.: 06/09 a 05/10). Pode ser trocado depois.</div>
+                        <div class="col-12 form-text mt-1">Em branco, o período do rateio é o da fatura (ex.: 06/09 a 05/10 na Vivo, 24/09 a 23/10 na Claro). Pode ser trocado depois.</div>
                     </div>
                 </div>
             </div>
@@ -109,4 +115,20 @@
         </form>
     </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Textos e tipo do arquivo conforme a operadora escolhida.
+(function () {
+    const accept = {vivo: ".csv", claro: ".txt"};
+    function apply() {
+        const op = document.querySelector("[data-operadora]:checked")?.value || "vivo";
+        document.querySelectorAll("#novo-modal [data-op]").forEach(el => { el.hidden = el.dataset.op !== op; });
+        document.getElementById("arquivo").accept = accept[op] || "";
+    }
+    document.querySelectorAll("[data-operadora]").forEach(el => el.addEventListener("change", apply));
+    apply();
+})();
+</script>
 {% endblock %}

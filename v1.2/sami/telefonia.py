@@ -1,14 +1,16 @@
-"""Telefonia > Faturamento — rateio da conta das operadoras (Vivo; Claro depois) entre as
+"""Telefonia > Faturamento — rateio da conta das operadoras (Vivo e Claro) entre as
 obras/filiais e a sede, pelas linhas telefônicas.
 
 Fluxo (substitui as planilhas Conta_Vivo.xlsm e Conta_VIVO_SEDE_<ano>.xlsx):
 
 1. Importação da conta: cada operadora tem um leitor que devolve os lançamentos no formato
    comum (linha, tipo, descrição, duração, quantidade, valor). Vivo: o CSV
-   "FAT_<MMAAAA>_<conta>_Detalhado.CSV" (sem cabeçalho, ';', valores com vírgula). Os
-   lançamentos são guardados somados por linha × tipo × descrição.
+   "FAT_<MMAAAA>_<conta>_Detalhado.CSV" (sem cabeçalho, ';', valores com vírgula). Claro: o TXT
+   detalhado "<cliente>_<conta>_<AAAA>_<MM>_..." (cabeçalho com período, vencimento e total; tabela
+   com ';'). Os lançamentos são guardados somados por linha × tipo × descrição.
 2. Linhas no Protheus: view de movimentação das linhas (funcionalidade "Faturamento Telefonia"
-   em Configurações > Conexões > Protheus, ou o arquivo da consulta), filtrada pela operadora.
+   em Configurações > Conexões > Protheus, ou o arquivo da consulta), filtrada pela operadora
+   (ZAC_OPERAD: V = Vivo, C = Claro).
    Para o período do rateio (escolhido pelo analista) cada linha da conta fica com:
    - a filial de quem está com ela no fim do período (ZZ4_DTINI até o fim e ZZ4_DTFIM em branco
      ou depois dele; mais de um: o início mais recente) — também quando trocou de usuário no período;
@@ -17,7 +19,8 @@ Fluxo (substitui as planilhas Conta_Vivo.xlsm e Conta_VIVO_SEDE_<ano>.xlsx):
      se só tem registros sem colaborador, "Não encontrada" se não está na view.
 3. Custos por linha nas colunas da planilha: Assinatura, SMS, Outros, Interurbano (minutos e
    valor); ligações locais e dados aparecem à parte (na conta da Vivo vêm zerados, dentro da
-   franquia). Compra de aparelho (PARC/PARD), multa de cancelamento (CANC) e o ajuste manual são
+   franquia). Compra de aparelho (PARC/PARD), multa de cancelamento (CANC), lançamentos da conta
+   sem linha (Claro) e o ajuste manual são
    custos "GERAL": divididos pelos centros de custo pelo número de linhas, exceto os da regra
    "fora dos custos gerais" (sede e M.902, como na planilha).
 4. Rateio por centro de custo (os da regra "somados à sede" entram na sede), média por linha,
@@ -66,6 +69,18 @@ VIVO_KINDS = {
     "CANC": "cancelamento",
 }
 
+# Tipo gravado para a Claro (o TXT não tem código: sai da Sub-Seção e da Seção) -> categoria. Mensalidades
+# (plano, gestão e autosserviço) e franquias ficam em Assinatura, como as da Vivo.
+CLARO_KINDS = {
+    "MENS": "assinatura", "FRAN": "assinatura",
+    "SMS": "sms",
+    "LOC": "local",
+    "INT": "interurbano",
+    "DADOS": "dados",
+    "PARC": "aparelho",
+    "CANC": "cancelamento",
+}
+
 
 class TelefoniaError(Exception):
     pass
@@ -77,6 +92,8 @@ def category_of(operator: str, kind: str) -> str:
         if kind.startswith("GER"):
             return "assinatura"
         return VIVO_KINDS.get(kind, "outros")
+    if operator == "claro":
+        return CLARO_KINDS.get(kind, "outros")
     return "outros"
 
 
@@ -151,7 +168,10 @@ def _number(text: str) -> float:
 
 
 def _seconds(text: str) -> int:
-    """Duração da Vivo ("2m30s", "1h02m03s") em segundos."""
+    """Duração da Vivo ("2m30s", "1h02m03s") ou da Claro ("00:01:24") em segundos."""
+    match = re.match(r"^\s*(\d+):(\d{2}):(\d{2})\s*$", text or "")
+    if match:
+        return int(match.group(1)) * 3600 + int(match.group(2)) * 60 + int(match.group(3))
     total = 0
     for amount, unit in re.findall(r"(\d+)\s*([hms])", (text or "").lower()):
         total += int(amount) * {"h": 3600, "m": 60, "s": 1}[unit]
@@ -167,6 +187,8 @@ class ParsedInvoice:
     competencia: str | None = None
     invoice_start: date | None = None
     invoice_end: date | None = None
+    invoice_total: Decimal | None = None  # quando o arquivo traz (Claro); a Vivo vem do PDF, digitado
+    due_date: date | None = None
     charges: list[dict] = field(default_factory=list)  # somados por linha × tipo × descrição
     rows: int = 0
 
@@ -220,7 +242,104 @@ def read_vivo_csv(filename: str, data: bytes) -> ParsedInvoice:
     return result
 
 
-READERS = {"vivo": read_vivo_csv}
+def _claro_kind(subsection: str, section: str, line: str) -> str:
+    """Tipo do lançamento da Claro pela Sub-Seção (agrupamento da conta) e pela Seção (descrição)."""
+    sub, sec = subsection.lower(), section.lower()
+    if "multa" in sec or "cancelamento" in sec:
+        return "CANC"
+    if "parcelamento" in sec or "aparelho" in sec or not line:
+        # Lançamento da conta, sem linha: vai para os custos gerais.
+        return "PARC"
+    if sub.startswith("mensalidades"):
+        return "MENS"
+    if sub.startswith("franquias"):
+        return "FRAN"
+    if sub.startswith("ligações locais") or sub.startswith("ligacoes locais"):
+        return "LOC"
+    if sub.startswith("interurbanas"):
+        return "INT"
+    if sub.startswith("serviços") or sub.startswith("servicos"):
+        if "internet" in sec or "(mb)" in sec:
+            return "DADOS"
+        if "torpedo" in sec or "sms" in sec:
+            return "SMS"
+        return "SERV"
+    return "OUTR"
+
+
+def read_claro_txt(filename: str, data: bytes) -> ParsedInvoice:
+    """Conta detalhada da Claro (<cliente>_<conta>_<AAAA>_<MM>_<dia>_<n>.txt, do Minha Claro Empresas).
+
+    Cabeçalho com "Período de Referência", "Data de Vencimento", "Valor" (total a pagar) e
+    "Identificação para débito automático" (nº da conta); depois a tabela com ';' a partir da linha
+    "Tel;Seção;...": linha, seção (descrição), data, hora, ..., duração/quantidade, tarifa, valor,
+    valor cobrado, ..., sub-seção. Vale o "Valor Cobrado". Lançamentos sem linha (parcelamento de
+    aparelho) são da conta: entram nos custos gerais.
+    """
+    if len(data) > MAX_UPLOAD:
+        raise TelefoniaError("Arquivo maior que 30 MB.")
+    result = ParsedInvoice()
+    text = _decode(data)
+    lines = text.splitlines()
+    header_at = next((i for i, l in enumerate(lines) if l.lower().startswith("tel;")), None)
+    if header_at is None:
+        raise TelefoniaError("Cabeçalho \"Tel;Seção;...\" não encontrado: envie o TXT detalhado da conta da Claro.")
+    head = "\n".join(lines[:header_at])
+    if m := re.search(r"Refer\w*ncia:\s*(\d{2}/\d{2}/\d{4})\s*a\s*(\d{2}/\d{2}/\d{4})", head):
+        result.invoice_start = datetime.strptime(m.group(1), "%d/%m/%Y").date()
+        result.invoice_end = datetime.strptime(m.group(2), "%d/%m/%Y").date()
+    if m := re.search(r"Vencimento:\s*(\d{2}/\d{2}/\d{4})", head):
+        result.due_date = datetime.strptime(m.group(1), "%d/%m/%Y").date()
+    if m := re.search(r"^Valor:\s*R\$\s*([\d.,]+)", head, re.M):
+        result.invoice_total = Decimal(str(_number(m.group(1)))).quantize(Decimal("0.01"))
+    if m := re.search(r"bito autom\w*tico:\s*(\d+)", head):
+        result.account = m.group(1)
+    name = re.search(r"(?:^|[\\/_])(\d+)_(\d+)_(\d{4})_(\d{2})_\d+", filename)
+    if name:
+        result.account = result.account or name.group(2)
+        result.competencia = f"{name.group(3)}-{name.group(4)}"
+    elif result.invoice_end:
+        # Competência da nota fiscal = mês do fim do período (24/09 a 23/10 -> 10/2026).
+        result.competencia = f"{result.invoice_end:%Y-%m}"
+
+    columns = [c.strip().lower() for c in lines[header_at].split(";")]
+
+    def col(*names: str) -> int:
+        for n in names:
+            if n in columns:
+                return columns.index(n)
+        raise TelefoniaError(f"Coluna \"{names[0]}\" não encontrada no TXT da Claro.")
+
+    i_tel, i_sec, i_dur = col("tel"), col("seção", "secao"), col("duração/quantidade", "duracao/quantidade")
+    i_val, i_sub = col("valor cobrado"), col("sub-seção", "sub-secao")
+    sums: dict[tuple, dict] = {}
+    for row in csv.reader(io.StringIO("\n".join(lines[header_at + 1:])), delimiter=";"):
+        if len(row) <= max(i_tel, i_sec, i_dur, i_val, i_sub) or not any(c.strip() for c in row):
+            continue
+        line = normalize_line(row[i_tel])
+        # "Plano Claro Max 2.0 : 24/09/2026 a 23/10/2026" -> "Plano Claro Max 2.0".
+        description = " ".join(re.sub(r"\s*:\s*\d{2}/\d{2}/\d{4}\s*a\s*\d{2}/\d{2}/\d{4}\s*$", "", row[i_sec]).split())
+        kind = _claro_kind(row[i_sub].strip(), description, line)
+        result.rows += 1
+        key = (line, kind, description)
+        item = sums.setdefault(key, {"line": line, "kind": kind, "description": description[:255],
+                                     "count": 0, "seconds": 0, "quantity": 0.0, "value": 0.0})
+        item["count"] += 1
+        amount = row[i_dur].strip()
+        if ":" in amount:
+            item["seconds"] += _seconds(amount)
+        else:
+            item["quantity"] += _number(amount)
+        item["value"] += _number(row[i_val])
+    if not sums:
+        raise TelefoniaError("Nenhum lançamento reconhecido no TXT da Claro.")
+    for item in sums.values():
+        item["value"] = round(item["value"], 2)
+    result.charges = list(sums.values())
+    return result
+
+
+READERS = {"vivo": read_vivo_csv, "claro": read_claro_txt}
 
 
 def import_invoice(operator: str, filename: str, data: bytes, username: str, competencia: str | None = None,
@@ -247,10 +366,11 @@ def import_invoice(operator: str, filename: str, data: bytes, username: str, com
     billing.invoice_start, billing.invoice_end = parsed.invoice_start, parsed.invoice_end
     billing.period_start = period_start or billing.period_start or parsed.invoice_start
     billing.period_end = period_end or billing.period_end or parsed.invoice_end
-    if invoice_total is not None:
-        billing.invoice_total = invoice_total
-    if due_date is not None:
-        billing.due_date = due_date
+    # Total a pagar e vencimento: o informado pelo analista; senão, o do arquivo (Claro).
+    if invoice_total is not None or parsed.invoice_total is not None:
+        billing.invoice_total = invoice_total if invoice_total is not None else parsed.invoice_total
+    if due_date is not None or parsed.due_date is not None:
+        billing.due_date = due_date or parsed.due_date
     billing.file_name = filename[:255]
     billing.imported_at = billing.updated_at = datetime.utcnow()
     billing.imported_by = billing.updated_by = username
@@ -554,6 +674,8 @@ def calculate(billing: TelecomBilling) -> Result:
     no_general = set(cost_center_list(config.no_general_share)) | {SEDE}
 
     lines = _line_costs(billing)
+    # Lançamentos da conta sem linha (Claro: parcelamento de aparelho) só entram nos custos gerais.
+    account_charges = lines.pop("", None)
     if not lines:
         result.errors.append("Importe a conta da operadora.")
         return result
@@ -574,7 +696,7 @@ def calculate(billing: TelecomBilling) -> Result:
     prev = previous_billing(billing)
     prev_totals = {}
     if prev:
-        prev_totals = {k: v.total for k, v in _line_costs(prev).items()}
+        prev_totals = {k: v.total for k, v in _line_costs(prev).items() if k}
     # Colocação anterior com o mesmo critério da atual: maior custo primeiro, empate pelo número da linha.
     prev_rank = {line: i for i, (line, _) in enumerate(sorted(prev_totals.items(), key=lambda kv: (-kv[1], kv[0])), start=1)}
 
@@ -592,6 +714,12 @@ def calculate(billing: TelecomBilling) -> Result:
     for i, cost in enumerate(result.lines, start=1):
         cost.rank = i
     result.charges_total = round(sum(sum(c.values.values()) for c in result.lines), 2)
+    if account_charges:
+        for key, value in account_charges.values.items():
+            # Só categorias gerais chegam aqui (o leitor marca a conta como PARC/CANC).
+            key = key if key in GENERAL_CATEGORIES else "aparelho"
+            result.general[key] = result.general.get(key, 0.0) + value
+        result.charges_total = round(result.charges_total + sum(account_charges.values.values()), 2)
     if billing.adjustment:
         result.general["ajuste"] = float(billing.adjustment)
     result.general = {k: round(v, 2) for k, v in result.general.items()}
