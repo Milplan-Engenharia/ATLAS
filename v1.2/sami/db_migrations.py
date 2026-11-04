@@ -41,6 +41,7 @@ _COLUMNS = [
     ("devices", "chassis_type", "INTEGER"),
     ("sync_state", "unblocked_by", "VARCHAR(80)"),
     ("unlock_requests", "notified_at", "DATETIME"),
+    ("inconformity_report_config", "grace_days", "INTEGER NOT NULL DEFAULT 0"),
     ("m365_sku_history", "origin", "VARCHAR(20)"),
     ("m365_sku_history", "changed_by", "VARCHAR(120)"),
     ("m365_license_requests", "deleted_by", "VARCHAR(80)"),

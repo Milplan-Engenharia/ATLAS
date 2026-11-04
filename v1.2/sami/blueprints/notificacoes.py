@@ -273,6 +273,15 @@ def save_inconformidades():
     cfg.account_id = account_id
     cfg.enabled = bool(request.form.get("enabled"))
     cfg.skip_empty = bool(request.form.get("skip_empty"))
+    try:
+        grace_days = int(request.form.get("grace_days") or 0)
+    except ValueError:
+        grace_days = -1
+    if not 0 <= grace_days <= 3650:
+        db.session.rollback()
+        flash("Carência inválida: informe um número de dias entre 0 e 3650.", "danger")
+        return _settings(NOTIF_TAB)
+    cfg.grace_days = grace_days
     if cfg.enabled and not was_enabled:
         cfg.last_run_at = datetime.utcnow()
 

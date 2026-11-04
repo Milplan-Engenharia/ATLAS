@@ -7,6 +7,7 @@
         <th style="{{ th }}">Máquina</th>
         <th style="{{ th }}">Nº de série</th>
         <th style="{{ th }}">Patrimônio</th>
+        <th style="{{ th }}">Na EMC desde</th>
         <th style="{{ th }}">Último usuário</th>
         <th style="{{ th }}">Última conexão</th>
         <th style="{{ th }}">{{ detail_labels.get(module_id, 'Detalhe') }}</th>
@@ -16,6 +17,7 @@
         <td style="{{ td }}">{{ row.device_name or '(sem nome)' }}</td>
         <td style="{{ td }}">{{ row.serial_number or '' }}</td>
         <td style="{{ td }}">{{ row.imobilizado or '' }}</td>
+        <td style="{{ td }}">{{ row.emc_since.strftime('%d/%m/%Y') if row.emc_since else '' }}</td>
         <td style="{{ td }}">{{ row.current_username or '' }}</td>
         <td style="{{ td }}">{{ row.last_connected_at|brt('%d/%m/%Y %H:%M') }}</td>
         <td style="{{ td }}">{{ row.detail }}</td>

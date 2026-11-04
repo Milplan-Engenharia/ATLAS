@@ -765,6 +765,9 @@ class InconformityReportConfig(ScheduleMixin, db.Model):
     enabled = db.Column(db.Boolean, nullable=False, default=False)  # chave geral
     account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
     skip_empty = db.Column(db.Boolean, nullable=False, default=True)  # filial sem inconformidade: não envia
+    # Carência: a máquina só entra no relatório (e nas contagens) depois de N dias da data em que
+    # o item foi incluído na EMC (dataInicio). 0 = desde o primeiro dia (sami/inconformidades.py).
+    grace_days = db.Column(db.Integer, nullable=False, default=0)
     # Modelo do e-mail (editável); vazio = modelo padrão (sami/notifications.py).
     subject_template = db.Column(db.String(500), nullable=True)
     body_template = db.Column(db.Text, nullable=True)
