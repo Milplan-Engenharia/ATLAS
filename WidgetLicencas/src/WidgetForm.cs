@@ -800,6 +800,22 @@ namespace WidgetLicencas
             Executar(s, delegate { sami.Ciente(s.Id); }, null, null);
         }
 
+        void Excluir(Solicitacao s)
+        {
+            if (demo) { MessageBox.Show(this, "Indisponível na demonstração.", AppNome); return; }
+            if (emAndamento.Contains(s.Id)) return;
+            Mostrar();
+            if (MessageBox.Show(this, "Excluir a solicitação nº " + s.Id + " (" + s.Quantidade + " × " + s.Nome + ")?\n\n" +
+                    "Os responsáveis pelo provisionamento são avisados de que não é mais preciso provisionar.",
+                    AppNome, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+            solicitacoes.Remove(s);   // some na hora; se falhar, volta na próxima consulta
+            AjustarTamanho();
+            Invalidate();
+            Executar(s, delegate { sami.Excluir(s.Id); }, "Solicitação excluída",
+                     "Solicitação nº " + s.Id + " (" + s.Quantidade + " × " + s.Nome + ") excluída.");
+        }
+
         // Chamada ao SAMI em segundo plano; depois consulta de novo as solicitações.
         void Executar(Solicitacao s, Action trabalho, string tituloOk, string textoOk)
         {
@@ -1111,6 +1127,14 @@ namespace WidgetLicencas
                     acoes.Insert(0, new AcaoTela { Area = rb, Tipo = tipo, Solicitacao = s });
                     wBotao += S(8);
                 }
+                // Lixeira: só o próprio solicitante exclui, e só enquanto pendente.
+                if (s.Pendente && s.Minha)
+                {
+                    var rx = new Rectangle(x0 + larg - wBotao - S(28), y + (hr - S(24)) / 2, S(24), S(24));
+                    DesenharBotao(g, rx, "", emAndamento.Contains(s.Id) ? CorInativo : CorSecundario);
+                    acoes.Insert(0, new AcaoTela { Area = rx, Tipo = "excluir", Solicitacao = s });
+                    wBotao += S(28);
+                }
 
                 // Textos
                 var r1 = new Rectangle(x0 + S(6), y + S(3), larg - wBotao - S(10), hr / 2 - S(2));
@@ -1256,6 +1280,7 @@ namespace WidgetLicencas
                     return DateTime.Now < s.PodeReenviarEm ? "Reenviar a notificação (liberado " + Hora(s.PodeReenviarEm) + ")"
                                                            : "Avisar de novo os responsáveis pelo provisionamento";
                 if (a.Tipo == "ciente") return "Ok, tirar da lista";
+                if (a.Tipo == "excluir") return "Excluir a solicitação (avisa os responsáveis pelo provisionamento)";
                 var sb = new StringBuilder();
                 sb.Append("Solicitação nº " + s.Id + " · " + s.SolicitanteNome + " · " + s.SolicitadoEm.ToString("dd/MM HH:mm"));
                 if (!string.IsNullOrEmpty(s.Observacao)) sb.Append("\n" + s.Observacao);
@@ -1318,6 +1343,7 @@ namespace WidgetLicencas
             else if (a != null && a.Tipo == "atender") Atender(a.Solicitacao);
             else if (a != null && a.Tipo == "reenviar") Reenviar(a.Solicitacao);
             else if (a != null && a.Tipo == "ciente") Ciente(a.Solicitacao);
+            else if (a != null && a.Tipo == "excluir") Excluir(a.Solicitacao);
             else if (RodapeClicavel && rRodape.Contains(e.Location))
             {
                 if (precisaLogin) Entrar(null);

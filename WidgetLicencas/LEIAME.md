@@ -31,7 +31,8 @@ Configurações > Microsoft > Licenças M365.
 ## Solicitações de licenças
 
 - **Solicitante**: botão **Solicitar** (ou "Solicitar licenças…" no menu) → licença, quantidade e para quem/motivo.
-  A solicitação aparece na lista do widget com **Reenviar** (avisa de novo os responsáveis; liberado a cada 5 min).
+  A solicitação aparece na lista do widget com **Reenviar** (avisa de novo os responsáveis; liberado a cada 5 min)
+  e a **lixeira**, que exclui a solicitação enquanto pendente (só quem a fez; os responsáveis são avisados).
   Quando um responsável confirma, o Windows avisa e a linha fica verde, "Atendida por …" — **OK** tira da lista.
 - **Responsável pelo provisionamento**: cada solicitação nova (ou reenviada) gera uma notificação do Windows e
   fica destacada na lista, com o botão **Atendida** (pede uma observação opcional para o solicitante). O ícone da

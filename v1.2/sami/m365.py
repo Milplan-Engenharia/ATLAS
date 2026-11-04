@@ -427,6 +427,21 @@ def cancel(req: M365LicenseRequest, username: str, note: str | None = None) -> N
     db.session.commit()
 
 
+def delete(req: M365LicenseRequest, username: str, note: str | None = None) -> None:
+    """Exclui a solicitação (exclusão lógica: o registro e os eventos ficam para auditoria).
+    Quem pode: o solicitante, pelo widget, enquanto pendente; administradores, pelo portal, em
+    qualquer situação — a verificação de quem é fica com quem chama."""
+    if req.status == M365LicenseRequest.STATUS_DELETED:
+        raise M365Error("Esta solicitação já foi excluída.")
+    req.status = M365LicenseRequest.STATUS_DELETED
+    req.deleted_by = username
+    req.deleted_at = datetime.utcnow()
+    # Some do widget do solicitante sem pedir "OK".
+    req.acknowledged_at = req.acknowledged_at or req.deleted_at
+    _event(req, M365RequestEvent.DELETED, username, (note or "").strip()[:2000] or None)
+    db.session.commit()
+
+
 def acknowledge(req: M365LicenseRequest, username: str) -> None:
     """Solicitante deu "OK" no Atendida/Cancelada do widget: some da lista dele."""
     if req.requested_by != username:
@@ -456,14 +471,16 @@ def widget_requests(user: User) -> list[M365LicenseRequest]:
 def widget_events(user: User, since_id: int) -> list[M365RequestEvent]:
     """Eventos novos que viram notificação no widget do usuário: para responsáveis, pedidos
     novos e reenviados (de outras pessoas); para o solicitante, os atendimentos/cancelamentos
-    dos pedidos dele feitos por outra pessoa."""
+    dos pedidos dele feitos por outra pessoa. Exclusão: avisa os responsáveis se o pedido ainda
+    estava pendente (não precisa mais provisionar) e o solicitante, se foi outra pessoa."""
     requester, provisioner = roles(user)
     E, R = M365RequestEvent, M365LicenseRequest
     conditions = []
     if provisioner:
         conditions.append(E.kind.in_([E.CREATED, E.RESENT]))
+        conditions.append(db.and_(E.kind == E.DELETED, R.done_at.is_(None), R.cancelled_at.is_(None)))
     if requester:
-        conditions.append(db.and_(E.kind.in_([E.DONE, E.CANCELLED]), R.requested_by == user.username))
+        conditions.append(db.and_(E.kind.in_([E.DONE, E.CANCELLED, E.DELETED]), R.requested_by == user.username))
     if not conditions:
         return []
     return (

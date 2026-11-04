@@ -172,6 +172,10 @@ def _event_text(event: M365RequestEvent, names: dict) -> tuple[str, str]:
         return "Solicitação aguardando atendimento", f"{who} reenviou o pedido de {item} (aviso nº {req.notify_count})."
     if event.kind == M365RequestEvent.DONE:
         return "Solicitação atendida", f"{who} atendeu seu pedido de {item}." + (f" {event.note}" if event.note else "")
+    if event.kind == M365RequestEvent.DELETED:
+        if event.performed_by == req.requested_by:
+            return "Solicitação excluída", f"{who} excluiu o pedido de {item}: não é mais preciso provisionar."
+        return "Solicitação excluída", f"{who} excluiu seu pedido de {item}." + (f" {event.note}" if event.note else "")
     return "Solicitação cancelada", f"{who} cancelou seu pedido de {item}." + (f" {event.note}" if event.note else "")
 
 
@@ -265,6 +269,24 @@ def atender(request_id):
     data = request.get_json(silent=True) or {}
     try:
         m365.fulfill(req, g.m365_user.username, data.get("observacao"))
+    except m365.M365Error as exc:
+        return _error(str(exc))
+    return jsonify({"ok": True, "ultimoEvento": m365.last_event_id()})
+
+
+@bp.route("/solicitacoes/<int:request_id>/excluir", methods=["POST"])
+@token_required
+def excluir(request_id):
+    # Pelo widget só o próprio solicitante exclui, e só pendente; administradores excluem no portal.
+    req = _get_request(request_id)
+    if req is None:
+        return _error("Solicitação não encontrada.", 404)
+    if req.requested_by != g.m365_user.username:
+        return _error("Só quem fez a solicitação pode excluí-la.", 403)
+    if req.status != M365LicenseRequest.STATUS_PENDING:
+        return _error("Só solicitações pendentes podem ser excluídas.")
+    try:
+        m365.delete(req, g.m365_user.username)
     except m365.M365Error as exc:
         return _error(str(exc))
     return jsonify({"ok": True, "ultimoEvento": m365.last_event_id()})

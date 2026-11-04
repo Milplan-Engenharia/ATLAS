@@ -520,6 +520,11 @@ widget em `sami/blueprints/m365_api.py` (`/api/m365/...`); configurações em
   reenviada, atendida, cancelada). O widget acompanha os eventos pelo id (`desde`): pedido novo e
   reenvio viram aviso nos widgets dos **responsáveis**; atendimento/cancelamento, no do
   **solicitante**, que dá "OK" para tirar da lista. Reenvio liberado a cada 5 min.
+- **Exclusão** — pelo widget, só o próprio solicitante e só enquanto pendente
+  (`POST /api/m365/solicitacoes/<id>/excluir`; os responsáveis são avisados de que não é mais
+  preciso provisionar); no portal, só administradores, em qualquer situação (o solicitante é
+  avisado). Exclusão lógica: status `excluida` + `deleted_by`/`deleted_at` e evento `excluida`;
+  some das listas e indicadores, e só administradores a veem (filtro "Excluída" do histórico e CSV).
 - **Login do widget** — usuário e senha do SAMI (`POST /api/m365/login`), token devolvido guardado
   com DPAPI na máquina; no banco só o hash (`m365_api_tokens`). Token sem uso por 30 dias expira;
   sessões podem ser encerradas em Configurações > Microsoft > Widget de Licenças. Só usuários

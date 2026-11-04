@@ -88,6 +88,7 @@ namespace WidgetLicencas
 
         public void Reenviar(int id) { Requisitar("POST", "/api/m365/solicitacoes/" + id + "/reenviar", null, true); }
         public void Ciente(int id) { Requisitar("POST", "/api/m365/solicitacoes/" + id + "/ciente", null, true); }
+        public void Excluir(int id) { Requisitar("POST", "/api/m365/solicitacoes/" + id + "/excluir", null, true); }
 
         public void Atender(int id, string observacao)
         {

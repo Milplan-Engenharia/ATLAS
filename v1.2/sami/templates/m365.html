@@ -108,6 +108,11 @@
                                 data-titulo="Cancelar solicitação nº {{ r.id }}" data-resumo="{{ r.quantity }} × {{ r.sku_name }} para {{ names.get(r.requested_by, r.requested_by) }}">
                             Cancelar</button>
                         {% endif %}
+                        {% if current_user.is_admin %}
+                        <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#acao-modal"
+                                data-acao="excluir" data-url="{{ url_for('m365.excluir', request_id=r.id) }}"
+                                data-titulo="Excluir solicitação nº {{ r.id }}" data-resumo="{{ r.quantity }} × {{ r.sku_name }} para {{ names.get(r.requested_by, r.requested_by) }} ({{ r.status_label|lower }}). A solicitação some das listas e indicadores; o registro fica para auditoria." title="Excluir"><i class="bi bi-trash"></i></button>
+                        {% endif %}
                     </td>
                 </tr>
             {% endfor %}
@@ -324,7 +329,7 @@
         <table class="table table-sm table-hover align-middle mb-0 table-sami">
             <thead class="table-light">
                 <tr><th class="ps-3">Nº</th><th>Licença</th><th class="text-end">Qtd.</th><th>Solicitante</th><th>Solicitada em</th>
-                    <th>Situação</th><th>Atendimento</th><th class="pe-3">Observações</th></tr>
+                    <th>Situação</th><th>Atendimento</th><th>Observações</th><th class="pe-3"></th></tr>
             </thead>
             <tbody>
             {% for r in requests_history %}
@@ -338,17 +343,25 @@
                     <td class="small">
                         {% if r.done_at %}{{ names.get(r.done_by, r.done_by) }}<div class="text-secondary">{{ r.done_at|brt }}
                             {% if r.total_at_request is not none and r.total_at_done is not none %} · contratadas {{ r.total_at_request }} → {{ r.total_at_done }}{% endif %}</div>
+                        {% elif r.deleted_at %}Excluída por {{ names.get(r.deleted_by, r.deleted_by) }}<div class="text-secondary">{{ r.deleted_at|brt }}</div>
                         {% elif r.cancelled_at %}Cancelada por {{ names.get(r.cancelled_by, r.cancelled_by) }}<div class="text-secondary">{{ r.cancelled_at|brt }}</div>
                         {% else %}<span class="text-secondary">—</span>{% endif %}
                     </td>
-                    <td class="small text-wrap pe-3" style="max-width:24rem;">
+                    <td class="small text-wrap" style="max-width:24rem;">
                         {% if r.reason %}<div>{{ r.reason }}</div>{% endif %}
                         {% for e in r|m365_events if e.note and e.kind != 'criada' %}<div class="text-secondary">{{ e.kind|capitalize }}: {{ e.note }}</div>{% endfor %}
                         {% if not r.reason and not r.done_note %}<span class="text-secondary">—</span>{% endif %}
                     </td>
+                    <td class="text-end pe-3">
+                        {% if current_user.is_admin and r.status != 'excluida' %}
+                        <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#acao-modal"
+                                data-acao="excluir" data-url="{{ url_for('m365.excluir', request_id=r.id) }}"
+                                data-titulo="Excluir solicitação nº {{ r.id }}" data-resumo="{{ r.quantity }} × {{ r.sku_name }} para {{ names.get(r.requested_by, r.requested_by) }} ({{ r.status_label|lower }}). A solicitação some das listas e indicadores; o registro fica para auditoria." title="Excluir"><i class="bi bi-trash"></i></button>
+                        {% endif %}
+                    </td>
                 </tr>
             {% else %}
-                <tr><td colspan="8" class="text-center text-secondary py-3">Nenhuma solicitação registrada.</td></tr>
+                <tr><td colspan="9" class="text-center text-secondary py-3">Nenhuma solicitação registrada.</td></tr>
             {% endfor %}
             </tbody>
         </table>
@@ -356,7 +369,7 @@
     {% if requests_history|length >= history_limit %}<div class="card-footer small text-secondary">Mostrando as {{ history_limit }} mais recentes — o CSV traz todas.</div>{% endif %}
 </div>
 
-{# Pop-up único de atender/cancelar, preenchido pelo botão da linha. #}
+{# Pop-up único de atender/cancelar/excluir, preenchido pelo botão da linha. #}
 <div class="modal fade" id="acao-modal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog">
         <form method="post" class="modal-content" data-acao-form>
@@ -364,7 +377,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
             <div class="modal-body">
                 <p class="mb-2" data-acao-resumo></p>
-                <label for="acao-obs" class="form-label">Observação <span class="text-secondary small">(opcional — o solicitante vê no widget)</span></label>
+                <label for="acao-obs" class="form-label"><span data-acao-rotulo>Observação</span> <span class="text-secondary small">(opcional — o solicitante vê no widget)</span></label>
                 <textarea class="form-control" id="acao-obs" name="observacao" rows="3" maxlength="2000"></textarea>
             </div>
             <div class="modal-footer">
@@ -402,7 +415,7 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // Pop-up atender/cancelar.
+    // Pop-up atender/cancelar/excluir.
     var modal = document.getElementById("acao-modal");
     modal.addEventListener("show.bs.modal", function (event) {
         var btn = event.relatedTarget;
@@ -412,9 +425,10 @@ document.addEventListener("DOMContentLoaded", function () {
         modal.querySelector("[data-acao-titulo]").textContent = btn.dataset.titulo;
         modal.querySelector("[data-acao-resumo]").textContent = btn.dataset.resumo;
         modal.querySelector("textarea").value = "";
-        var atender = btn.dataset.acao === "atender";
-        ok.textContent = atender ? "Confirmar atendimento" : "Cancelar solicitação";
-        ok.className = "btn " + (atender ? "btn-success" : "btn-danger");
+        var acao = btn.dataset.acao;
+        ok.textContent = {atender: "Confirmar atendimento", cancelar: "Cancelar solicitação", excluir: "Excluir solicitação"}[acao];
+        ok.className = "btn " + (acao === "atender" ? "btn-success" : "btn-danger");
+        modal.querySelector("[data-acao-rotulo]").textContent = acao === "excluir" ? "Motivo" : "Observação";
     });
 
     // Linha do tempo: degraus (o valor vale até a próxima mudança), um eixo, hover com todas as séries.

@@ -117,8 +117,11 @@ def index():
     h_status = request.args.get("h_status", "")
     h_sku = request.args.get("h_sku", "")
     query = R.query
-    if h_status in R.STATUS_LABELS:
+    if h_status in R.STATUS_LABELS and (h_status != R.STATUS_DELETED or current_user.is_admin):
         query = query.filter(R.status == h_status)
+    else:
+        h_status = ""
+        query = query.filter(R.status != R.STATUS_DELETED)
     if h_sku:
         query = query.filter(R.sku == h_sku)
     requests_history = query.order_by(R.requested_at.desc()).limit(HISTORY_LIMIT).all()
@@ -150,7 +153,7 @@ def index():
         history_limit=HISTORY_LIMIT,
         h_status=h_status,
         h_sku=h_sku,
-        status_labels=R.STATUS_LABELS,
+        status_labels={k: v for k, v in R.STATUS_LABELS.items() if k != R.STATUS_DELETED or current_user.is_admin},
         names=m365.user_names(),
         can_fulfill=_can_fulfill(),
         provisioners=m365.provisioner_names(),
@@ -210,6 +213,23 @@ def cancelar(request_id):
     return redirect(url_for("m365.index") + "#pendentes")
 
 
+@bp.route("/solicitacoes/<int:request_id>/excluir", methods=["POST"])
+@login_required
+def excluir(request_id):
+    # No portal só administradores excluem (o solicitante exclui as dele pelo widget).
+    req = _get_or_404(request_id)
+    if not current_user.is_admin:
+        flash("Só administradores podem excluir solicitações no SAMI.", "danger")
+        return redirect(url_for("m365.index") + "#historico")
+    try:
+        m365.delete(req, current_user.username, request.form.get("observacao"))
+    except m365.M365Error as exc:
+        flash(str(exc), "warning")
+    else:
+        flash(f"Solicitação nº {req.id} ({req.quantity} × {req.sku_name}) excluída.", "success")
+    return redirect(url_for("m365.index") + "#historico")
+
+
 @bp.route("/solicitacoes.csv")
 @login_required
 def exportar_solicitacoes():
@@ -219,14 +239,16 @@ def exportar_solicitacoes():
     writer = csv.writer(buffer, delimiter=";")
     writer.writerow(["Nº", "Licença", "SKU", "Quantidade", "Observação", "Solicitante", "Solicitada em", "Avisos",
                      "Situação", "Atendida por", "Atendida em", "Obs. do atendimento", "Contratadas no pedido",
-                     "Contratadas no atendimento", "Cancelada por", "Cancelada em"])
-    for r in R.query.order_by(R.requested_at.desc()).all():
+                     "Contratadas no atendimento", "Cancelada por", "Cancelada em", "Excluída por", "Excluída em"])
+    query = R.query if current_user.is_admin else R.query.filter(R.status != R.STATUS_DELETED)
+    for r in query.order_by(R.requested_at.desc()).all():
         writer.writerow([
             r.id, r.sku_name, r.sku, r.quantity, r.reason or "", names.get(r.requested_by, r.requested_by),
             format_brasilia(r.requested_at), r.notify_count, r.status_label,
             names.get(r.done_by, r.done_by or ""), format_brasilia(r.done_at), r.done_note or "",
             "" if r.total_at_request is None else r.total_at_request, "" if r.total_at_done is None else r.total_at_done,
             names.get(r.cancelled_by, r.cancelled_by or ""), format_brasilia(r.cancelled_at),
+            names.get(r.deleted_by, r.deleted_by or ""), format_brasilia(r.deleted_at),
         ])
     return Response(
         "﻿" + buffer.getvalue(),

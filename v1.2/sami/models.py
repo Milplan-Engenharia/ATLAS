@@ -1288,7 +1288,11 @@ class M365LicenseRequest(db.Model):
     STATUS_PENDING = "pendente"
     STATUS_DONE = "atendida"
     STATUS_CANCELLED = "cancelada"
-    STATUS_LABELS = {STATUS_PENDING: "Pendente", STATUS_DONE: "Atendida", STATUS_CANCELLED: "Cancelada"}
+    # Excluída: some das listas e indicadores, mas o registro fica (auditoria; filtro "Excluída"
+    # do histórico, visível a administradores).
+    STATUS_DELETED = "excluida"
+    STATUS_LABELS = {STATUS_PENDING: "Pendente", STATUS_DONE: "Atendida", STATUS_CANCELLED: "Cancelada",
+                     STATUS_DELETED: "Excluída"}
 
     id = db.Column(db.Integer, primary_key=True)
     sku = db.Column(db.String(120), nullable=False, index=True)
@@ -1310,6 +1314,8 @@ class M365LicenseRequest(db.Model):
     acknowledged_at = db.Column(db.DateTime, nullable=True)
     cancelled_by = db.Column(db.String(80), nullable=True)
     cancelled_at = db.Column(db.DateTime, nullable=True)
+    deleted_by = db.Column(db.String(80), nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True)
 
     @property
     def status_label(self) -> str:
@@ -1326,7 +1332,9 @@ class M365RequestEvent(db.Model):
     RESENT = "reenviada"
     DONE = "atendida"
     CANCELLED = "cancelada"
-    LABELS = {CREATED: "Solicitada", RESENT: "Notificação reenviada", DONE: "Atendida", CANCELLED: "Cancelada"}
+    DELETED = "excluida"
+    LABELS = {CREATED: "Solicitada", RESENT: "Notificação reenviada", DONE: "Atendida", CANCELLED: "Cancelada",
+              DELETED: "Excluída"}
 
     id = db.Column(db.Integer, primary_key=True)
     request_id = db.Column(db.Integer, db.ForeignKey("m365_license_requests.id"), nullable=False, index=True)
