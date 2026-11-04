@@ -797,7 +797,6 @@ def export_xlsx(result: Result) -> bytes:
     billing = result.billing
     money = '"R$" #,##0.00;-"R$" #,##0.00;"-"'
     minutes = '#,##0.0;-#,##0.0;"-"'
-    percent = "0.0%"
     variation = "+0.0%;-0.0%;0.0%"
     phone = "[>9999999999](00) 00000-0000;(00) 0000-0000"
     navy, band, total_color, line_color = "1F3864", "F3F6FA", "D9E1F2", "D0D7E2"
@@ -813,7 +812,6 @@ def export_xlsx(result: Result) -> bytes:
     total_border = Border(left=thin, right=thin, top=thick, bottom=thick)
     center = Alignment(horizontal="center", vertical="center", wrap_text=True)
     left = Alignment(horizontal="left", vertical="center")
-    right = Alignment(horizontal="right", vertical="center")
 
     usage = billing.invoice_start or datetime.strptime(billing.competencia + "-01", "%Y-%m-%d").date()
     prev_month = add_months(usage.replace(day=1), -1)
@@ -829,8 +827,8 @@ def export_xlsx(result: Result) -> bytes:
             cell.number_format = fmt
         if fill:
             cell.fill = fill
-        if align:
-            cell.alignment = align
+        # Valores das tabelas centralizados; textos (responsável, rótulos) passam left.
+        cell.alignment = align or center
         if brd:
             cell.border = brd
         return cell
@@ -840,10 +838,6 @@ def export_xlsx(result: Result) -> bytes:
         for c in range(c1 + 1, c2 + 1):
             put(row, c, None, fill=fill, brd=brd)
         ws.merge_cells(start_row=row, start_column=c1, end_row=row, end_column=c2)
-
-    def section(row, text):
-        ws.cell(row, 1, text).font = Font(name="Calibri", size=12, bold=True, color=navy)
-        ws.row_dimensions[row].height = 20
 
     # Cabeçalho do documento
     ws.cell(1, 1, f"Conta {billing.operator_label} · {billing.account}").font = Font(name="Calibri", size=16, bold=True, color=navy)
@@ -856,8 +850,7 @@ def export_xlsx(result: Result) -> bytes:
 
     # Custos por linha — sempre do maior para o menor custo: result.lines já vem nessa ordem e
     # cost.rank é a posição nela.
-    section(4, "Custos por linha (do maior para o menor custo)")
-    head_row = 5
+    head_row = 4
     headers = ["Telefone", "Responsável", "C/Custo", "Assinatura", "SMS", "Outros", "Interurbano\n(min)",
                "Interurbano\n(R$)", f"Total\n{MESES[usage.month - 1]}", f"Total\n{MESES[prev_month.month - 1]}",
                "Coloc.\natual", "Coloc.\nant.", "Variação"]
@@ -871,7 +864,7 @@ def export_xlsx(result: Result) -> bytes:
         v = cost.values
         others = v.get("outros", 0) + v.get("local", 0) + v.get("dados", 0)
         fill = band_fill if i % 2 else None
-        put(r, 1, int(cost.line) if cost.line.isdigit() else cost.line, font, phone, fill, left)
+        put(r, 1, int(cost.line) if cost.line.isdigit() else cost.line, font, phone, fill)
         put(r, 2, cost.owner.responsible, font, None, fill, left)
         put(r, 3, cost.owner.cost_center, font, None, fill, center)
         put(r, 4, round(v.get("assinatura", 0), 2), font, money, fill)
@@ -883,7 +876,7 @@ def export_xlsx(result: Result) -> bytes:
         put(r, 10, cost.previous, font, money, fill)
         put(r, 11, cost.rank, font, "0", fill, center)
         put(r, 12, cost.previous_rank, font, "0", fill, center)
-        put(r, 13, f"=IFERROR(1-(J{r}/I{r}),0)" if cost.previous is not None else None, font, variation, fill, right)
+        put(r, 13, f"=IFERROR(1-(J{r}/I{r}),0)" if cost.previous is not None else None, font, variation, fill)
     last = first + len(result.lines) - 1
     if result.lines:
         ws.auto_filter.ref = f"A{head_row}:M{last}"
@@ -915,11 +908,9 @@ def export_xlsx(result: Result) -> bytes:
         put(total_row, c, None, fill=total_fill, brd=total_border)
     ws.row_dimensions[total_row].height = 18
 
-    # Rateio por centro de custo (colunas mescladas duas a duas: C-D, E-F, G-H, I-J, K-L)
+    # Rateio por centro de custo (colunas mescladas duas a duas: C-D, E-F, G-H, I-J)
     r = total_row + 3
-    section(r, "Rateio por centro de custo")
-    r += 1
-    for c, h in ((3, "Centro de custo"), (5, "Total"), (7, "Linhas"), (9, "Média por linha"), (11, "% do total")):
+    for c, h in ((3, "Centro de custo"), (5, "Total"), (7, "Linhas"), (9, "Média por linha")):
         put(r, c, h, head_font, fill=head_fill, align=center)
         merge(r, c, c + 1, fill=head_fill)
     ws.row_dimensions[r].height = 20
@@ -929,18 +920,16 @@ def export_xlsx(result: Result) -> bytes:
         r = rateio_first + i
         fill = band_fill if i % 2 else None
         members = sorted(set(share.members) | ({SEDE} if share.code == SEDE else set()))
-        cells = ((3, share.label, None, left),
+        cells = ((3, share.label, None, None),
                  (5, share.total, money, None),
-                 (7, "=" + "+".join(f'COUNTIF($C${first}:$C${last},"{m}")' for m in members), "0", center),
-                 (9, f"=IFERROR(E{r}/G{r},0)", money, None),
-                 (11, f"=IFERROR(E{r}/$E${rateio_last + 1},0)", percent, right))
+                 (7, "=" + "+".join(f'COUNTIF($C${first}:$C${last},"{m}")' for m in members), "0", None),
+                 (9, f"=IFERROR(E{r}/G{r},0)", money, None))
         for c, value, fmt, align in cells:
             put(r, c, value, font, fmt, fill, align)
             merge(r, c, c + 1, fill=fill)
     r = rateio_last + 1
-    cells = ((3, "TOTAL", None, left), (5, f"=SUM(E{rateio_first}:E{rateio_last})", money, None),
-             (7, f"=SUM(G{rateio_first}:G{rateio_last})", "0", center), (9, None, None, None),
-             (11, f"=SUM(K{rateio_first}:K{rateio_last})", percent, right))
+    cells = ((3, "TOTAL", None, None), (5, f"=SUM(E{rateio_first}:E{rateio_last})", money, None),
+             (7, f"=SUM(G{rateio_first}:G{rateio_last})", "0", None), (9, None, None, None))
     for c, value, fmt, align in cells:
         put(r, c, value, bold, fmt, total_fill, align, total_border)
         merge(r, c, c + 1, fill=total_fill, brd=total_border)
