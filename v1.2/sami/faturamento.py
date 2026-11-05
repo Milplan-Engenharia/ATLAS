@@ -18,7 +18,8 @@ Licenças
    exatamente no valor do pedido.
 2. Licenças do mesmo grupo (E3 no Teams + Business Standard no Teams) dividem o valor entre todas
    as contas que têm uma delas.
-3. Filial que paga = última filial do Protheus cujo EMAIL é o mail ou o UPN da conta: o registro
+3. Filial que paga = código da filial no e-mail (setor.m446@, mob0447@); senão, a
+   última filial do Protheus cujo EMAIL é o mail ou o UPN da conta: o registro
    com DEMISSA em branco (vários: admissão mais recente); só demitidos, o da DEMISSA mais recente.
    Não encontrado ou sem centro de custo: sede. M.001 e M.018 somam no total da sede.
 4. Grupo do pedido sem nenhuma conta (licenças sobrando): sede.
@@ -58,6 +59,41 @@ from sami.sharepoint_client import SharePointClient, SharePointError
 
 SEDE = "M.002"
 SEDE_GROUP = ("M.001", "M.018")  # somadas à sede no rateio
+
+# Regras do rateio em texto: janela "Regras do faturamento" e aba Resumo da planilha. Mudou a regra
+# no código, mude aqui também.
+RULES = (
+    ("Licenças", (
+        "Valor de cada grupo de licenças = soma das linhas do pedido da Lattine (anual, mensal e adições "
+        "proporcionais). O consumo do Azure fica fora do rateio.",
+        "Valor unitário = valor do grupo ÷ licenças do grupo atribuídas às contas no snapshot, para que cada "
+        "grupo feche exatamente no valor do pedido.",
+        "E3 no Teams e Business Standard no Teams formam um grupo (dividem o valor entre todas as contas que "
+        "têm uma delas). Os grupos ficam no Mapa de licenças.",
+        "Licenças do pedido que não estão atribuídas a nenhuma conta: sede (M.002).",
+    )),
+    ("Quem paga cada conta (nesta ordem)", (
+        "Código da filial no e-mail: contas de setor das obras (suprimentos.m446@ → M.446, "
+        "comissionamento.m449@ → M.449) e contas mob (mob0447@ → M.447).",
+        "Senão, a última filial da conta no Protheus (VIEW_BI_TI_SRA, EMAIL igual ao e-mail ou ao UPN): o "
+        "registro sem data de demissão; mais de um, o de admissão mais recente.",
+        "Só registros com demissão: a filial da demissão mais recente — a sede não paga contas de demitidos "
+        "das obras.",
+        "E-mail que não está no Protheus ou registro sem centro de custo: sede (M.002).",
+        "M.001 e M.018 somam no total da sede (M.002).",
+    )),
+    ("Armazenamento (Office 365 Extra File Storage)", (
+        "Só os sites de obra (código M.xxx e \"obra\" no nome ou no endereço) pagam.",
+        "Preço por GB = custo do armazenamento ÷ GB ocupados pelas obras; valor de cada site = GB × preço, "
+        "arredondado. A diferença de centavos vai para o site com mais GB.",
+    )),
+    ("Snapshot e fechamento", (
+        "O rateio usa um snapshot do ambiente (contas, licenças e sites do Microsoft 365 e a view de "
+        "colaboradores do Protheus) — tirado à mão ou o diário das 18:00.",
+        "Centavos de diferença no total: sede.",
+        "Fechar trava o pedido e o snapshot do faturamento; reabrir libera para conferência.",
+    )),
+)
 GIB = 1024 ** 3
 PROTHEUS_FEATURE = "faturamento"
 MAX_UPLOAD = 20 * 1024 * 1024
@@ -580,9 +616,31 @@ def is_obra(name: str | None, url: str | None) -> bool:
     return bool(obra_code(name, url)) and bool(re.search(r"obra", f"{name or ''} {path}", re.I))
 
 
+def branch_from_email(keys: set[str]) -> tuple[str, str] | None:
+    """(filial, regra) pelo código no endereço: "suprimentos.m446@..." -> M.446 (contas de setor
+    das obras) e "mob0447@..." -> M.447 (contas mob). None se nenhum e-mail tem código."""
+    for key in sorted(keys):
+        local = key.split("@")[0]
+        if m := re.fullmatch(r"mob(\d{3,4})", local):
+            return filial_fmt(m.group(1)), f"Conta mob ({local})"
+        if m := re.search(r"[._-]m(\d{3})$", local):
+            return filial_fmt(m.group(1)), f"Código da obra no e-mail ({local})"
+    return None
+
+
 def resolve_branch(keys: set[str], by_email: dict[str, list]) -> tuple[M365SnapshotEmployee | None, str, str]:
-    """(registro escolhido, filial que paga, regra) para os e-mails de uma conta. Paga sempre a
-    última filial da conta: a do registro sem demissão (vários: admissão mais recente); só
+    """(registro escolhido, filial que paga, regra) para os e-mails de uma conta. O código da
+    filial no endereço (conta de setor de obra ou mob) manda; senão, paga sempre a última filial
+    da conta no Protheus."""
+    chosen, filial, rule = _protheus_branch(keys, by_email)
+    coded = branch_from_email(keys)
+    if coded:
+        return chosen, coded[0], coded[1]
+    return chosen, filial, rule
+
+
+def _protheus_branch(keys: set[str], by_email: dict[str, list]) -> tuple[M365SnapshotEmployee | None, str, str]:
+    """Filial pelo Protheus: a do registro sem demissão (vários: admissão mais recente); só
     demitidos, a da demissão mais recente — a sede não fica com contas de demitidos das obras."""
     found = list({id(e): e for k in keys for e in by_email.get(k, [])}.values())
     if not found:
@@ -909,16 +967,12 @@ def export_xlsx(result: Result) -> bytes:
             cell.number_format = fmt
     r = len(lines) + 4
     ws.cell(r, 1, "Regras").font = bold
-    for text in (
-        "Licenças: valor do grupo no pedido ÷ licenças atribuídas no snapshot; E3 e Business Standard (no Teams) formam um grupo.",
-        "Filial da conta: última filial do e-mail no Protheus — sem demissão (admissão mais recente) ou, só com "
-        "demissões, a da demissão mais recente; não encontrado ou sem centro de custo = sede (M.002). "
-        "M.001 e M.018 somam no total da sede.",
-        "Licenças do pedido sem nenhuma conta: sede. Armazenamento: só sites de obra, preço por GB = custo ÷ GB das obras; "
-        "centavos no site de maior GB. Centavos do total: sede.",
-    ):
+    for section_title, items in RULES:
         r += 1
-        ws.cell(r, 1, text).font = font
+        ws.cell(r, 1, section_title).font = bold
+        for text in items:
+            r += 1
+            ws.cell(r, 1, "• " + text).font = font
     for text in result.errors + result.warnings:
         r += 1
         ws.cell(r, 1, text).font = Font(name="Arial", size=10, color="C00000")

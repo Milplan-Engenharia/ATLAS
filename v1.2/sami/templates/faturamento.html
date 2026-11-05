@@ -12,6 +12,9 @@
     <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#snapshot-modal">
         <i class="bi bi-camera me-1"></i>Novo snapshot
     </button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#regras-modal">
+        <i class="bi bi-journal-text me-1"></i>Regras
+    </button>
 </div>
 {% endblock %}
 
@@ -186,4 +189,5 @@
 </div>
 
 {% include "_faturamento_snapshot.html" %}
+{% include "_faturamento_regras.html" %}
 {% endblock %}

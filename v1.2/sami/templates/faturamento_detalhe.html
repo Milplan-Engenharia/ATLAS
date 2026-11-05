@@ -34,6 +34,9 @@
         <button class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
     </form>
     {% endif %}
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#regras-modal">
+        <i class="bi bi-journal-text me-1"></i>Regras
+    </button>
 </div>
 {% endblock %}
 
@@ -268,4 +271,5 @@
 {% endif %}
 
 {% include "_faturamento_snapshot.html" %}
+{% include "_faturamento_regras.html" %}
 {% endblock %}

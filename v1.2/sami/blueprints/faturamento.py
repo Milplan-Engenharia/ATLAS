@@ -68,6 +68,7 @@ def index():
         graph_ready=m365.is_ready(),
         protheus_ready=fat.protheus_view_ready(),
         source_labels=M365Snapshot.SOURCE_LABELS,
+        rules=fat.RULES,
     )
 
 
@@ -190,6 +191,7 @@ def detalhe(competencia):
         sede=fat.SEDE,
         graph_ready=m365.is_ready(),
         protheus_ready=fat.protheus_view_ready(),
+        rules=fat.RULES,
     )
 
 
