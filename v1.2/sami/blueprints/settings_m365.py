@@ -4,6 +4,7 @@ Rotas no blueprint de Configurações (só administradores): login do aplicativo
 lê as licenças, padrões do widget, como cada licença aparece (nome, exibir, alerta), quem é
 solicitante/responsável pelo provisionamento e as sessões de widget abertas.
 """
+import re
 from datetime import datetime
 
 from flask import flash, redirect, request, url_for
@@ -13,7 +14,8 @@ from sami import m365
 from sami.blueprints.settings import bp
 from sami.extensions import db
 from sami.faturamento import MAX_RETENTION_DAYS, prune_snapshots
-from sami.models import M365ApiToken, M365Participant, M365Sku, M365Snapshot, SharePointConfig, User
+from sami.models import (M365ApiToken, M365FixedAccount, M365Participant, M365Sku, M365Snapshot, SharePointConfig,
+                         User)
 from sami.security import encrypt_secret
 from sami.sharepoint_client import SharePointError
 
@@ -43,6 +45,7 @@ def settings_context() -> dict:
         "m365_sessions": sessions,
         "m365_participant_count": sum(1 for p in participants.values() if p.is_requester or p.is_provisioner),
         "snapshot_max_retention": MAX_RETENTION_DAYS,
+        "m365_fixed_accounts": M365FixedAccount.query.order_by(M365FixedAccount.cost_center, M365FixedAccount.email).all(),
         "snapshot_counts": {
             "diarios": M365Snapshot.query.filter_by(source=M365Snapshot.SOURCE_SCHEDULED).count(),
             "mais_antigo": db.session.query(db.func.min(M365Snapshot.taken_at))
@@ -71,6 +74,43 @@ def save_m365_snapshots():
     flash(f"Snapshots diários guardados por {days} dia(s)."
           + (f" {removed} snapshot(s) mais antigo(s) apagado(s)." if removed else ""), "success")
     return target
+
+
+@bp.route("/m365/emails-fixos", methods=["POST"])
+@login_required
+def add_m365_fixed_account():
+    """E-mail com centro de custo fixo no Faturamento Microsoft (vale antes das outras regras)."""
+    target = redirect(url_for("settings.index") + TAB_CONNECTION + "-fixos")
+    email = (request.form.get("email") or "").strip().lower()
+    digits = re.sub(r"\D", "", request.form.get("cost_center") or "")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        flash("Informe um e-mail válido.", "danger")
+        return target
+    if not digits or int(digits) > 999:
+        flash("Informe o centro de custo (ex.: M.002).", "danger")
+        return target
+    cost_center = f"M.{int(digits):03d}"
+    note = (request.form.get("note") or "").strip()[:255] or None
+    row = M365FixedAccount.query.filter_by(email=email).first()
+    if row:
+        row.cost_center, row.note = cost_center, note or row.note
+        flash(f"{email} passou a ser cobrado de {cost_center}.", "success")
+    else:
+        db.session.add(M365FixedAccount(email=email, cost_center=cost_center, note=note, created_by=current_user.username))
+        flash(f"{email} será sempre cobrado de {cost_center} no Faturamento Microsoft.", "success")
+    db.session.commit()
+    return target
+
+
+@bp.route("/m365/emails-fixos/<int:item_id>/excluir", methods=["POST"])
+@login_required
+def delete_m365_fixed_account(item_id):
+    row = db.session.get(M365FixedAccount, item_id)
+    if row:
+        db.session.delete(row)
+        db.session.commit()
+        flash(f"{row.email} removido dos e-mails fixos: volta a seguir as regras do faturamento.", "success")
+    return redirect(url_for("settings.index") + TAB_CONNECTION + "-fixos")
 
 
 @bp.route("/m365", methods=["POST"])

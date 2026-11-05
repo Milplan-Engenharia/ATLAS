@@ -18,7 +18,8 @@ Licenças
    exatamente no valor do pedido.
 2. Licenças do mesmo grupo (E3 no Teams + Business Standard no Teams) dividem o valor entre todas
    as contas que têm uma delas.
-3. Filial que paga = código da filial no e-mail (setor.m446@, mob0447@); senão, a
+3. Filial que paga = e-mail fixo (Configurações > Licenças M365); senão, código da filial no
+   e-mail (setor.m446@, mob0447@); senão, a
    última filial do Protheus cujo EMAIL é o mail ou o UPN da conta: o registro
    com DEMISSA em branco (vários: admissão mais recente); só demitidos, o da DEMISSA mais recente.
    Não encontrado ou sem centro de custo: sede. M.001 e M.018 somam no total da sede.
@@ -48,6 +49,7 @@ from sami.models import (
     LattineBillingItem,
     LattineSkuMap,
     M365Snapshot,
+    M365FixedAccount,
     M365SnapshotEmployee,
     M365SnapshotLicense,
     M365SnapshotSite,
@@ -73,7 +75,9 @@ RULES = (
         "Licenças do pedido que não estão atribuídas a nenhuma conta: sede (M.002).",
     )),
     ("Quem paga cada conta (nesta ordem)", (
-        "Código da filial no e-mail: contas de setor das obras (suprimentos.m446@ → M.446, "
+        "E-mails fixos de Configurações > Licenças M365: pagam sempre o centro de custo informado lá (ex.: "
+        "contas sem colaborador ativo no Protheus).",
+        "Senão, o código da filial no e-mail: contas de setor das obras (suprimentos.m446@ → M.446, "
         "comissionamento.m449@ → M.449) e contas mob (mob0447@ → M.447).",
         "Senão, a última filial da conta no Protheus (VIEW_BI_TI_SRA, EMAIL igual ao e-mail ou ao UPN): o "
         "registro sem data de demissão; mais de um, o de admissão mais recente.",
@@ -628,11 +632,20 @@ def branch_from_email(keys: set[str]) -> tuple[str, str] | None:
     return None
 
 
-def resolve_branch(keys: set[str], by_email: dict[str, list]) -> tuple[M365SnapshotEmployee | None, str, str]:
-    """(registro escolhido, filial que paga, regra) para os e-mails de uma conta. O código da
-    filial no endereço (conta de setor de obra ou mob) manda; senão, paga sempre a última filial
-    da conta no Protheus."""
+def fixed_accounts() -> dict[str, str]:
+    """E-mail (minúsculo) -> centro de custo fixo (Configurações > Licenças M365)."""
+    return {f.email: f.cost_center for f in M365FixedAccount.query.all()}
+
+
+def resolve_branch(keys: set[str], by_email: dict[str, list],
+                   fixed: dict[str, str] | None = None) -> tuple[M365SnapshotEmployee | None, str, str]:
+    """(registro escolhido, filial que paga, regra) para os e-mails de uma conta. Nesta ordem:
+    e-mail fixo das Configurações; código da filial no endereço (conta de setor de obra ou mob);
+    a última filial da conta no Protheus."""
     chosen, filial, rule = _protheus_branch(keys, by_email)
+    for key in sorted(keys):
+        if fixed and key in fixed:
+            return chosen, fixed[key], f"E-mail fixo nas Configurações ({key})"
     coded = branch_from_email(keys)
     if coded:
         return chosen, coded[0], coded[1]
@@ -802,6 +815,7 @@ def calculate(billing: LattineBilling) -> Result:
         key = sku_group.get(s.sku.lower())
         if key:
             groups[key].compradas = (groups[key].compradas or 0) + s.total
+    fixed = fixed_accounts()
     by_email: dict[str, list] = defaultdict(list)
     for e in M365SnapshotEmployee.query.filter_by(snapshot_id=snap.id).all():
         if e.email:
@@ -816,7 +830,7 @@ def calculate(billing: LattineBilling) -> Result:
         groups[key].atribuidas += 1
         if lic.user_id not in resolved:
             keys = {(lic.mail or "").strip().lower(), (lic.upn or "").strip().lower()} - {""}
-            resolved[lic.user_id] = resolve_branch(keys, by_email)
+            resolved[lic.user_id] = resolve_branch(keys, by_email, fixed)
     rules = defaultdict(int)
     for user_id, (_, _, rule) in resolved.items():
         rules[rule.split(" (")[0]] += 1

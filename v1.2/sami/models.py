@@ -1450,6 +1450,20 @@ class M365SnapshotEmployee(db.Model):
     email = db.Column(db.String(255), nullable=True)
 
 
+class M365FixedAccount(db.Model):
+    """E-mail com centro de custo fixo no Faturamento Microsoft (Configurações > Licenças M365):
+    vale antes de qualquer outra regra (contas sem colaborador ativo no Protheus, por exemplo)."""
+
+    __tablename__ = "m365_fixed_accounts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), nullable=False, unique=True)  # minúsculo
+    cost_center = db.Column(db.String(10), nullable=False)  # M.002
+    note = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
 class LattineSkuMap(db.Model):
     """De-para do nome da licença no pedido da Lattine para a licença do Graph (skuPartNumber),
     o tipo de cobrança e o grupo (licenças do mesmo grupo dividem o valor entre todas as contas)."""
