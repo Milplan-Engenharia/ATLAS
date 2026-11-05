@@ -559,9 +559,10 @@ planilha de `Documentação/Faturamento Lattine/gerar_rateio_lattine.py`. Regras
   mensal, adições, consumo); competência pelo nome do arquivo. Nome da licença no pedido ->
   SKU, tipo e grupo pelo **Mapa de licenças** (`lattine_sku_map`, editável na tela).
 - **Cálculo** — licenças: valor do grupo no pedido ÷ licenças atribuídas no snapshot (E3 e
-  Business Standard no Teams formam um grupo); filial pelo e-mail no Protheus (duplicado: sem
-  demissão, admissão mais recente; não encontrado, só demitidos ou sem centro de custo: M.002);
-  grupo do pedido sem nenhuma conta: sede. Armazenamento: só sites de obra, preço por GB = custo ÷
+  Business Standard no Teams formam um grupo); paga a última filial do e-mail no Protheus (sem
+  demissão, admissão mais recente; só demitidos: a da demissão mais recente — a sede não fica com
+  demitidos das obras; não encontrado ou sem centro de custo: M.002); M.001 e M.018 somam no
+  total da sede; grupo do pedido sem nenhuma conta: sede. Armazenamento: só sites de obra, preço por GB = custo ÷
   GB das obras, centavos no site de maior GB. Centavos do total: sede. Consumo Azure fica fora.
 - **Exportação** — `.xlsx` com Rateio total, Rateio licenças (por filial e licença), Valor por
   licença, Rateio armazenamento (por obra), Sites e Contas. **Fechar** trava o pedido e o snapshot.

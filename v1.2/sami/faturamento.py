@@ -18,9 +18,9 @@ Licenças
    exatamente no valor do pedido.
 2. Licenças do mesmo grupo (E3 no Teams + Business Standard no Teams) dividem o valor entre todas
    as contas que têm uma delas.
-3. Filial que paga = filial do Protheus cujo EMAIL é o mail ou o UPN da conta. Mais de um registro:
-   o com DEMISSA em branco (vários: admissão mais recente). Não encontrado, só demitidos ou sem
-   centro de custo: sede.
+3. Filial que paga = última filial do Protheus cujo EMAIL é o mail ou o UPN da conta: o registro
+   com DEMISSA em branco (vários: admissão mais recente); só demitidos, o da DEMISSA mais recente.
+   Não encontrado ou sem centro de custo: sede. M.001 e M.018 somam no total da sede.
 4. Grupo do pedido sem nenhuma conta (licenças sobrando): sede.
 
 Armazenamento (OFFICE 365 EXTRA FILE STORAGE)
@@ -57,6 +57,7 @@ from sami.security import decrypt_secret
 from sami.sharepoint_client import SharePointClient, SharePointError
 
 SEDE = "M.002"
+SEDE_GROUP = ("M.001", "M.018")  # somadas à sede no rateio
 GIB = 1024 ** 3
 PROTHEUS_FEATURE = "faturamento"
 MAX_UPLOAD = 20 * 1024 * 1024
@@ -580,29 +581,23 @@ def is_obra(name: str | None, url: str | None) -> bool:
 
 
 def resolve_branch(keys: set[str], by_email: dict[str, list]) -> tuple[M365SnapshotEmployee | None, str, str]:
-    """(registro escolhido, filial que paga, regra) para os e-mails de uma conta."""
+    """(registro escolhido, filial que paga, regra) para os e-mails de uma conta. Paga sempre a
+    última filial da conta: a do registro sem demissão (vários: admissão mais recente); só
+    demitidos, a da demissão mais recente — a sede não fica com contas de demitidos das obras."""
     found = list({id(e): e for k in keys for e in by_email.get(k, [])}.values())
-    active = sorted((e for e in found if not e.demissao), key=lambda e: e.admissao or date.min, reverse=True)
     if not found:
         return None, SEDE, "Não encontrado no Protheus"
-    if not active:
-        return None, SEDE, "Só registros demitidos no Protheus"
-    chosen = active[0]
-    rule = ("Encontrado" if len(found) == 1 else
-            f"Duplicado ({len(found)} registros): sem demissão" + (", admissão mais recente" if len(active) > 1 else ""))
+    active = sorted((e for e in found if not e.demissao), key=lambda e: e.admissao or date.min, reverse=True)
+    if active:
+        chosen = active[0]
+        rule = ("Encontrado" if len(found) == 1 else
+                f"Duplicado ({len(found)} registros): sem demissão" + (", admissão mais recente" if len(active) > 1 else ""))
+    else:
+        chosen = max(found, key=lambda e: (e.demissao, e.admissao or date.min))
+        rule = f"Demitido ({chosen.demissao:%d/%m/%Y}): última filial"
     if not chosen.centro_custo:
         return chosen, SEDE, "Sem centro de custo no Protheus"
     return chosen, filial_fmt(chosen.filial) or SEDE, rule
-
-
-def registered_record(keys: set[str], by_email: dict[str, list]) -> M365SnapshotEmployee | None:
-    """Registro da conta na VIEW_BI_TI_SRA do snapshot, para mostrar em que filial ela está: o
-    escolhido no rateio (sem demissão); só demitidos, o da demissão mais recente."""
-    chosen, _, _ = resolve_branch(keys, by_email)
-    if chosen is not None:
-        return chosen
-    found = [e for k in keys for e in by_email.get(k, [])]
-    return max(found, key=lambda e: (e.demissao or date.min, e.admissao or date.min)) if found else None
 
 
 @dataclass
@@ -740,6 +735,8 @@ def calculate(billing: LattineBilling) -> Result:
     branches: dict[str, Branch] = {SEDE: Branch(SEDE)}
 
     def branch(code: str) -> Branch:
+        # M.001 e M.018 entram no total da sede (a conta continua mostrando a filial dela).
+        code = SEDE if code in SEDE_GROUP else code
         return branches.setdefault(code, Branch(code))
 
     # Licenças por conta
@@ -754,7 +751,7 @@ def calculate(billing: LattineBilling) -> Result:
     if not by_email:
         result.errors.append("O snapshot não tem a view de colaboradores do Protheus.")
     licenses = M365SnapshotLicense.query.filter_by(snapshot_id=snap.id).order_by(M365SnapshotLicense.display_name).all()
-    resolved, registered = {}, {}
+    resolved = {}
     for lic in licenses:
         key = sku_group.get(lic.sku.lower(), lic.sku)
         groups.setdefault(key, Group(key, [lic.sku]))
@@ -762,7 +759,6 @@ def calculate(billing: LattineBilling) -> Result:
         if lic.user_id not in resolved:
             keys = {(lic.mail or "").strip().lower(), (lic.upn or "").strip().lower()} - {""}
             resolved[lic.user_id] = resolve_branch(keys, by_email)
-            registered[lic.user_id] = registered_record(keys, by_email)
     rules = defaultdict(int)
     for user_id, (_, _, rule) in resolved.items():
         rules[rule.split(" (")[0]] += 1
@@ -770,7 +766,6 @@ def calculate(billing: LattineBilling) -> Result:
     for lic in licenses:
         key = sku_group.get(lic.sku.lower(), lic.sku)
         employee, filial, rule = resolved[lic.user_id]
-        record = registered[lic.user_id]
         valor = groups[key].unitario
         b = branch(filial)
         b.contas.add(lic.user_id)
@@ -780,8 +775,8 @@ def calculate(billing: LattineBilling) -> Result:
             "lic": lic, "grupo": key, "filial": filial, "regra": rule, "valor": valor,
             "matricula": employee.matricula if employee else "",
             "centro_custo": employee.centro_custo if employee else "",
-            # Filial em que a conta está registrada na VIEW_BI_TI_SRA (também quando só há demitidos).
-            "filial_registro": (filial_fmt(record.filial) or record.filial or "") if record else "",
+            # Filial em que a conta está registrada na VIEW_BI_TI_SRA (registro escolhido acima).
+            "filial_registro": (filial_fmt(employee.filial) or employee.filial or "") if employee else "",
         })
     result.groups = sorted((g for g in groups.values() if g.valor or g.atribuidas), key=lambda g: (-g.valor, g.key))
     for g in result.groups:
@@ -916,8 +911,9 @@ def export_xlsx(result: Result) -> bytes:
     ws.cell(r, 1, "Regras").font = bold
     for text in (
         "Licenças: valor do grupo no pedido ÷ licenças atribuídas no snapshot; E3 e Business Standard (no Teams) formam um grupo.",
-        "Filial da conta: e-mail no Protheus; duplicado = sem demissão (admissão mais recente); não encontrado, "
-        "só demitidos ou sem centro de custo = sede (M.002).",
+        "Filial da conta: última filial do e-mail no Protheus — sem demissão (admissão mais recente) ou, só com "
+        "demissões, a da demissão mais recente; não encontrado ou sem centro de custo = sede (M.002). "
+        "M.001 e M.018 somam no total da sede.",
         "Licenças do pedido sem nenhuma conta: sede. Armazenamento: só sites de obra, preço por GB = custo ÷ GB das obras; "
         "centavos no site de maior GB. Centavos do total: sede.",
     ):
@@ -973,7 +969,7 @@ def export_xlsx(result: Result) -> bytes:
     sheet("Contas",
           ["Nome", "E-mail", "UPN", "Conta ativa", "Licença", "Grupo", "Matrícula", "Filial no Protheus",
            "Centro de custo", "Filial que paga", "Regra", "Valor (R$)"],
-          [32, 36, 36, 10, 36, 26, 11, 11, 14, 11, 44, 14],
+          [32, 36, 36, 10, 36, 26, 11, 11, 14, 11, 44, 18],
           [[a["lic"].display_name, a["lic"].mail, a["lic"].upn,
             "" if a["lic"].enabled is None else ("Sim" if a["lic"].enabled else "Não"), a["lic"].sku, a["grupo"],
             a["matricula"], a["filial_registro"], a["centro_custo"], a["filial"], a["regra"], a["valor"]]
