@@ -6,6 +6,8 @@
     <meta name="color-scheme" content="light dark">
     <title>{% block title %}SAMI{% endblock %} — Sistema de Auditoria de Máquinas e Infraestrutura</title>
     {% set A = 'adminlte/' %}
+    <link rel="icon" href="{{ url_for('static', filename=A ~ 'img/favicon.ico') }}" sizes="any">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename=A ~ 'img/apple-touch-icon.png') }}">
     <script src="{{ url_for('static', filename=A ~ 'js/theme-init.js') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename=A ~ 'vendor/source-sans-3/source-sans-3.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename=A ~ 'vendor/overlayscrollbars/overlayscrollbars.min.css') }}">

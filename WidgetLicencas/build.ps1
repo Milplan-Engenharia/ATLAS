@@ -15,9 +15,12 @@ if (-not (Test-Path -LiteralPath $csc)) { throw "Compilador não encontrado: $cs
 
 New-Item -ItemType Directory -Path $pacote -Force | Out-Null
 $fontes = Get-ChildItem -LiteralPath (Join-Path $raiz 'src') -Filter *.cs | ForEach-Object { $_.FullName }
+$icones = Join-Path $raiz 'icones'
+$recursos = Get-ChildItem -LiteralPath $icones -Filter 'bandeja_*.png' | ForEach-Object { "/res:$($_.FullName),$($_.Name)" }
 
 & $csc /nologo /target:winexe /optimize+ /codepage:65001 `
     "/out:$(Join-Path $pacote 'WidgetLicencas.exe')" `
+    "/win32icon:$(Join-Path $icones 'WidgetLicencas.ico')" $recursos `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     /r:System.Web.Extensions.dll /r:System.Security.dll `
     $fontes

@@ -9,7 +9,7 @@ no mesmo formato do card "Quantidade de Licenças em Uso" do MSLicenses.pbix.
   Configurações > Microsoft > Widget de Licenças, no SAMI; cada analista pode trocá-la em **Atualizar a cada** (menu da bandeja ou
   clique direito no widget): 1, 2, 5, 10, 15, 30 minutos ou 1 hora. A escolha fica salva para o usuário, e
   "Padrão do SAMI" volta a seguir o padrão.
-- Fica na bandeja do relógio; o ícone muda de cor: azul = ok, âmbar = alguma licença sem folga,
+- Fica na bandeja do relógio; o ícone é uma lupa e o aro muda de cor: azul = ok, âmbar = alguma licença sem folga,
   vermelho com "!" = saldo negativo, cinza = sem login ou falha.
 - **Saldo negativo** (mais usuários atribuídos do que licenças compradas): a linha fica vermelha, um aviso
   aparece abaixo da tabela e o Windows mostra uma notificação.

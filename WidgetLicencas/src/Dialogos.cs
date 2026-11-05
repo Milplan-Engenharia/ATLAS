@@ -16,6 +16,7 @@ namespace WidgetLicencas
         protected Dialogo(string titulo, string textoOk)
         {
             Text = titulo;
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Segoe UI", 9f);
             AutoScaleMode = AutoScaleMode.Font;
             FormBorderStyle = FormBorderStyle.FixedDialog;

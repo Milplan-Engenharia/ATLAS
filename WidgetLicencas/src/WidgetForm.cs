@@ -50,6 +50,7 @@ namespace WidgetLicencas
         static readonly Color CorAlerta = Color.FromArgb(157, 93, 0);
         static readonly Color CorAlertaIcone = Color.FromArgb(214, 140, 0);
         static readonly Color CorInativo = Color.FromArgb(130, 135, 145);
+        static readonly Color CorIconeOk = Color.FromArgb(0, 120, 212);
         static readonly Color CorSucesso = Color.FromArgb(16, 124, 65);
         static readonly Color CorSucessoFundo = Color.FromArgb(231, 245, 236);
         static readonly Color CorPendenteFundo = Color.FromArgb(255, 247, 230);
@@ -905,33 +906,58 @@ namespace WidgetLicencas
 
         // ---------- Ícone da bandeja ----------
 
+        // Lupa em pixel art (recursos bandeja_*.png, de icones/): os pixels magenta são o aro, que
+        // recebe a cor do status. Cinza também tira a cor do resto, para deixar claro que está inativo.
+        static Bitmap DesenharLupa(int t, Color cor, bool negativo, bool cinza)
+        {
+            int b = t <= 16 ? 16 : t <= 20 ? 20 : t <= 24 ? 24 : 32;
+            string nome = (negativo ? "bandeja_neg_" : "bandeja_") + b + ".png";
+            using (var fonte = typeof(WidgetForm).Assembly.GetManifestResourceStream(nome))
+            using (var original = new Bitmap(fonte))
+            using (var lupa = new Bitmap(b, b, PixelFormat.Format32bppArgb))
+            {
+                for (int y = 0; y < b; y++)
+                    for (int x = 0; x < b; x++)
+                    {
+                        Color c = original.GetPixel(x, y);
+                        if (c.A == 0) continue;
+                        if (c.R == 255 && c.G == 0 && c.B == 255) c = cor;
+                        else if (cinza)
+                        {
+                            int l = (c.R * 30 + c.G * 59 + c.B * 11) / 100;
+                            c = Color.FromArgb(c.A, l, l, l);
+                        }
+                        lupa.SetPixel(x, y, c);
+                    }
+
+                var bmp = new Bitmap(t, t, PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.DrawImage(lupa, new Rectangle(0, 0, t, t));
+                }
+                return bmp;
+            }
+        }
+
         void AtualizarIcone()
         {
             int neg = Negativas(), ale = Alertas(), atender = ParaAtender();
             Color cor = precisaLogin || erro != null || dados == null ? CorInativo
                       : neg > 0 ? CorNegativo
                       : ale > 0 ? CorAlertaIcone
-                      : CorCabecalho;
+                      : CorIconeOk;
 
             int t = SystemInformation.SmallIconSize.Width;
-            using (var bmp = new Bitmap(t, t))
+            using (var bmp = DesenharLupa(t, cor, neg > 0, cor == CorInativo))
             {
-                using (var g = Graphics.FromImage(bmp))
-                using (var fundo = new SolidBrush(cor))
-                using (var caminho = Arredondado(new Rectangle(0, 0, t, t), Math.Max(2, t / 5)))
-                using (var fonte = new Font("Segoe UI", t * 0.62f, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var formato = new StringFormat())
+                if (atender > 0)
                 {
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    g.Clear(Color.Transparent);
-                    g.FillPath(fundo, caminho);
-                    formato.Alignment = StringAlignment.Center;
-                    formato.LineAlignment = StringAlignment.Center;
-                    g.DrawString(neg > 0 ? "!" : "L", fonte, Brushes.White, new RectangleF(0, 0, t, t + 1), formato);
-                    if (atender > 0)
+                    // Ponto âmbar: há solicitações esperando atendimento deste responsável.
+                    using (var g = Graphics.FromImage(bmp))
                     {
-                        // Ponto âmbar: há solicitações esperando atendimento deste responsável.
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
                         int d = Math.Max(6, t * 7 / 16);
                         var r = new Rectangle(t - d, 0, d - 1, d - 1);
                         using (var br = new SolidBrush(Color.FromArgb(255, 185, 0))) g.FillEllipse(br, r);
