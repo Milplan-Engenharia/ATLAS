@@ -595,6 +595,16 @@ def resolve_branch(keys: set[str], by_email: dict[str, list]) -> tuple[M365Snaps
     return chosen, filial_fmt(chosen.filial) or SEDE, rule
 
 
+def registered_record(keys: set[str], by_email: dict[str, list]) -> M365SnapshotEmployee | None:
+    """Registro da conta na VIEW_BI_TI_SRA do snapshot, para mostrar em que filial ela está: o
+    escolhido no rateio (sem demissão); só demitidos, o da demissão mais recente."""
+    chosen, _, _ = resolve_branch(keys, by_email)
+    if chosen is not None:
+        return chosen
+    found = [e for k in keys for e in by_email.get(k, [])]
+    return max(found, key=lambda e: (e.demissao or date.min, e.admissao or date.min)) if found else None
+
+
 @dataclass
 class Group:
     key: str
@@ -744,7 +754,7 @@ def calculate(billing: LattineBilling) -> Result:
     if not by_email:
         result.errors.append("O snapshot não tem a view de colaboradores do Protheus.")
     licenses = M365SnapshotLicense.query.filter_by(snapshot_id=snap.id).order_by(M365SnapshotLicense.display_name).all()
-    resolved = {}
+    resolved, registered = {}, {}
     for lic in licenses:
         key = sku_group.get(lic.sku.lower(), lic.sku)
         groups.setdefault(key, Group(key, [lic.sku]))
@@ -752,6 +762,7 @@ def calculate(billing: LattineBilling) -> Result:
         if lic.user_id not in resolved:
             keys = {(lic.mail or "").strip().lower(), (lic.upn or "").strip().lower()} - {""}
             resolved[lic.user_id] = resolve_branch(keys, by_email)
+            registered[lic.user_id] = registered_record(keys, by_email)
     rules = defaultdict(int)
     for user_id, (_, _, rule) in resolved.items():
         rules[rule.split(" (")[0]] += 1
@@ -759,6 +770,7 @@ def calculate(billing: LattineBilling) -> Result:
     for lic in licenses:
         key = sku_group.get(lic.sku.lower(), lic.sku)
         employee, filial, rule = resolved[lic.user_id]
+        record = registered[lic.user_id]
         valor = groups[key].unitario
         b = branch(filial)
         b.contas.add(lic.user_id)
@@ -766,8 +778,10 @@ def calculate(billing: LattineBilling) -> Result:
         b.por_grupo[key] += valor
         result.accounts.append({
             "lic": lic, "grupo": key, "filial": filial, "regra": rule, "valor": valor,
-            "matricula": employee.matricula if employee else "", "filial_protheus": employee.filial if employee else "",
+            "matricula": employee.matricula if employee else "",
             "centro_custo": employee.centro_custo if employee else "",
+            # Filial em que a conta está registrada na VIEW_BI_TI_SRA (também quando só há demitidos).
+            "filial_registro": (filial_fmt(record.filial) or record.filial or "") if record else "",
         })
     result.groups = sorted((g for g in groups.values() if g.valor or g.atribuidas), key=lambda g: (-g.valor, g.key))
     for g in result.groups:
@@ -957,12 +971,12 @@ def export_xlsx(result: Result) -> bytes:
           [None, None, None, None, gb_fmt, money, money, money], total_cols=(5, 6, 7, 8))
 
     sheet("Contas",
-          ["Nome", "E-mail", "UPN", "Conta ativa", "Licença", "Grupo", "Matrícula", "Filial Protheus",
+          ["Nome", "E-mail", "UPN", "Conta ativa", "Licença", "Grupo", "Matrícula", "Filial no Protheus",
            "Centro de custo", "Filial que paga", "Regra", "Valor (R$)"],
           [32, 36, 36, 10, 36, 26, 11, 11, 14, 11, 44, 14],
           [[a["lic"].display_name, a["lic"].mail, a["lic"].upn,
             "" if a["lic"].enabled is None else ("Sim" if a["lic"].enabled else "Não"), a["lic"].sku, a["grupo"],
-            a["matricula"], a["filial_protheus"], a["centro_custo"], a["filial"], a["regra"], a["valor"]]
+            a["matricula"], a["filial_registro"], a["centro_custo"], a["filial"], a["regra"], a["valor"]]
            for a in result.accounts],
           [None] * 11 + [money4], total_cols=(12,))
 

@@ -244,7 +244,7 @@
         <div class="table-scroll" style="max-height: 60vh;">
         <table class="table table-hover table-sm align-middle mb-0 table-sami">
             <thead class="table-light">
-                <tr><th class="ps-3">Conta</th><th>Licenças</th><th>Matrícula</th><th>Filial que paga</th><th>Regra</th><th class="text-end pe-3">Valor</th></tr>
+                <tr><th class="ps-3">Conta</th><th>Licenças</th><th>Matrícula</th><th title="Filial do registro da conta na VIEW_BI_TI_SRA (snapshot)">Filial no Protheus</th><th>Filial que paga</th><th>Regra</th><th class="text-end pe-3">Valor</th></tr>
             </thead>
             <tbody>
             {# Uma linha por conta (a planilha exportada traz uma por conta × licença). #}
@@ -254,6 +254,7 @@
                     <td class="ps-3">{{ a.lic.display_name }}<div class="small text-secondary">{{ a.lic.mail or a.lic.upn }}</div></td>
                     <td class="small">{{ rows|map(attribute='lic.sku')|join(', ') }}</td>
                     <td>{{ a.matricula }}</td>
+                    <td>{{ a.filial_registro or '—' }}</td>
                     <td>{{ a.filial }}</td>
                     <td class="small">{{ a.regra }}</td>
                     <td class="text-end pe-3">{{ rows|sum(attribute='valor')|brl }}</td>
