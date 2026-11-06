@@ -13,3 +13,5 @@ pdfplumber==0.11.10
 pymssql==2.4.4
 # Importação de planilhas .xlsx de licenças de software (sami/licencas.py).
 openpyxl==3.1.5
+# PDF do Faturamento Microsoft (sami/faturamento.py).
+reportlab==5.1.0

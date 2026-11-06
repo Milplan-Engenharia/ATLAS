@@ -1,0 +1,49 @@
+{# Aglomeração de custos da competência: a filial destino absorve o custo da filial origem. #}
+<div class="modal fade" id="aglomerar-modal" tabindex="-1" aria-labelledby="aglomerar-titulo" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="aglomerar-titulo"><i class="bi bi-union me-1"></i>Aglomerar custos — {{ label }}</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-secondary">A filial que absorve soma todo o custo da filial absorvida (licenças e armazenamento) só nesta competência. As contas continuam mostrando a filial delas.</p>
+                {% if billing.merges %}
+                <table class="table table-sm align-middle table-sami table-center">
+                    <thead class="table-light"><tr><th>Filial absorvida</th><th>Absorvida por</th>{% if not billing.is_closed %}<th></th>{% endif %}</tr></thead>
+                    <tbody>
+                    {% for m in billing.merges %}
+                        <tr>
+                            <td>{{ m.origem }}</td>
+                            <td>{{ m.destino }}</td>
+                            {% if not billing.is_closed %}
+                            <td><form method="post" action="{{ url_for('faturamento.aglomeracao_excluir', competencia=billing.competencia, merge_id=m.id) }}">
+                                <button class="btn btn-outline-danger btn-sm" title="Remover"><i class="bi bi-trash"></i></button>
+                            </form></td>
+                            {% endif %}
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}
+                <p class="text-secondary">Nenhuma aglomeração nesta competência.</p>
+                {% endif %}
+                {% if billing.is_closed %}
+                <p class="small text-secondary mb-0">Faturamento fechado: reabra para alterar.</p>
+                {% else %}
+                <form method="post" action="{{ url_for('faturamento.aglomerar', competencia=billing.competencia) }}" class="row g-2 align-items-end">
+                    <div class="col-5">
+                        <label class="form-label" for="aglomerar-origem">Filial absorvida</label>
+                        <input class="form-control form-control-sm" id="aglomerar-origem" name="origem" placeholder="M.430" required>
+                    </div>
+                    <div class="col-5">
+                        <label class="form-label" for="aglomerar-destino">Absorvida por</label>
+                        <input class="form-control form-control-sm" id="aglomerar-destino" name="destino" placeholder="M.002" required>
+                    </div>
+                    <div class="col-2"><button class="btn btn-primary btn-sm w-100">Incluir</button></div>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>

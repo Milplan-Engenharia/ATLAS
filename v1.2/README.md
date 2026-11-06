@@ -558,8 +558,14 @@ planilha de `Documentação/Faturamento Lattine/gerar_rateio_lattine.py`. Regras
   "PEDIDOS MILPLAN - <MÊS>_<AA>.xlsx": blocos "Nome da assinatura" e seção de cada um (anual,
   mensal, adições, consumo); competência pelo nome do arquivo. Nome da licença no pedido ->
   SKU, tipo e grupo pelo **Mapa de licenças** (`lattine_sku_map`, editável na tela).
-- **Cálculo** — licenças: valor do grupo no pedido ÷ licenças atribuídas no snapshot (E3 e
-  Business Standard no Teams formam um grupo); e-mails fixos de Configurações > Licenças M365
+- **Aglomeração de custos** — botão na competência (`lattine_cost_merges`): a filial destino
+  absorve o custo da filial origem naquele mês (sem cadeia; M.001, M.002 e M.018 não são origem).
+- **Exportar** — Planilha Detalhada (.xlsx, com a aba "Rateio total por filial") ou PDF Faturamento
+  (rateio por filial e histórico do ano; `HISTORICO` em `sami/faturamento.py` guarda jan–out/2026, os
+  demais meses vêm dos faturamentos fechados).
+- **Cálculo** — licenças: valor do grupo no pedido ÷ licenças contratadas no tenant na data do
+  snapshot (`prepaidUnits`; nunca menos que as atribuídas), e as contratadas sem conta vão para a
+  sede (E3 e Business Standard no Teams formam um grupo); e-mails fixos de Configurações > Licenças M365
   (`m365_fixed_accounts`) mandam primeiro; depois o código da filial no e-mail (contas de setor
   `suprimentos.m446@` → M.446, contas `mob0447@` → M.447); senão paga a última filial do e-mail no Protheus (sem
   demissão, admissão mais recente; só demitidos: a da demissão mais recente — a sede não fica com

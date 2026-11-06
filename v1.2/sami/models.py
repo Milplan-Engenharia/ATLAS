@@ -1516,6 +1516,7 @@ class LattineBilling(db.Model):
     snapshot = db.relationship("M365Snapshot")
     items = db.relationship("LattineBillingItem", order_by="LattineBillingItem.linha",
                             cascade="all, delete-orphan", back_populates="billing")
+    merges = db.relationship("LattineCostMerge", order_by="LattineCostMerge.origem", cascade="all, delete-orphan")
 
     @property
     def status_label(self) -> str:
@@ -1524,6 +1525,20 @@ class LattineBilling(db.Model):
     @property
     def is_closed(self) -> bool:
         return self.status == self.STATUS_CLOSED
+
+
+class LattineCostMerge(db.Model):
+    """Aglomeração de custos de uma competência: a filial destino absorve o custo da filial origem."""
+
+    __tablename__ = "lattine_cost_merges"
+    __table_args__ = (db.UniqueConstraint("billing_id", "origem"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("lattine_billings.id"), nullable=False, index=True)
+    origem = db.Column(db.String(10), nullable=False)  # M.430
+    destino = db.Column(db.String(10), nullable=False)  # M.002
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
 
 
 class LattineBillingItem(db.Model):

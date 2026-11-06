@@ -14,16 +14,17 @@ retenção de Configurações > Microsoft — máximo de 180 dias)
 
 Licenças
 1. Valor de cada grupo = soma das linhas do pedido (anual, mensal e adições proporcionais);
-   valor unitário = valor ÷ licenças do grupo atribuídas às contas no snapshot. Cada grupo fecha
-   exatamente no valor do pedido.
+   valor unitário = valor ÷ licenças do grupo contratadas no tenant na data do snapshot (prepaidUnits;
+   nunca menos que as atribuídas). Contratadas sem conta: sede. Cada grupo fecha no valor do pedido.
 2. Licenças do mesmo grupo (E3 no Teams + Business Standard no Teams) dividem o valor entre todas
-   as contas que têm uma delas.
+   as licenças contratadas de uma ou de outra.
 3. Filial que paga = e-mail fixo (Configurações > Licenças M365); senão, código da filial no
    e-mail (setor.m446@, mob0447@); senão, a
    última filial do Protheus cujo EMAIL é o mail ou o UPN da conta: o registro
    com DEMISSA em branco (vários: admissão mais recente); só demitidos, o da DEMISSA mais recente.
    Não encontrado ou sem centro de custo: sede. M.001 e M.018 somam no total da sede.
-4. Grupo do pedido sem nenhuma conta (licenças sobrando): sede.
+   Aglomeração de custos da competência: a filial destino absorve o custo da filial origem.
+4. Licenças contratadas sem conta (ou grupo do pedido sem nenhuma conta): sede.
 
 Armazenamento (OFFICE 365 EXTRA FILE STORAGE)
 5. Só sites de obra (código M.xxx e "obra" no nome ou na URL). Preço por GB = custo ÷ GB ocupados
@@ -42,6 +43,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 from sami.extensions import db
 from sami.models import (
@@ -59,8 +61,18 @@ from sami.models import (
 from sami.security import decrypt_secret
 from sami.sharepoint_client import SharePointClient, SharePointError
 
+LOGO_PATH = str(Path(__file__).parent / "static" / "adminlte" / "img" / "milplan-logo.png")
+
 SEDE = "M.002"
 SEDE_GROUP = ("M.001", "M.018")  # somadas à sede no rateio
+
+# Total pago por mês antes do SAMI fechar os faturamentos (gráfico do PDF). Daqui em diante os
+# valores saem dos faturamentos fechados no SAMI.
+HISTORICO = {
+    "2026-01": 124525.79, "2026-02": 84936.89, "2026-03": 127752.01, "2026-04": 122088.62,
+    "2026-05": 132611.10, "2026-06": 133228.44, "2026-07": 129069.07, "2026-08": 129916.57,
+    "2026-09": 134423.40, "2026-10": 145844.16,
+}
 
 # Regras do rateio em texto: janela "Regras do faturamento" e aba Resumo da planilha. Mudou a regra
 # no código, mude aqui também.
@@ -68,11 +80,12 @@ RULES = (
     ("Licenças", (
         "Valor de cada grupo de licenças = soma das linhas do pedido da Lattine (anual, mensal e adições "
         "proporcionais). O consumo do Azure fica fora do rateio.",
-        "Valor unitário = valor do grupo ÷ licenças do grupo atribuídas às contas no snapshot, para que cada "
-        "grupo feche exatamente no valor do pedido.",
-        "E3 no Teams e Business Standard no Teams formam um grupo (dividem o valor entre todas as contas que "
-        "têm uma delas). Os grupos ficam no Mapa de licenças.",
-        "Licenças do pedido que não estão atribuídas a nenhuma conta: sede (M.002).",
+        "Valor unitário = valor do grupo ÷ licenças do grupo contratadas no tenant na data do snapshot "
+        "(se houver mais atribuídas que contratadas, divide pelas atribuídas).",
+        "E3 no Teams e Business Standard no Teams formam um grupo (dividem o valor entre todas as licenças "
+        "contratadas de um ou de outro). Os grupos ficam no Mapa de licenças.",
+        "Licenças contratadas que não estão atribuídas a nenhuma conta: sede (M.002). Assim cada grupo fecha "
+        "exatamente no valor do pedido.",
     )),
     ("Quem paga cada conta (nesta ordem)", (
         "E-mails fixos de Configurações > Licenças M365: pagam sempre o centro de custo informado lá (ex.: "
@@ -85,6 +98,8 @@ RULES = (
         "das obras.",
         "E-mail que não está no Protheus ou registro sem centro de custo: sede (M.002).",
         "M.001 e M.018 somam no total da sede (M.002).",
+        "Aglomeração de custos (botão na competência): a filial destino absorve todo o custo da filial origem "
+        "naquele mês. A conta continua mostrando a filial dela.",
     )),
     ("Armazenamento (Office 365 Extra File Storage)", (
         "Só os sites de obra (código M.xxx e \"obra\" no nome ou no endereço) pagam.",
@@ -681,13 +696,25 @@ class Group:
     compradas: int | None = None
 
     @property
+    def divisor(self) -> int:
+        """Licenças contratadas no snapshot (nunca menos que as atribuídas, para não passar do pedido)."""
+        return max(self.compradas or 0, self.atribuidas)
+
+    @property
     def unitario(self) -> float:
-        return self.valor / self.atribuidas if self.atribuidas else 0.0
+        return self.valor / self.divisor if self.divisor else 0.0
+
+    @property
+    def nao_atribuidas(self) -> int:
+        return self.divisor - self.atribuidas
 
     @property
     def sobrando(self) -> float:
-        """Valor sem nenhuma conta para pagar (vai para a sede)."""
-        return self.valor if not self.atribuidas else 0.0
+        """Valor das licenças contratadas sem conta (vai para a sede)."""
+        if not self.atribuidas:
+            return self.valor
+        rest = self.valor - self.unitario * self.atribuidas
+        return rest if abs(rest) >= 0.005 else 0.0
 
 
 @dataclass
@@ -697,6 +724,7 @@ class Branch:
     licencas: float = 0.0
     por_grupo: dict = field(default_factory=lambda: defaultdict(float))
     sobrando: float = 0.0
+    absorvidas: set = field(default_factory=set)  # filiais aglomeradas nesta
     sites: int = 0
     gb: float = 0.0
     armazenamento_calc: float = 0.0
@@ -714,6 +742,11 @@ class Branch:
     @property
     def total(self) -> float:
         return round(self.calculado + self.ajuste, 2)
+
+    @property
+    def licencas_total(self) -> float:
+        """Licenças da filial com as sem conta e os centavos da sede: licenças + armazenamento = total."""
+        return round(self.total - self.armazenamento, 2)
 
 
 @dataclass
@@ -805,10 +838,17 @@ def calculate(billing: LattineBilling) -> Result:
 
     branches: dict[str, Branch] = {SEDE: Branch(SEDE)}
 
+    merges = {m.origem: m.destino for m in billing.merges}
+
     def branch(code: str) -> Branch:
-        # M.001 e M.018 entram no total da sede (a conta continua mostrando a filial dela).
-        code = SEDE if code in SEDE_GROUP else code
-        return branches.setdefault(code, Branch(code))
+        # Aglomeração da competência; M.001 e M.018 entram no total da sede. A conta continua
+        # mostrando a filial dela.
+        paying = merges.get(code, code)
+        paying = SEDE if paying in SEDE_GROUP else paying
+        b = branches.setdefault(paying, Branch(paying))
+        if code in merges:
+            b.absorvidas.add(code)
+        return b
 
     # Licenças por conta
     for s in M365SnapshotSku.query.filter_by(snapshot_id=snap.id).all():
@@ -854,7 +894,11 @@ def calculate(billing: LattineBilling) -> Result:
     for g in result.groups:
         if g.sobrando:
             branches[SEDE].sobrando += g.sobrando
-            result.warnings.append(f"{g.key}: R$ {g.valor:,.2f} no pedido sem nenhuma conta com a licença — vai para a sede.")
+            if g.atribuidas:
+                result.warnings.append(f"{g.key}: {g.nao_atribuidas} licença(s) contratada(s) sem conta "
+                                       f"(R$ {g.sobrando:,.2f}) — vai para a sede.")
+            else:
+                result.warnings.append(f"{g.key}: R$ {g.valor:,.2f} no pedido sem nenhuma conta com a licença — vai para a sede.")
     free = [g.key for g in result.groups if g.atribuidas and not g.valor]
     if free:
         result.warnings.append(f"Licenças atribuídas que não estão no pedido (cobradas R$ 0,00): {', '.join(free)}.")
@@ -890,6 +934,10 @@ def calculate(billing: LattineBilling) -> Result:
             b.armazenamento_calc += r["valor_calc"]
             b.armazenamento_ajuste += r["ajuste"]
 
+    merged = set().union(*(b.absorvidas for b in branches.values()))
+    for origem in sorted(set(merges) - merged):
+        result.warnings.append(f"Aglomeração: {origem} não tem custo nesta competência.")
+
     # Total por filial: centavos para a sede
     branches[SEDE].ajuste = round(result.total_sem_consumo - sum(b.calculado for b in branches.values()), 2)
     result.branches = sorted(branches.values(), key=lambda b: b.filial)
@@ -911,6 +959,7 @@ def export_xlsx(result: Result) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.properties import PageSetupProperties
 
     font, bold = Font(name="Arial", size=10), Font(name="Arial", size=10, bold=True)
     head_font = Font(name="Arial", size=10, bold=True, color="FFFFFF")
@@ -991,14 +1040,18 @@ def export_xlsx(result: Result) -> bytes:
         r += 1
         ws.cell(r, 1, text).font = Font(name="Arial", size=10, color="C00000")
 
-    # Rateio total
-    sheet("Rateio total",
-          ["Filial", "Contas", "Licenças (R$)", "Licenças sem conta (R$)", "Armazenamento (R$)",
-           "Ajuste de centavos (R$)", "Total (R$)"],
-          [12, 10, 16, 18, 18, 16, 16],
-          [[b.filial, len(b.contas), round(b.licencas, 2), round(b.sobrando, 2), b.armazenamento, b.ajuste, b.total]
-           for b in result.branches],
-          [None, int_fmt, money, money, money, money, money], total_cols=(2, 3, 4, 5, 6, 7))
+    # Rateio total por filial (a mesma tabela da tela e do PDF), em uma página na impressão
+    ws = sheet("Rateio total por filial",
+               ["Filial", "Contas", "Licenças (R$)", "Armazenamento (R$)", "Total GB SharePoint", "Total (R$)"],
+               [24, 10, 18, 18, 16, 18],
+               [[b.filial, len(b.contas), b.licencas_total, b.armazenamento, round(b.gb, 2), b.total]
+                for b in result.branches],
+               [None, int_fmt, money, money, gb_fmt, money], total_cols=(2, 3, 4, 5, 6))
+    for row in ws.iter_rows():
+        for cell in row:
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    ws.page_setup.fitToWidth = ws.page_setup.fitToHeight = 1
 
     # Rateio de licenças por filial (colunas por grupo)
     keys = [g.key for g in result.groups if g.valor]
@@ -1011,12 +1064,12 @@ def export_xlsx(result: Result) -> bytes:
           [None, int_fmt] + [money] * len(keys) + [money, money], total_cols=tuple(range(2, len(keys) + 5)))
 
     sheet("Valor por licença",
-          ["Licença (grupo)", "SKUs", "Qtde no pedido", "Valor no pedido (R$)", "Atribuídas no snapshot",
-           "Valor unitário (R$)", "Sem conta — sede (R$)"],
-          [30, 60, 14, 18, 16, 16, 18],
-          [[g.key, ", ".join(g.skus), g.qtde_pedido, round(g.valor, 2), g.atribuidas, g.unitario, round(g.sobrando, 2)]
-           for g in result.groups],
-          [None, None, int_fmt, money, int_fmt, money4, money], total_cols=(3, 4, 5, 7))
+          ["Licença (grupo)", "SKUs", "Qtde no pedido", "Valor no pedido (R$)", "Contratadas no snapshot",
+           "Atribuídas no snapshot", "Valor unitário (R$)", "Sem conta — sede (R$)"],
+          [30, 60, 14, 18, 16, 16, 16, 18],
+          [[g.key, ", ".join(g.skus), g.qtde_pedido, round(g.valor, 2), g.divisor, g.atribuidas, g.unitario,
+            round(g.sobrando, 2)] for g in result.groups],
+          [None, None, int_fmt, money, int_fmt, int_fmt, money4, money], total_cols=(3, 4, 5, 6, 8))
 
     # Armazenamento por obra
     obras = [b for b in result.branches if b.sites]
@@ -1046,6 +1099,111 @@ def export_xlsx(result: Result) -> bytes:
 
     buffer = io.BytesIO()
     wb.save(buffer)
+    return buffer.getvalue()
+
+
+def payment_history(result: Result) -> dict[str, float]:
+    """Total pago por mês no ano da competência, até ela: HISTORICO, senão o faturamento fechado no SAMI."""
+    competencia = result.billing.competencia
+    year = competencia[:4]
+    paid = {k: v for k, v in HISTORICO.items() if k[:4] == year}
+    mapping = map_by_name()
+    closed = LattineBilling.query.filter(LattineBilling.competencia.like(f"{year}-%"),
+                                         LattineBilling.status == LattineBilling.STATUS_CLOSED).all()
+    for b in closed:
+        if b.competencia not in paid:
+            paid[b.competencia] = round(sum(
+                float(i.valor or 0) for i in b.items
+                if getattr(mapping.get(_plain(i.nome)), "tipo", None) != LattineSkuMap.TIPO_CONSUMO), 2)
+    paid.setdefault(competencia, result.total_sem_consumo)
+    return {k: paid[k] for k in sorted(paid) if k <= competencia}
+
+
+def _history_chart(history: dict[str, float], competencia: str, width: float):
+    """Barras do ano (uma por mês): a competência do PDF em destaque, os outros meses em tom claro."""
+    from reportlab.graphics.shapes import Drawing, Line, Rect, String
+    from reportlab.lib.colors import HexColor
+
+    height, base, top = 190, 18, 22
+    ink, muted = HexColor("#333333"), HexColor("#6B6B6B")
+    chart = Drawing(width, height)
+    chart.add(String(0, height - 12, f"Histórico de pagamentos {competencia[:4]}", fontName="Helvetica-Bold",
+                     fontSize=11, fillColor=ink))
+    slot = width / 12
+    peak = max(history.values(), default=0) or 1
+    usable = height - base - top - 12
+    for month in range(12):
+        x = month * slot
+        chart.add(String(x + slot / 2, 4, MESES[month][:3].capitalize(), fontName="Helvetica", fontSize=8,
+                         fillColor=muted, textAnchor="middle"))
+        key = f"{competencia[:4]}-{month + 1:02d}"
+        if key not in history:
+            continue
+        bar = usable * history[key] / peak
+        chart.add(Rect(x + 5, base, slot - 10, bar, strokeColor=None,
+                       fillColor=HexColor("#1F4E78" if key == competencia else "#9DB8D2")))
+        chart.add(String(x + slot / 2, base + bar + 4, money(history[key]).replace("R$ ", ""),
+                         fontName="Helvetica-Bold" if key == competencia else "Helvetica", fontSize=7,
+                         fillColor=ink, textAnchor="middle"))
+    chart.add(Line(0, base, width, base, strokeColor=HexColor("#BFBFBF"), strokeWidth=0.75))
+    return chart
+
+
+def export_pdf(result: Result) -> bytes:
+    """PDF do faturamento: logotipo, rateio total por filial e histórico de pagamentos do ano."""
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    billing = result.billing
+    month = int(billing.competencia[5:])
+    competencia = f"{MESES[month - 1][:3].capitalize()}/{billing.competencia[:4]}"
+    margin = 15 * mm
+    width = A4[0] - 2 * margin - 12  # o Frame do reportlab tem 6 pt de padding de cada lado
+    navy, line, light = colors.HexColor("#1F4E78"), colors.HexColor("#BFBFBF"), colors.HexColor("#F2F2F2")
+
+    title = ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=16, leading=20, alignment=TA_CENTER)
+    side = ParagraphStyle("side", fontName="Helvetica-Bold", fontSize=9, leading=12, alignment=TA_RIGHT)
+    status = "" if billing.is_closed else f"<br/><font color='#C00000'>{billing.status_label}</font>"
+    logo = Image(LOGO_PATH, width=23 * mm, height=23 * mm * 96 / 123, mask="auto")
+    header = Table([[logo, Paragraph("Rateio licenças Microsoft", title),
+                     Paragraph(f"Competência: {competencia}{status}", side)]],
+                   colWidths=[30 * mm, width - 75 * mm, 45 * mm])
+    header.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BOX", (0, 0), (-1, -1), 1, navy)]))
+
+    def gb(value):
+        return money(value).replace("R$ ", "") if value else "—"
+
+    rows = [["Filial", "Contas", "Licenças", "Armazenamento", "Total GB SharePoint", "Total"]]
+    rows += [[b.filial, len(b.contas), money(b.licencas_total), money(b.armazenamento) if b.sites else "—", gb(b.gb),
+              money(b.total)] for b in result.branches]
+    rows.append(["Total", sum(len(b.contas) for b in result.branches),
+                 money(sum(b.licencas_total for b in result.branches)),
+                 money(sum(b.armazenamento for b in result.branches)),
+                 gb(sum(b.gb for b in result.branches)), money(result.total_rateado)])
+    table = Table(rows, colWidths=[w * width for w in (0.20, 0.09, 0.17, 0.17, 0.21, 0.16)], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("FONT", (0, 0), (-1, -1), "Helvetica", 8.5),
+        ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 8.5),
+        ("FONT", (0, -1), (-1, -1), "Helvetica-Bold", 8.5),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("BACKGROUND", (0, 0), (-1, 0), navy),
+        ("BACKGROUND", (0, -1), (-1, -1), light),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("GRID", (0, 0), (-1, -1), 0.5, line),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=margin,
+                            bottomMargin=margin, title=f"Rateio licenças Microsoft {competencia}", author="SAMI")
+    doc.build([header, Spacer(1, 6 * mm), table, Spacer(1, 8 * mm),
+               KeepTogether(_history_chart(payment_history(result), billing.competencia, width))])
     return buffer.getvalue()
 
 

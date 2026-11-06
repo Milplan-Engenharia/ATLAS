@@ -16,7 +16,7 @@ from sami import faturamento as fat
 from sami import m365
 from sami.auth import require_permission
 from sami.extensions import db
-from sami.models import LattineBilling, LattineBillingItem, LattineSkuMap, M365Snapshot
+from sami.models import LattineBilling, LattineBillingItem, LattineCostMerge, LattineSkuMap, M365Snapshot
 
 bp = Blueprint("faturamento", __name__, url_prefix="/microsoft/faturamento")
 # Só administradores e quem tem a permissão "Faturamento" no cadastro de usuários.
@@ -189,8 +189,6 @@ def detalhe(competencia):
         secao_labels=LattineBillingItem.SECAO_LABELS,
         tipo_labels=LattineSkuMap.TIPO_LABELS,
         sede=fat.SEDE,
-        graph_ready=m365.is_ready(),
-        protheus_ready=fat.protheus_view_ready(),
         rules=fat.RULES,
     )
 
@@ -226,6 +224,60 @@ def parametros(competencia):
     billing.updated_at, billing.updated_by = datetime.utcnow(), current_user.username
     db.session.commit()
     flash("Parâmetros gravados.", "success")
+    return redirect(url_for("faturamento.detalhe", competencia=competencia))
+
+
+def _filial(text: str | None) -> str | None:
+    """M.430, m430 ou 430 -> M.430."""
+    digits = re.sub(r"\D", "", text or "")
+    return f"M.{int(digits):03d}" if digits and int(digits) <= 999 else None
+
+
+@bp.route("/<competencia>/aglomeracoes", methods=["POST"])
+@login_required
+def aglomerar(competencia):
+    """A filial destino absorve o custo da filial origem nesta competência."""
+    billing = _billing_or_404(competencia)
+    blocked = _open_or_redirect(billing)
+    if blocked:
+        return blocked
+    target = redirect(url_for("faturamento.detalhe", competencia=competencia))
+    origem, destino = _filial(request.form.get("origem")), _filial(request.form.get("destino"))
+    if not origem or not destino:
+        flash("Informe as duas filiais (ex.: M.430 e M.002).", "danger")
+        return target
+    destino = fat.SEDE if destino in fat.SEDE_GROUP else destino
+    others = [m for m in billing.merges if m.origem != origem]
+    if origem == destino:
+        flash("A filial não pode absorver a si mesma.", "danger")
+    elif origem == fat.SEDE or origem in fat.SEDE_GROUP:
+        flash(f"{origem} já soma na sede e não pode ser absorvida por outra filial.", "danger")
+    elif any(m.origem == destino or m.destino == origem for m in others):
+        flash("Sem aglomeração em cadeia: uma filial absorvida não pode absorver outra.", "danger")
+    else:
+        row = next((m for m in billing.merges if m.origem == origem), None)
+        if row:
+            row.destino = destino
+        else:
+            db.session.add(LattineCostMerge(billing_id=billing.id, origem=origem, destino=destino,
+                                            created_by=current_user.username))
+        db.session.commit()
+        flash(f"{destino} absorve o custo de {origem} em {fat.competencia_label(competencia)}.", "success")
+    return target
+
+
+@bp.route("/<competencia>/aglomeracoes/<int:merge_id>/excluir", methods=["POST"])
+@login_required
+def aglomeracao_excluir(competencia, merge_id):
+    billing = _billing_or_404(competencia)
+    blocked = _open_or_redirect(billing)
+    if blocked:
+        return blocked
+    row = next((m for m in billing.merges if m.id == merge_id), None) or abort(404)
+    origem = row.origem
+    db.session.delete(row)
+    db.session.commit()
+    flash(f"Aglomeração de {origem} removida.", "success")
     return redirect(url_for("faturamento.detalhe", competencia=competencia))
 
 
@@ -268,16 +320,24 @@ def excluir(competencia):
     return redirect(url_for("faturamento.index"))
 
 
-@bp.route("/<competencia>/rateio.xlsx")
-@login_required
-def exportar(competencia):
+def _export(competencia: str, render, mimetype: str, extension: str):
     billing = _billing_or_404(competencia)
     result = fat.calculate(billing)
     if result.snapshot is None or not billing.items:
         flash("Importe o pedido e escolha o snapshot antes de exportar.", "warning")
         return redirect(url_for("faturamento.detalhe", competencia=competencia))
-    return Response(
-        fat.export_xlsx(result),
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=Rateio_Lattine_{competencia}.xlsx"},
-    )
+    return Response(render(result), mimetype=mimetype,
+                    headers={"Content-Disposition": f"attachment; filename=Rateio_Lattine_{competencia}.{extension}"})
+
+
+@bp.route("/<competencia>/rateio.xlsx")
+@login_required
+def exportar(competencia):
+    return _export(competencia, fat.export_xlsx,
+                   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx")
+
+
+@bp.route("/<competencia>/rateio.pdf")
+@login_required
+def exportar_pdf(competencia):
+    return _export(competencia, fat.export_pdf, "application/pdf", "pdf")

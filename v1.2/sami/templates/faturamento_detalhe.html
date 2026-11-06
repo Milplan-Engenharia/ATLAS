@@ -12,11 +12,23 @@
 {% block page_actions %}
 <div class="d-flex flex-wrap gap-2">
     {% if result.snapshot and billing.items %}
-    <a href="{{ url_for('faturamento.exportar', competencia=billing.competencia) }}" class="btn btn-export btn-sm"
-       title="Rateio total, de licenças por filial e de armazenamento por obra, com os detalhes">
-        <i class="bi bi-file-earmark-excel me-1"></i>Exportar planilha
-    </a>
+    <div class="dropdown">
+        <button type="button" class="btn btn-export btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+            <i class="bi bi-download me-1"></i>Exportar
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="{{ url_for('faturamento.exportar', competencia=billing.competencia) }}"
+                   title="Rateio total, de licenças por filial e de armazenamento por obra, com os detalhes">
+                <i class="bi bi-file-earmark-excel me-1"></i>Planilha Detalhada</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('faturamento.exportar_pdf', competencia=billing.competencia) }}"
+                   title="Rateio total por filial e histórico de pagamentos do ano">
+                <i class="bi bi-file-earmark-pdf me-1"></i>PDF Faturamento</a></li>
+        </ul>
+    </div>
     {% endif %}
+    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#aglomerar-modal">
+        <i class="bi bi-union me-1"></i>Aglomerar custos{% if billing.merges %} <span class="badge text-bg-secondary">{{ billing.merges|length }}</span>{% endif %}
+    </button>
     {% if billing.is_closed %}
     <form method="post" action="{{ url_for('faturamento.reabrir', competencia=billing.competencia) }}">
         <button class="btn btn-outline-secondary btn-sm"><i class="bi bi-unlock me-1"></i>Reabrir</button>
@@ -26,9 +38,6 @@
           onsubmit="return confirm('Fechar o faturamento de {{ label }}? O pedido e o snapshot ficam travados.');">
         <button class="btn btn-success btn-sm" {{ 'disabled' if not result.ok }}><i class="bi bi-lock me-1"></i>Fechar faturamento</button>
     </form>
-    <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#snapshot-modal">
-        <i class="bi bi-camera me-1"></i>Novo snapshot
-    </button>
     <form method="post" action="{{ url_for('faturamento.excluir', competencia=billing.competencia) }}"
           onsubmit="return confirm('Excluir o faturamento de {{ label }}? O pedido importado é apagado; os snapshots continuam.');">
         <button class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
@@ -113,21 +122,19 @@
 <div class="card card-outline card-primary mb-3">
     <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-diagram-3 me-1"></i>Rateio total por filial</h3></div>
     <div class="card-body p-0 table-responsive">
-        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami table-center">
             <thead class="table-light">
                 <tr><th class="ps-3">Filial</th><th class="text-end">Contas</th><th class="text-end">Licenças</th>
-                    <th class="text-end" title="Licenças do pedido sem nenhuma conta com elas">Licenças sem conta</th>
-                    <th class="text-end">Armazenamento</th><th class="text-end">Ajuste de centavos</th><th class="text-end pe-3">Total</th></tr>
+                    <th class="text-end">Armazenamento</th><th class="text-end">Total GB SharePoint</th><th class="text-end pe-3">Total</th></tr>
             </thead>
             <tbody>
             {% for b in result.branches %}
                 <tr>
                     <td class="ps-3 fw-semibold">{{ b.filial }}{% if b.filial == sede %} <span class="badge text-bg-secondary">sede</span>{% endif %}</td>
                     <td class="text-end">{{ b.contas|length }}</td>
-                    <td class="text-end">{{ b.licencas|brl }}</td>
-                    <td class="text-end">{{ b.sobrando|brl if b.sobrando else '—' }}</td>
+                    <td class="text-end">{{ b.licencas_total|brl }}</td>
                     <td class="text-end">{{ b.armazenamento|brl if b.sites else '—' }}</td>
-                    <td class="text-end">{{ b.ajuste|brl if b.ajuste else '—' }}</td>
+                    <td class="text-end">{{ '{:,.2f}'.format(b.gb).replace(',', 'X').replace('.', ',').replace('X', '.') if b.sites else '—' }}</td>
                     <td class="text-end pe-3 fw-semibold">{{ b.total|brl }}</td>
                 </tr>
             {% endfor %}
@@ -135,10 +142,9 @@
             <tfoot class="table-light fw-semibold">
                 <tr><td class="ps-3">Total</td>
                     <td class="text-end">{{ result.branches|map(attribute='contas')|map('length')|sum }}</td>
-                    <td class="text-end">{{ result.branches|sum(attribute='licencas')|brl }}</td>
-                    <td class="text-end">{{ result.branches|sum(attribute='sobrando')|brl }}</td>
+                    <td class="text-end">{{ result.branches|sum(attribute='licencas_total')|brl }}</td>
                     <td class="text-end">{{ result.branches|sum(attribute='armazenamento')|brl }}</td>
-                    <td class="text-end">{{ result.branches|sum(attribute='ajuste')|brl }}</td>
+                    <td class="text-end">{{ '{:,.2f}'.format(result.branches|sum(attribute='gb')).replace(',', 'X').replace('.', ',').replace('X', '.') }}</td>
                     <td class="text-end pe-3">{{ result.total_rateado|brl }}</td></tr>
             </tfoot>
         </table>
@@ -152,10 +158,10 @@
         <div class="card card-outline card-secondary mb-3 h-100">
             <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-key me-1"></i>Valor por licença</h3></div>
             <div class="card-body p-0 table-responsive">
-                <table class="table table-hover table-sm align-middle mb-0 table-sami">
+                <table class="table table-hover table-sm align-middle mb-0 table-sami table-center">
                     <thead class="table-light">
                         <tr><th class="ps-3">Licença (grupo)</th><th class="text-end">No pedido</th><th class="text-end">Valor no pedido</th>
-                            <th class="text-end">Atribuídas</th><th class="text-end pe-3">Valor unitário</th></tr>
+                            <th class="text-end">Contratadas</th><th class="text-end">Atribuídas</th><th class="text-end pe-3">Valor unitário</th></tr>
                     </thead>
                     <tbody>
                     {% for g in result.groups if g.valor %}
@@ -163,13 +169,14 @@
                             <td class="ps-3">{{ g.key }}{% if g.skus|length > 1 %}<div class="small text-secondary">{{ g.skus|join(' + ') }}</div>{% endif %}</td>
                             <td class="text-end">{{ '%d'|format(g.qtde_pedido) }}</td>
                             <td class="text-end">{{ g.valor|brl }}</td>
-                            <td class="text-end">{{ g.atribuidas }}{% if g.sobrando %} <span class="badge text-bg-warning">sede</span>{% endif %}</td>
+                            <td class="text-end">{{ g.divisor }}</td>
+                            <td class="text-end">{{ g.atribuidas }}{% if g.sobrando %} <span class="badge text-bg-warning" title="Contratadas sem conta: {{ g.sobrando|brl }} para a sede">sede</span>{% endif %}</td>
                             <td class="text-end pe-3">R$ {{ '{:.4f}'.format(g.unitario).replace('.', ',') }}</td>
                         </tr>
                     {% endfor %}
                     </tbody>
                 </table>
-                <p class="small text-secondary px-3 py-2 mb-0">Valor unitário = valor no pedido (anual, mensal e adições) ÷ licenças atribuídas no snapshot.</p>
+                <p class="small text-secondary px-3 py-2 mb-0">Valor unitário = valor no pedido (anual, mensal e adições) ÷ licenças contratadas no tenant na data do snapshot. Contratadas sem conta: sede.</p>
             </div>
         </div>
     </div>
@@ -178,7 +185,7 @@
         <div class="card card-outline card-secondary mb-3 h-100">
             <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-hdd-stack me-1"></i>Armazenamento por obra</h3></div>
             <div class="card-body p-0 table-responsive">
-                <table class="table table-hover table-sm align-middle mb-0 table-sami">
+                <table class="table table-hover table-sm align-middle mb-0 table-sami table-center">
                     <thead class="table-light">
                         <tr><th class="ps-3">Obra</th><th class="text-end">Sites</th><th class="text-end">GB</th><th class="text-end pe-3">Valor</th></tr>
                     </thead>
@@ -210,7 +217,7 @@
             <i data-lte-icon="expand" class="bi bi-plus-lg"></i><i data-lte-icon="collapse" class="bi bi-dash-lg"></i></button></div>
     </div>
     <div class="card-body p-0 table-responsive">
-        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami table-center">
             <thead class="table-light">
                 <tr><th class="ps-3">Linha</th><th>Seção</th><th>Licença no pedido</th><th>Contrato</th><th class="text-end">Qtde</th>
                     <th class="text-end">Valor</th><th>Tipo</th><th class="pe-3">Grupo</th></tr>
@@ -245,7 +252,7 @@
         <p class="small px-3 pt-3 mb-2">Contas por regra:
             {% for rule, n in result.rules.items() %}<span class="badge text-bg-light border me-1">{{ rule }}: {{ n }}</span>{% endfor %}</p>
         <div class="table-scroll" style="max-height: 60vh;">
-        <table class="table table-hover table-sm align-middle mb-0 table-sami">
+        <table class="table table-hover table-sm align-middle mb-0 table-sami table-center">
             <thead class="table-light">
                 <tr><th class="ps-3">Conta</th><th>Licenças</th><th>Matrícula</th><th title="Filial do registro da conta na VIEW_BI_TI_SRA (snapshot)">Filial no Protheus</th><th>Filial que paga</th><th>Regra</th><th class="text-end pe-3">Valor</th></tr>
             </thead>
@@ -270,6 +277,6 @@
 </div>
 {% endif %}
 
-{% include "_faturamento_snapshot.html" %}
+{% include "_faturamento_aglomerar.html" %}
 {% include "_faturamento_regras.html" %}
 {% endblock %}
