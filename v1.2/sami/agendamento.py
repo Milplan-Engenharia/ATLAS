@@ -259,6 +259,15 @@ SOURCES: dict[str, Source] = {
             "Configurações > Microsoft (os usados por um faturamento ficam).",
         ),
         Source(
+            "colaboradores",
+            "Novos colaboradores (Protheus)",
+            "SAMI - E-mails",
+            15,
+            {"enabled": False, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 60},
+            help="De quanto em quanto tempo o SAMI procura admissões novas na view de colaboradores do Protheus. "
+            "A primeira leitura só guarda quem já existe, sem enviar e-mail.",
+        ),
+        Source(
             "despachos",
             "Mapas de movimentação (Envio à Obra)",
             "SAMI - Despachos notebooks",

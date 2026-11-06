@@ -1156,7 +1156,9 @@ def export_pdf(result: Result) -> bytes:
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
-    from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import Image, KeepTogether, Paragraph, Spacer, Table, TableStyle
+
+    from sami.pdf import SamiDocTemplate
 
     billing = result.billing
     month = int(billing.competencia[5:])
@@ -1200,7 +1202,7 @@ def export_pdf(result: Result) -> bytes:
     ]))
 
     buffer = io.BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=margin,
+    doc = SamiDocTemplate(buffer, pagesize=A4, leftMargin=margin, rightMargin=margin, topMargin=margin,
                             bottomMargin=margin, title=f"Rateio licenças Microsoft {competencia}", author="SAMI")
     doc.build([header, Spacer(1, 6 * mm), table, Spacer(1, 8 * mm),
                KeepTogether(_history_chart(payment_history(result), billing.competencia, width))])

@@ -152,7 +152,7 @@ def _source_schedule_items() -> dict:
 # Aba de Configurações > Conexões de cada fonte (âncora do redirect depois de salvar).
 SOURCE_TABS = {"absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
                "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint",
-               "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos",
+               "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos", "colaboradores": "#agenda-colaboradores",
                "m365": "#agenda-m365", "snapshot": "#agenda-snapshot"}
 
 

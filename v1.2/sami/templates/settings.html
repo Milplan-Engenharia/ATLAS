@@ -35,6 +35,7 @@
                     <div class="settings-menu-group"><i class="bi bi-sliders"></i>Geral</div>
                     {{ menu_item('tab-notificacoes', 'bi-bell', 'Notificações', active=True) }}
                     {{ menu_item('tab-email', 'bi-envelope-at', 'Contas de E-mail', email_accounts|length) }}
+                    {{ menu_item('tab-contatos', 'bi-person-lines-fill', 'Contatos das Filiais') }}
                     <div class="settings-menu-group"><i class="bi bi-plug"></i>Conexões</div>
                     {{ menu_item('tab-absolute', 'bi-shield-lock', 'Absolute') }}
                     {{ menu_item('tab-emc', 'bi-file-earmark-text', 'EMC') }}
@@ -673,6 +674,12 @@
         {% with part = 'widget' %}{% include "_settings_m365.html" %}{% endwith %}
     </div>
 
+    {# ---------------- Contatos das filiais (cadastro único dos alertas) ---------------- #}
+    <div class="tab-pane fade" id="tab-contatos" role="tabpanel">
+        {{ pane_title('Geral', 'Contatos das Filiais') }}
+        {% include "_settings_contatos.html" %}
+    </div>
+
     {# ---------------- Notificações (e-mails automáticos) ---------------- #}
     <div class="tab-pane fade show active" id="tab-notificacoes" role="tabpanel">
         {{ pane_title('Geral', 'Notificações') }}
@@ -688,17 +695,22 @@
 // Volta para a mesma aba depois de salvar (só neste navegador).
 document.addEventListener("DOMContentLoaded", function () {
     var KEY = "sami.configAba";
+    var SUB_KEY = "sami.configSubAba";  // menu superior de Notificações
     try {
-        var saved = sessionStorage.getItem(KEY);
-        var btn = saved && document.querySelector('[data-bs-target="' + saved + '"]');
-        if (btn) bootstrap.Tab.getOrCreateInstance(btn).show();
+        [KEY, SUB_KEY].forEach(function (key) {
+            var saved = sessionStorage.getItem(key);
+            var btn = saved && document.querySelector('[data-bs-target="' + saved + '"]');
+            if (btn) bootstrap.Tab.getOrCreateInstance(btn).show();
+        });
     } catch (e) {}
     // Link com âncora (ex.: Módulo 6 -> #softwares): abre a aba que contém a seção.
     var anchor = window.location.hash && document.getElementById(window.location.hash.slice(1));
     var pane = anchor && anchor.closest(".tab-pane");
     if (pane) {
-        var paneBtn = document.querySelector('[data-bs-target="#' + pane.id + '"]');
-        if (paneBtn) bootstrap.Tab.getOrCreateInstance(paneBtn).show();
+        for (; pane; pane = pane.parentElement.closest(".tab-pane")) {  // aba dentro de aba
+            var paneBtn = document.querySelector('[data-bs-target="#' + pane.id + '"]');
+            if (paneBtn) bootstrap.Tab.getOrCreateInstance(paneBtn).show();
+        }
         setTimeout(function () { anchor.scrollIntoView(); }, 200);
     }
     // Pesquisa nas listas de softwares (blacklist/whitelist): filtra pelo nome da regra
@@ -818,7 +830,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     document.querySelectorAll('[data-bs-toggle="tab"]').forEach(function (btn) {
         btn.addEventListener("shown.bs.tab", function () {
-            try { sessionStorage.setItem(KEY, btn.dataset.bsTarget); } catch (e) {}
+            try { sessionStorage.setItem(btn.hasAttribute("data-sub-tab") ? SUB_KEY : KEY, btn.dataset.bsTarget); } catch (e) {}
         });
     });
 });

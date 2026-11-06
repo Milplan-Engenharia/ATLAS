@@ -1,0 +1,53 @@
+{# Configurações > Geral > Contatos das Filiais: quem recebe os alertas de cada filial/obra.
+   Cadastro único — todo e-mail enviado às obras usa notifications.branch_recipients. #}
+<p class="small text-secondary" id="contatos">
+    E-mails que recebem os alertas de cada filial/obra (TI da obra e responsáveis). Vale para todos os envios às filiais:
+    relatório de inconformidades, novos colaboradores e os que vierem a ser criados.
+</p>
+<div class="card card-primary card-outline">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-person-lines-fill me-1"></i>Contatos por filial/obra</h3></div>
+    <form method="post" action="{{ url_for('notificacoes.save_contacts') }}">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0" data-no-sort>
+                <thead class="table-light">
+                    <tr><th class="ps-3" style="width:1%">Filial/obra</th><th>E-mails <span class="fw-normal text-secondary small">(separados por ;)</span></th><th class="pe-3" style="width:1%"></th></tr>
+                </thead>
+                <tbody>
+                    {% for c in branch_contacts %}
+                    <tr>
+                        <td class="ps-3 fw-semibold text-nowrap">{{ c.filial }}</td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm" name="c{{ c.id }}_recipients" value="{{ c.recipients or '' }}"
+                                   placeholder="ti.obra@milplan.com.br; responsavel@milplan.com.br" aria-label="E-mails da filial {{ c.filial }}">
+                        </td>
+                        <td class="pe-3 text-end">
+                            {% if c.filial not in contact_fixed %}
+                                <button type="submit" form="del-contact-{{ c.id }}" class="btn btn-outline-danger btn-sm" title="Remover filial do cadastro"><i class="bi bi-trash"></i></button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="3" class="ps-3 text-secondary">Nenhuma filial cadastrada.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+        </div>
+        <div class="card-footer"><button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar contatos</button></div>
+    </form>
+    {% for c in branch_contacts if c.filial not in contact_fixed %}
+        <form method="post" action="{{ url_for('notificacoes.delete_contact', contact_id=c.id) }}" id="del-contact-{{ c.id }}"
+              onsubmit="return confirm('Remover esta filial do cadastro de contatos?');"></form>
+    {% endfor %}
+</div>
+<form method="post" action="{{ url_for('notificacoes.add_contact') }}" class="card card-outline card-secondary">
+    <div class="card-body">
+        <label for="contact_filial" class="form-label">Incluir filial que não está em EMC &gt; Filiais x contrato</label>
+        <div class="input-group" style="max-width: 24rem;">
+            <input type="text" class="form-control" id="contact_filial" name="filial" maxlength="10" placeholder="M.902 ou 0902" required>
+            <button type="submit" class="btn btn-outline-primary"><i class="bi bi-plus-lg me-1"></i>Incluir</button>
+        </div>
+        <div class="form-text">Para obras que têm admissões no Protheus, mas ainda não têm máquinas no contrato da EMC.</div>
+    </div>
+</form>

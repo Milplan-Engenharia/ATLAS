@@ -11,11 +11,16 @@ from flask_login import current_user, login_required
 
 from sami.agendamento import TIME_RE, next_occurrence, read_schedule_form, schedule_summary
 from sami.auth import require_admin
+from sami.colaboradores import MAX_AGE_DAYS, RETROACTIVE_MAX_DAYS, ColaboradoresError, pending_summary, send_retroactive
+from sami.colaboradores import get_config as get_newhire_config
+from sami.emc_lookup import branch_names
+from sami.faturamento import filial_fmt
 from sami.extensions import db
 from sami.inconformidades import DESCRIPTIONS, REPORT_MODULES, branch_report, collect, module_label
 from sami.mailer import EMAIL_RE, invalid_addresses, split_addresses
 from sami.models import (
     ApprovalNotificationRecipient,
+    BranchContact,
     EmailAccount,
     EmailLog,
     InconformityReportBranch,
@@ -27,6 +32,7 @@ from sami.notifications import (
     DEFAULT_BODY,
     DEFAULT_SUBJECT,
     PLACEHOLDERS,
+    branch_recipients,
     build_inconformity_email,
     get_approval_config,
     get_inconformity_config,
@@ -38,6 +44,7 @@ from sami.notifications import (
     send_license_alerts,
     send_test,
     sync_branches,
+    sync_contacts,
 )
 from sami.security import encrypt_secret
 from sami.unlock_requests import get_config as get_sharepoint_config
@@ -63,6 +70,7 @@ def settings_context() -> dict:
         b.id: branch_report(b.filial, b.module_list, collected).total if b.module_list else 0 for b in branches
     }
     accounts = EmailAccount.query.order_by(EmailAccount.name).all()
+    contacts = sync_contacts()
     return {
         "email_accounts": accounts,
         "active_email_accounts": [a for a in accounts if a.active],
@@ -79,8 +87,125 @@ def settings_context() -> dict:
         "approval_pending_count": len(pending_approvals()),
         "user_emails": [e for (e,) in db.session.query(User.email).filter(User.email.isnot(None), User.active.is_(True))],
         "email_logs": EmailLog.query.order_by(EmailLog.id.desc()).limit(25).all(),
+        "branch_contacts": contacts,
+        "contact_by_filial": {c.filial: c.recipients for c in contacts},
+        "contact_fixed": set(branch_names()),
+        "newhire_cfg": get_newhire_config(),
+        "newhire": pending_summary(),
+        "newhire_retro_max": RETROACTIVE_MAX_DAYS,
+        "newhire_max_age": MAX_AGE_DAYS,
         **_license_context(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Contatos das filiais (cadastro único dos alertas enviados às obras)
+# ---------------------------------------------------------------------------
+
+CONTACTS_TAB = "#contatos"
+
+
+@bp.route("/notificacoes/contatos", methods=["POST"])
+@login_required
+def save_contacts():
+    warnings = []
+    for contact in sync_contacts():
+        field = f"c{contact.id}_recipients"
+        if field not in request.form:
+            continue  # filial que entrou no cadastro depois de a tela ser aberta
+        addresses = split_addresses(request.form.get(field))
+        invalid = invalid_addresses(addresses)
+        if invalid:
+            warnings.append(f"{contact.filial}: endereço(s) inválido(s) ignorado(s): {', '.join(invalid)}")
+        recipients = "; ".join(a for a in addresses if a not in invalid) or None
+        if recipients != contact.recipients:
+            contact.recipients = recipients
+            contact.updated_at = datetime.utcnow()
+            contact.updated_by = current_user.username
+    db.session.commit()
+    flash("Contatos das filiais salvos.", "success")
+    for warning in warnings:
+        flash(warning, "warning")
+    return _settings(CONTACTS_TAB)
+
+
+@bp.route("/notificacoes/contatos/adicionar", methods=["POST"])
+@login_required
+def add_contact():
+    """Filial que não está no de-para da EMC (ex.: obra sem máquina, mas com admissões)."""
+    typed = request.form.get("filial", "").strip().upper()
+    digits = typed[2:] if typed.startswith("M.") else typed
+    if not digits.isdigit():
+        flash("Informe a filial como no SAMI (M.902) ou no Protheus (0902).", "danger")
+        return _settings(CONTACTS_TAB)
+    filial = filial_fmt(digits)
+    if BranchContact.query.filter_by(filial=filial).first():
+        flash(f"A filial {filial} já está no cadastro.", "info")
+        return _settings(CONTACTS_TAB)
+    db.session.add(BranchContact(filial=filial, updated_at=datetime.utcnow(), updated_by=current_user.username))
+    db.session.commit()
+    flash(f"Filial {filial} incluída. Informe os e-mails e salve.", "success")
+    return _settings(CONTACTS_TAB)
+
+
+@bp.route("/notificacoes/contatos/<int:contact_id>/excluir", methods=["POST"])
+@login_required
+def delete_contact(contact_id):
+    contact = db.session.get(BranchContact, contact_id)
+    if contact is None:
+        abort(404)
+    if contact.filial in branch_names():
+        flash(f"A filial {contact.filial} vem do de-para Filiais x contrato: para não receber alertas, deixe os e-mails em branco.", "warning")
+        return _settings(CONTACTS_TAB)
+    InconformityReportBranch.query.filter_by(filial=contact.filial).update({"recipients": None})
+    db.session.delete(contact)
+    db.session.commit()
+    flash(f"Filial {contact.filial} removida do cadastro de contatos.", "success")
+    return _settings(CONTACTS_TAB)
+
+
+# ---------------------------------------------------------------------------
+# Avisos: novos colaboradores admitidos
+# ---------------------------------------------------------------------------
+
+
+@bp.route("/notificacoes/colaboradores", methods=["POST"])
+@login_required
+def save_colaboradores():
+    account_id, error = _account_from_form()
+    if error:
+        flash(error, "danger")
+        return _settings(NOTIF_TAB)
+    cfg = get_newhire_config()
+    cfg.account_id = account_id
+    cfg.updated_at = datetime.utcnow()
+    cfg.updated_by = current_user.username
+    db.session.commit()
+    flash("Conta do aviso de novos colaboradores salva.", "success")
+    return _settings(NOTIF_TAB)
+
+
+@bp.route("/notificacoes/colaboradores/retroativo", methods=["POST"])
+@login_required
+def send_colaboradores_retroativo():
+    try:
+        days = int(request.form.get("days", ""))
+    except ValueError:
+        days = 0
+    if not 1 <= days <= RETROACTIVE_MAX_DAYS:
+        flash(f"Informe de 1 a {RETROACTIVE_MAX_DAYS} dias.", "danger")
+        return _settings(NOTIF_TAB)
+    if get_newhire_config().account is None:
+        flash("Escolha e salve a conta que envia o aviso antes do envio retroativo.", "danger")
+        return _settings(NOTIF_TAB)
+    try:
+        summary = send_retroactive(days, current_user.username)
+    except ColaboradoresError as exc:
+        db.session.rollback()
+        flash(f"Envio retroativo não realizado: {exc}.", "danger")
+        return _settings(NOTIF_TAB)
+    flash(f"Envio retroativo ({days} dia(s)): {summary.message}.", "success" if summary.ok and not summary.no_contact else "warning")
+    return _settings(NOTIF_TAB)
 
 
 def _license_context() -> dict:
@@ -117,6 +242,8 @@ def _accounts_in_use(account: EmailAccount) -> list[str]:
         uses.append("aprovações pendentes")
     if get_license_config().account_id == account.id:
         uses.append("licenças vencendo")
+    if get_newhire_config().account_id == account.id:
+        uses.append("novos colaboradores")
     return uses
 
 
@@ -290,15 +417,10 @@ def save_inconformidades():
         prefix = f"b{branch.id}_"
         if f"{prefix}present" not in request.form:
             continue  # filial que entrou no de-para depois de a tela ser aberta
-        addresses = split_addresses(request.form.get(f"{prefix}recipients"))
-        invalid = invalid_addresses(addresses)
-        if invalid:
-            warnings.append(f"{branch.filial}: endereço(s) inválido(s) ignorado(s): {', '.join(invalid)}")
-        branch.recipients = "; ".join(a for a in addresses if a not in invalid) or None
         branch.modules = ",".join(m for m in REPORT_MODULES if m in request.form.getlist(f"{prefix}modules"))
         branch.enabled = bool(request.form.get(f"{prefix}enabled"))
-        if branch.enabled and not branch.recipients:
-            warnings.append(f"{branch.filial}: ligada sem destinatário — nada será enviado.")
+        if branch.enabled and not branch_recipients(branch.filial):
+            warnings.append(f"{branch.filial}: ligada sem contato em Geral > Contatos das Filiais — nada será enviado.")
         elif branch.enabled and not branch.modules:
             warnings.append(f"{branch.filial}: ligada sem nenhum módulo marcado — nada será enviado.")
 

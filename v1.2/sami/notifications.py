@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from flask import current_app, render_template
 from markupsafe import Markup, escape
 
-from sami.agendamento import due_occurrence
+from sami.agendamento import claim, due_occurrence, finish
 from sami.config import is_test_mode
 from sami.emc_lookup import branch_names
 from sami.extensions import db
@@ -39,6 +39,7 @@ from sami.models import (
     ApprovalNotificationRecipient,
     EmailAccount,
     EmailLog,
+    BranchContact,
     InconformityReportBranch,
     InconformityReportConfig,
     LicenseAlertSent,
@@ -128,6 +129,29 @@ def sync_branches() -> list[InconformityReportBranch]:
     if created:
         db.session.commit()
     return [existing[name] for name in names]
+
+
+def sync_contacts() -> list[BranchContact]:
+    """Cadastro único de contatos: uma linha por filial do de-para Filiais x contrato, além das
+    incluídas à mão. Filial nova herda os endereços que já estavam no relatório de inconformidades."""
+    existing = {c.filial: c for c in BranchContact.query.all()}
+    old = {b.filial: b.recipients for b in InconformityReportBranch.query.all() if b.recipients}
+    created = False
+    for name in {*branch_names(), *old}:
+        if name not in existing:
+            existing[name] = BranchContact(filial=name, recipients=old.get(name))
+            db.session.add(existing[name])
+            created = True
+    if created:
+        db.session.commit()
+    return [existing[name] for name in sorted(existing)]
+
+
+def branch_recipients(filial: str) -> list[str]:
+    """Quem recebe os alertas da filial — todo e-mail enviado às obras usa este cadastro."""
+    sync_contacts()
+    contact = BranchContact.query.filter_by(filial=filial).first()
+    return split_addresses(contact.recipients) if contact else []
 
 
 def approval_recipients() -> list[str]:
@@ -227,7 +251,7 @@ def send_inconformity_report(branch: InconformityReportBranch, triggered_by: str
     """Envia o relatório de uma filial. Manual: envia mesmo sem inconformidade e com a filial
     ou a chave geral desligadas (só confere conta, destinatários e módulos)."""
     cfg = get_inconformity_config()
-    to = split_addresses(branch.recipients)
+    to = branch_recipients(branch.filial)
     if not branch.module_list:
         result = SendResult("ignorado", "nenhum módulo marcado para a filial")
     elif not to:
@@ -445,4 +469,22 @@ def run_scheduled(now_local: datetime | None = None) -> list[str]:
         db.session.commit()
         result = send_license_alerts()
         lines.append(f"Licenças vencendo: {result.status} - {result.message}")
+
+    if claim("colaboradores"):
+        lines.append(_run_new_hires())
     return lines
+
+
+def _run_new_hires() -> str:
+    from sami.colaboradores import ColaboradoresError, process_new_hires
+
+    try:
+        result = process_new_hires()
+    except ColaboradoresError as exc:
+        db.session.rollback()
+        finish("colaboradores", False, str(exc))
+        return f"Novos colaboradores: erro - {exc}"
+    ok = result.ok if not isinstance(result, str) else True
+    message = result if isinstance(result, str) else result.message
+    finish("colaboradores", ok, message)
+    return f"Novos colaboradores: {'ok' if ok else 'erro'} - {message}"

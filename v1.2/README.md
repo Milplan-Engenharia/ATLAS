@@ -610,6 +610,29 @@ Substitui as planilhas `Conta_Vivo.xlsm` / `Conta_VIVO_SEDE_<ano>.xlsx`. Regras 
   com a fatura e RATEIO com valor unitário e consumo), aba **Linhas** (quem usou cada linha e a
   regra) e **Lançamentos**.
 
+## Notificações e contatos das filiais
+
+**Configurações > Geral > Notificações** tem o menu superior Inconformidades (relatório por
+filial/obra e solicitações aguardando aprovação), Avisos (licenças vencendo e novos colaboradores)
+e LOG (últimos envios).
+
+- **Contatos das Filiais** (Configurações > Geral, tabela `branch_contacts`): cadastro único de
+  quem recebe os alertas de cada filial. Todo e-mail enviado às obras deve usar
+  `notifications.branch_recipients(filial)`.
+- **Novos colaboradores** (`sami/colaboradores.py`): lê a view "Cadastro de colaboradores" de
+  Conexões > Protheus (colunas FILIAL, MAT, NOME, ADMISSA, DEMISSA, FUNCAO, SETOR; a filial 0902
+  vira M.902) na periodicidade do card da aba Avisos, pela tarefa "SAMI - E-mails". A primeira
+  leitura só guarda quem já existe, sem avisar. Depois, é novo quem tem registro inédito, sem
+  demissão e admissão nos últimos 45 dias (transferência cria registro com admissão antiga).
+  Filial sem contato ou envio com falha fica pendente para a próxima leitura. O envio retroativo
+  manda os admitidos nos últimos N dias, mesmo já avisados. CPF e e-mail do colaborador não são lidos.
+
+## Relatórios em PDF
+
+Todo PDF do SAMI usa `sami.pdf.SamiDocTemplate` no lugar do `SimpleDocTemplate` do reportlab: ele
+põe em todas as páginas o rodapé padrão (logo do sistema + "Sistema de Auditoria de Máquinas e
+Infraestrutura - SAMI", discreto, à direita). A margem inferior precisa ter ao menos 12 mm.
+
 ## Modo de teste (cópia local)
 
 `SAMI_MODO_TESTE=1` no `.env`: nenhuma tarefa agendada executa (`agendamento.claim`), os e-mails

@@ -788,7 +788,8 @@ class InconformityReportBranch(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     filial = db.Column(db.String(120), unique=True, nullable=False)
     enabled = db.Column(db.Boolean, nullable=False, default=False)
-    recipients = db.Column(db.Text, nullable=True)  # endereços separados por "; "
+    # Sem uso desde o cadastro único (BranchContact): só a origem da cópia inicial para lá.
+    recipients = db.Column(db.Text, nullable=True)
     modules = db.Column(db.String(200), nullable=False, default="")  # ids separados por "," (sami/inconformidades.py)
     last_sent_at = db.Column(db.DateTime, nullable=True)
     last_status = db.Column(db.String(10), nullable=True)  # "ok" | "erro" | "vazio"
@@ -1114,12 +1115,14 @@ class EmailLog(db.Model):
     KIND_APROVACAO_NOVA = "aprovacao_nova"
     KIND_APROVACOES_RELATORIO = "aprovacoes_relatorio"
     KIND_TESTE = "teste"
+    KIND_COLABORADORES = "colaboradores"
     KIND_LICENCAS = "licencas"
     KIND_LABELS = {
         KIND_INCONFORMIDADES: "Inconformidades",
         KIND_APROVACAO_NOVA: "Nova aprovação pendente",
         KIND_APROVACOES_RELATORIO: "Relatório de aprovações pendentes",
         KIND_TESTE: "Teste da conta",
+        KIND_COLABORADORES: "Novos colaboradores",
         KIND_LICENCAS: "Licenças vencendo",
     }
 
@@ -1676,3 +1679,54 @@ class TelecomBudget(db.Model):
     billing_id = db.Column(db.Integer, db.ForeignKey("telecom_billings.id"), nullable=False, index=True)
     cost_center = db.Column(db.String(20), nullable=False)
     value = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+
+
+class BranchContact(db.Model):
+    """Quem recebe os alertas de cada filial/obra: cadastro único, usado por todos os e-mails
+    enviados às obras (Configurações > Geral > Contatos das Filiais; notifications.branch_recipients)."""
+
+    __tablename__ = "branch_contacts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    filial = db.Column(db.String(120), unique=True, nullable=False)  # como no SAMI (M.902)
+    recipients = db.Column(db.Text, nullable=True)  # endereços separados por "; "
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+
+class NewHireNotificationConfig(db.Model):
+    """Aviso de novos colaboradores às TIs de obra (sami/colaboradores.py). Linha única (id=1);
+    a periodicidade é a da fonte "colaboradores" (`SourceSchedule`)."""
+
+    __tablename__ = "new_hire_notification_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
+
+
+class EmployeeAdmission(db.Model):
+    """Colaboradores já vistos na view do Protheus, para saber quem é novo e quem já foi avisado.
+    Só os campos do e-mail (sem CPF). `baseline` = já existia ou não conta como admissão nova."""
+
+    __tablename__ = "employee_admissions"
+    __table_args__ = (db.UniqueConstraint("empresa", "filial", "matricula", name="uq_employee_admissions_key"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    empresa = db.Column(db.String(10), nullable=False, default="")
+    filial = db.Column(db.String(120), nullable=False, index=True)
+    matricula = db.Column(db.String(20), nullable=False)
+    nome = db.Column(db.String(120), nullable=True)
+    cargo = db.Column(db.String(120), nullable=True)
+    setor = db.Column(db.String(120), nullable=True)
+    admitted_on = db.Column(db.Date, nullable=True, index=True)
+    first_seen_at = db.Column(db.DateTime, nullable=False)
+    notified_at = db.Column(db.DateTime, nullable=True, index=True)
+    baseline = db.Column(db.Boolean, nullable=False, default=False)
+
+    @property
+    def admissao(self):
+        return self.admitted_on

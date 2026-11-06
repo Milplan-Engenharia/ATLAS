@@ -60,6 +60,12 @@ FEATURES: dict[str, Feature] = {
             "VIEW_BI_TI_SOFT",
         ),
         Feature(
+            "colaboradores",
+            "Cadastro de colaboradores",
+            "Colaboradores (FILIAL, MAT, NOME, ADMISSA, DEMISSA, FUNCAO, SETOR): aviso de novos admitidos às TIs de obra.",
+            "VIEW_BI_TI_SRA",
+        ),
+        Feature(
             "faturamento",
             "Faturamento Microsoft",
             "Colaboradores (FILIAL, MAT, NOME, ADMISSA, DEMISSA, CENTRO_CUSTO, SITUACAO, EMAIL): filial que paga "
