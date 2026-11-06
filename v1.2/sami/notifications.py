@@ -155,6 +155,15 @@ def branch_recipients(filial: str) -> list[str]:
     return split_addresses(contact.recipients) if contact else []
 
 
+def branch_for(filial: str | None, centro_custo: str | None) -> str | None:
+    """Filial/obra que recebe o alerta de um colaborador: a obra cadastrada para o centro de
+    custo dele dentro da filial (o prefixo mais longo vence) ou a própria filial."""
+    code = (centro_custo or "").strip().upper()
+    rules = BranchContact.query.filter(BranchContact.parent_filial == filial, BranchContact.cc_prefix.isnot(None)).all()
+    matches = [rule for rule in rules if code.startswith(rule.cc_prefix)] if code else []
+    return max(matches, key=lambda rule: len(rule.cc_prefix)).filial if matches else filial
+
+
 def approval_recipients() -> list[str]:
     return [r.email for r in ApprovalNotificationRecipient.query.order_by(ApprovalNotificationRecipient.email).all()]
 
@@ -411,7 +420,7 @@ def license_branches(licenses) -> dict[int, str]:
         employee = employee_for(lic, directory)
         filial = filial_fmt(employee.filial) if employee else ""
         if filial:
-            result[lic.id] = filial
+            result[lic.id] = branch_for(filial, employee.centro_custo or lic.centro_custo)
     return result
 
 

@@ -150,12 +150,53 @@ def add_contact():
     return _settings(CONTACTS_TAB)
 
 
+@bp.route("/notificacoes/contatos/obra", methods=["POST"])
+@login_required
+def add_contact_site():
+    """Obra dentro de uma filial do Protheus, separada pelo prefixo do centro de custo."""
+    typed = request.form.get("parent", "").strip().upper()
+    digits = typed[2:] if typed.startswith("M.") else typed
+    prefix = request.form.get("cc_prefix", "").strip().upper()
+    if not digits.isdigit():
+        flash("Informe a filial como no SAMI (M.454) ou no Protheus (0454).", "danger")
+        return _settings(CONTACTS_TAB)
+    if not prefix.isalnum() or len(prefix) > 20:
+        flash("Informe o início do centro de custo só com letras e números (ex.: 454A).", "danger")
+        return _settings(CONTACTS_TAB)
+    parent = filial_fmt(digits)
+    name = request.form.get("nome", "").strip().upper()[:120] or f"M.{prefix}"
+    if name == parent:
+        flash("A obra precisa ter nome diferente da filial.", "danger")
+        return _settings(CONTACTS_TAB)
+    same_rule = BranchContact.query.filter_by(parent_filial=parent, cc_prefix=prefix).first()
+    if same_rule:
+        flash(f"O centro de custo {prefix} da filial {parent} já aponta para {same_rule.filial}.", "warning")
+        return _settings(CONTACTS_TAB)
+    contact = BranchContact.query.filter_by(filial=name).first()
+    if contact and contact.cc_prefix:
+        flash(f"{name} já é a obra do centro de custo {contact.cc_prefix} da filial {contact.parent_filial}.", "warning")
+        return _settings(CONTACTS_TAB)
+    if contact is None:
+        contact = BranchContact(filial=name)
+        db.session.add(contact)
+    contact.parent_filial, contact.cc_prefix = parent, prefix
+    contact.updated_at, contact.updated_by = datetime.utcnow(), current_user.username
+    db.session.commit()
+    flash(f"Obra {name} criada: centro de custo {prefix}… da filial {parent}. Informe os e-mails e salve.", "success")
+    return _settings(CONTACTS_TAB)
+
+
 @bp.route("/notificacoes/contatos/<int:contact_id>/excluir", methods=["POST"])
 @login_required
 def delete_contact(contact_id):
     contact = db.session.get(BranchContact, contact_id)
     if contact is None:
         abort(404)
+    if contact.filial in branch_names() and contact.cc_prefix:
+        contact.parent_filial = contact.cc_prefix = None
+        db.session.commit()
+        flash(f"Regra de centro de custo de {contact.filial} removida.", "success")
+        return _settings(CONTACTS_TAB)
     if contact.filial in branch_names():
         flash(f"A filial {contact.filial} vem do de-para Filiais x contrato: para não receber alertas, deixe os e-mails em branco.", "warning")
         return _settings(CONTACTS_TAB)

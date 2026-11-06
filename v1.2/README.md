@@ -620,7 +620,10 @@ e LOG (últimos envios).
 
 - **Contatos das Filiais** (Configurações > Geral, tabela `branch_contacts`): cadastro único de
   quem recebe os alertas de cada filial. Todo e-mail enviado às obras deve usar
-  `notifications.branch_recipients(filial)`.
+  `notifications.branch_recipients(filial)`. Uma obra dentro de uma filial do Protheus (ex.: centro
+  de custo 454A… na filial 0454) é cadastrada ali com o prefixo do centro de custo;
+  `notifications.branch_for(filial, centro_custo)` escolhe o destino. Inconformidades seguem o
+  contrato da EMC (Filiais x contrato), que pode apontar para o mesmo nome da obra.
 - **Novos colaboradores** (`sami/colaboradores.py`): lê a view "Cadastro de colaboradores" de
   Conexões > Protheus (colunas FILIAL, MAT, NOME, ADMISSA, DEMISSA, FUNCAO, SETOR; a filial 0902
   vira M.902) na periodicidade do card da aba Avisos, pela tarefa "SAMI - E-mails". A primeira

@@ -10,8 +10,10 @@ transferência, que cria registro novo com a admissão antiga. A primeira leitur
 quem já existe, sem avisar ninguém; para avisar o passado existe o envio retroativo.
 
 Cada filial recebe um e-mail só com os seus colaboradores, nos contatos do cadastro único
-(Configurações > Geral > Contatos das Filiais). Filial sem contato ou envio que falhou fica
-pendente e sai na próxima leitura. Do cadastro só são guardados os campos do e-mail: o CPF
+(Configurações > Geral > Contatos das Filiais); uma obra dentro de uma filial é identificada
+pelo prefixo do centro de custo (notifications.branch_for). A chave do registro continua sendo
+a filial do Protheus, para mudar a regra da obra não fazer ninguém parecer novo. Filial sem
+contato ou envio que falhou fica pendente e sai na próxima leitura. Do cadastro só são guardados os campos do e-mail: o CPF
 (RA_CIC) e o e-mail do colaborador, que a view também traz, não são lidos.
 """
 from dataclasses import dataclass, field
@@ -22,7 +24,7 @@ from flask import render_template
 from sami.extensions import db
 from sami.faturamento import _date, filial_fmt
 from sami.models import EmailLog, EmployeeAdmission, NewHireNotificationConfig, SyncState
-from sami.notifications import SCHEDULED, _send_logged, _singleton, _wrap, branch_recipients
+from sami.notifications import SCHEDULED, _send_logged, _singleton, _wrap, branch_for, branch_recipients
 from sami.timezone import now_brasilia, today_brasilia
 
 FEATURE = "colaboradores"
@@ -45,6 +47,7 @@ class Employee:
     setor: str | None
     admissao: date | None
     demissao: date | None
+    centro_custo: str | None = None
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -100,6 +103,7 @@ def employees_from_rows(rows: list[dict]) -> list[Employee]:
             setor=_clean(row["SETOR"], 120),
             admissao=_date(row["ADMISSA"]),
             demissao=_date(row["DEMISSA"]),
+            centro_custo=_clean(row.get("CENTRO_CUSTO"), 30),
         ))
     return result
 
@@ -159,7 +163,7 @@ def _send_by_branch(people: list, triggered_by: str, days: int | None = None) ->
     sent = []
     by_branch: dict[str, list] = {}
     for person in people:
-        by_branch.setdefault(person.filial, []).append(person)
+        by_branch.setdefault(branch_for(person.filial, person.centro_custo), []).append(person)
     for filial, group in sorted(by_branch.items()):
         to = branch_recipients(filial)
         if not to:
@@ -191,8 +195,8 @@ def process_new_hires(triggered_by: str = SCHEDULED) -> SendSummary | str:
         is_new = not first_read and not emp.demissao and emp.admissao is not None and emp.admissao >= cutoff
         db.session.add(EmployeeAdmission(
             empresa=emp.empresa, filial=emp.filial, matricula=emp.matricula, nome=emp.nome, cargo=emp.cargo,
-            setor=emp.setor, admitted_on=emp.admissao, first_seen_at=now, baseline=not is_new,
-            notified_at=None if is_new else now,
+            setor=emp.setor, centro_custo=emp.centro_custo, admitted_on=emp.admissao, first_seen_at=now,
+            baseline=not is_new, notified_at=None if is_new else now,
         ))
     _mark_read()
     db.session.commit()
@@ -200,7 +204,7 @@ def process_new_hires(triggered_by: str = SCHEDULED) -> SendSummary | str:
         return f"primeira leitura: {len(known)} registro(s) guardados como base, sem aviso."
 
     # Desligado antes de o aviso sair não precisa mais dele.
-    active = {emp.key for emp in employees if not emp.demissao}
+    active = {emp.key: emp for emp in employees if not emp.demissao}
     pending = [
         p for p in EmployeeAdmission.query.filter(
             EmployeeAdmission.notified_at.is_(None), EmployeeAdmission.admitted_on >= cutoff
@@ -209,6 +213,8 @@ def process_new_hires(triggered_by: str = SCHEDULED) -> SendSummary | str:
     ]
     if not pending:
         return "nenhum colaborador novo."
+    for person in pending:  # o centro de custo pode ter mudado desde a primeira leitura
+        person.centro_custo = active[(person.empresa, person.filial, person.matricula)].centro_custo
     summary, sent = _send_by_branch(pending, triggered_by)
     for person in sent:
         person.notified_at = now
@@ -229,7 +235,8 @@ def send_retroactive(days: int, triggered_by: str) -> SendSummary:
         if row is None:
             db.session.add(EmployeeAdmission(
                 empresa=emp.empresa, filial=emp.filial, matricula=emp.matricula, nome=emp.nome, cargo=emp.cargo,
-                setor=emp.setor, admitted_on=emp.admissao, first_seen_at=now, baseline=False, notified_at=now,
+                setor=emp.setor, centro_custo=emp.centro_custo, admitted_on=emp.admissao, first_seen_at=now,
+                baseline=False, notified_at=now,
             ))
         elif row.notified_at is None:
             row.notified_at = now
@@ -246,5 +253,7 @@ def pending_summary() -> dict:
     return {
         "known": EmployeeAdmission.query.count(),
         "pending": len(pending),
-        "pending_no_contact": sorted({p.filial for p in pending if not branch_recipients(p.filial)}),
+        "pending_no_contact": sorted({
+            branch for branch in (branch_for(p.filial, p.centro_custo) for p in pending) if not branch_recipients(branch)
+        }),
     }

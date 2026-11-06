@@ -20,7 +20,7 @@
     </tr>
     {% for p in people %}
     <tr>
-        <td style="{{ td }}">{{ p.filial }}</td>
+        <td style="{{ td }}">{{ filial }}</td>
         <td style="{{ td }}">{{ (p.admissao or p.admitted_on).strftime('%d/%m/%Y') if (p.admissao or p.admitted_on) else '' }}</td>
         <td style="{{ td }}">{{ p.matricula }}</td>
         <td style="{{ td }}">{{ p.nome or '' }}</td>

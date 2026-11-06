@@ -1692,6 +1692,10 @@ class BranchContact(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     filial = db.Column(db.String(120), unique=True, nullable=False)  # como no SAMI (M.902)
     recipients = db.Column(db.Text, nullable=True)  # endereços separados por "; "
+    # Obra dentro de uma filial do Protheus: colaboradores da filial `parent_filial` com centro de
+    # custo começando em `cc_prefix` pertencem a esta obra (notifications.branch_for).
+    parent_filial = db.Column(db.String(120), nullable=True)
+    cc_prefix = db.Column(db.String(20), nullable=True)
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
 
@@ -1724,6 +1728,7 @@ class EmployeeAdmission(db.Model):
     nome = db.Column(db.String(120), nullable=True)
     cargo = db.Column(db.String(120), nullable=True)
     setor = db.Column(db.String(120), nullable=True)
+    centro_custo = db.Column(db.String(30), nullable=True)  # define a obra dentro da filial
     admitted_on = db.Column(db.Date, nullable=True, index=True)
     first_seen_at = db.Column(db.DateTime, nullable=False)
     notified_at = db.Column(db.DateTime, nullable=True, index=True)
