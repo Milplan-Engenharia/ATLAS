@@ -28,18 +28,26 @@
                         </select></div>
                     <div class="col-sm-2"><button type="submit" class="btn btn-primary btn-sm w-100"><i class="bi bi-plus-lg me-1"></i>Adicionar</button></div>
                 </div>
+                <div class="form-check form-switch mt-2 mb-0">
+                    <input class="form-check-input" type="checkbox" role="switch" id="np_notify" name="notify_expiry" value="1">
+                    <label class="form-check-label small" for="np_notify">Notificar quando a licença estiver vencendo</label>
+                </div>
                 <div class="form-text">A sigla não muda depois de criada: ela forma o código das licenças (SIGLA-0001).</div>
             </form>
             {% endif %}
             <div class="card-body p-0 table-scroll" style="max-height: 60vh;">
                 <table class="table table-sm table-hover align-middle mb-0" data-no-sort>
-                    <thead class="table-light"><tr><th class="ps-3">Sigla</th><th>Nome</th><th>Licenciamento</th><th class="text-end pe-3">Licenças</th>{% if editable %}<th data-no-sort></th>{% endif %}</tr></thead>
+                    <thead class="table-light"><tr><th class="ps-3">Sigla</th><th>Nome</th><th>Licenciamento</th><th title="O SAMI avisa por e-mail quando a licença estiver vencendo">Notificar</th><th class="text-end pe-3">Licenças</th>{% if editable %}<th data-no-sort></th>{% endif %}</tr></thead>
                     <tbody>
                         {% for p in products %}
                         <tr>
                             <td class="ps-3"><code class="text-body">{{ p.sigla }}</code></td>
                             <td class="fw-semibold">{{ p.nome }}</td>
                             <td class="small">{{ 'Perpétua' if p.perpetua_padrao else ('Com vencimento' if p.perpetua_padrao is false else '—') }}</td>
+                            <td class="small">
+                                {% if p.notify_expiry %}<span class="badge text-bg-success">Sim</span>
+                                {% else %}<span class="badge text-bg-light border">Não</span>{% endif %}
+                            </td>
                             <td class="text-end pe-3"><a href="{{ url_for('contratados.index', f_grupo=p.sigla) }}">{{ product_counts.get(p.id, 0) }}</a></td>
                             {% if editable %}
                             <td class="text-end pe-3">
@@ -49,7 +57,7 @@
                         </tr>
                         {% if editable %}
                         <tr class="collapse" id="edit-p-{{ p.id }}">
-                            <td colspan="5" class="bg-body-tertiary">
+                            <td colspan="6" class="bg-body-tertiary">
                                 <form method="post" action="{{ url_for('contratados.salvar_software', product_id=p.id) }}" class="row g-2 align-items-end px-2 py-1">
                                     <input type="hidden" name="sigla" value="{{ p.sigla }}">
                                     <div class="col-sm-6"><input type="text" class="form-control form-control-sm" name="nome" value="{{ p.nome }}" required aria-label="Nome"></div>
@@ -58,12 +66,18 @@
                                         <option value="1" {{ 'selected' if p.perpetua_padrao }}>Perpétua</option>
                                         <option value="0" {{ 'selected' if p.perpetua_padrao is false }}>Com vencimento</option></select></div>
                                     <div class="col-sm-3"><button type="submit" class="btn btn-primary btn-sm w-100">Salvar</button></div>
+                                    <div class="col-12">
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" role="switch" id="notify-{{ p.id }}" name="notify_expiry" value="1" {{ 'checked' if p.notify_expiry }}>
+                                            <label class="form-check-label small" for="notify-{{ p.id }}">Notificar quando a licença estiver vencendo</label>
+                                        </div>
+                                    </div>
                                 </form>
                             </td>
                         </tr>
                         {% endif %}
                         {% else %}
-                        <tr><td colspan="5" class="ps-3 small text-secondary">Nenhum software no catálogo.</td></tr>
+                        <tr><td colspan="6" class="ps-3 small text-secondary">Nenhum software no catálogo.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

@@ -618,7 +618,8 @@ def salvar_software(product_id=None):
         abort(404)
     f = request.form
     error = L.save_product(product, f.get("nome"), f.get("sigla"), f.get("fabricante"),
-                           {"1": True, "0": False}.get(f.get("perpetua_padrao")), current_user.username)
+                           {"1": True, "0": False}.get(f.get("perpetua_padrao")), current_user.username,
+                           notify_expiry=bool(f.get("notify_expiry")))
     if error:
         db.session.rollback()
         flash(f"Software não salvo: {error}.", "danger")

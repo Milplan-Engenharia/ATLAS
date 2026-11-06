@@ -3,7 +3,8 @@
 1. Relatório de inconformidades por filial/obra: periodicidade + horário, conta remetente,
    destinatários e módulos por filial, chave por filial e chave geral. Modelo do e-mail
    editável (assunto e corpo HTML com marcadores {{ ... }}).
-3. Licenças de software vencendo (Softwares > Contratados): uma conferência por dia, no
+3. Licenças de software vencendo (Softwares > Contratados), só dos softwares com o aviso ligado
+   no Catálogo; a sede recebe tudo e cada filial as licenças dos seus usuários: uma conferência por dia, no
    horário configurado; cada licença recebe um aviso por antecedência marcada (30, 15, 10,
    5 dias — `LicenseAlertSent`). Se a licença já passou de uma antecedência quando o aviso
    foi ligado (ex.: faltam 12 dias), sai só o aviso da menor antecedência alcançada.
@@ -377,7 +378,8 @@ def licenses_to_alert(cfg: LicenseNotificationConfig, today=None) -> list[tuple[
     sent = {(a.license_id, a.data_fim, a.days) for a in LicenseAlertSent.query.all()}
     alerts = []
     rows = SoftwareLicense.query.filter(
-        SoftwareLicense.data_fim.isnot(None), SoftwareLicense.data_fim >= today, SoftwareLicense.perpetua.isnot(True)
+        SoftwareLicense.data_fim.isnot(None), SoftwareLicense.data_fim >= today, SoftwareLicense.perpetua.isnot(True),
+        SoftwareLicense.product.has(notify_expiry=True),
     ).all()
     for lic in rows:
         left = days_left(lic, today)
@@ -390,46 +392,121 @@ def licenses_to_alert(cfg: LicenseNotificationConfig, today=None) -> list[tuple[
     return sorted(alerts, key=lambda a: (a[1], a[0].descricao or "", a[0].codigo))
 
 
-def send_license_alerts(triggered_by: str = SCHEDULED, manual: bool = False) -> SendResult:
-    """Agendado: avisa as licenças que alcançaram uma antecedência ainda não avisada.
-    Manual ("Enviar agora"): lista todas as que vencem dentro da maior antecedência marcada,
-    sem marcar nada como avisado."""
+def licenses_expiring_notified(days: int, today=None) -> list[SoftwareLicense]:
+    """Licenças que vencem em até `days` dias, só dos softwares com o aviso ligado no Catálogo."""
     from sami.licencas import expiring
 
+    return [lic for lic in expiring(days, today) if lic.product and lic.product.notify_expiry]
+
+
+def license_branches(licenses) -> dict[int, str]:
+    """{id da licença: filial (M.902)} pelo cadastro do usuário da licença no Protheus.
+    Licença sem usuário, ou com usuário fora do cadastro, fica sem filial (só a sede recebe)."""
+    from sami.faturamento import filial_fmt
+    from sami.licencas import employee_for, employees
+
+    directory = employees()
+    result = {}
+    for lic in licenses:
+        employee = employee_for(lic, directory)
+        filial = filial_fmt(employee.filial) if employee else ""
+        if filial:
+            result[lic.id] = filial
+    return result
+
+
+def _license_email(items, filial: str | None, filial_by_license: dict) -> tuple[str, str]:
+    where = f" na filial {filial}" if filial else ""
+    subject = (
+        f"SAMI | Licença de software vencendo em {items[0][1]} dia(s){where}: {items[0][0].descricao or items[0][0].codigo}"
+        if len(items) == 1
+        else f"SAMI | {len(items)} licenças de software vencendo{where}"
+    )
+    html = render_template(
+        "email/licencas_vencendo.html",
+        items=items,
+        filial=filial,
+        filial_by_license=filial_by_license,
+        base_url=current_app.config["BASE_URL"].rstrip("/"),
+        now=now_brasilia(),
+    )
+    return subject, _wrap(html)
+
+
+def send_license_alerts(triggered_by: str = SCHEDULED, manual: bool = False) -> SendResult:
+    """A sede (destinatários do card) recebe a lista completa e cada filial, nos Contatos das
+    Filiais, só as licenças dos seus usuários.
+
+    Agendado: avisa as licenças que alcançaram uma antecedência ainda não avisada; a licença só
+    conta como avisada se todos os envios dela deram certo (senão repete na próxima conferência).
+    Manual ("Enviar agora"): lista todas as que vencem dentro da maior antecedência marcada,
+    sem marcar nada como avisado."""
     cfg = get_license_config()
-    to = license_recipients()
     if not cfg.day_list:
         return SendResult("ignorado", "marque ao menos uma antecedência (30, 15, 10 ou 5 dias)")
-    if not to:
-        return SendResult("ignorado", "nenhum destinatário cadastrado")
     if manual:
         today = now_brasilia().date()
-        items = [(lic, (lic.data_fim - today).days, []) for lic in expiring(max(cfg.day_list), today)]
+        items = [(lic, (lic.data_fim - today).days, []) for lic in licenses_expiring_notified(max(cfg.day_list), today)]
     else:
         items = licenses_to_alert(cfg)
     if not items:
         reason = "nenhuma licença vencendo" if manual else "nenhuma licença com aviso pendente"
         return SendResult("vazio", f"{reason}: e-mail não enviado")
-    count = len(items)
-    subject = (
-        f"SAMI | Licença de software vencendo em {items[0][1]} dia(s): {items[0][0].descricao or items[0][0].codigo}"
-        if count == 1
-        else f"SAMI | {count} licenças de software vencendo"
-    )
-    html = render_template(
-        "email/licencas_vencendo.html",
-        items=items,
-        base_url=current_app.config["BASE_URL"].rstrip("/"),
-        now=now_brasilia(),
-    )
-    result = _send_logged(EmailLog.KIND_LICENCAS, cfg.account, to, subject, _wrap(html), triggered_by)
-    if result.status == "ok" and not manual:
+
+    sede = license_recipients()
+    in_sede = {address.lower() for address in sede}
+    filial_by_license = license_branches([lic for lic, _left, _reached in items])
+    by_branch: dict[str, list] = {}
+    for item in items:
+        filial = filial_by_license.get(item[0].id)
+        if filial:
+            by_branch.setdefault(filial, []).append(item)
+
+    targets = [(None, sede, items)] if sede else []
+    no_contact = []
+    for filial, group in sorted(by_branch.items()):
+        contacts = branch_recipients(filial)
+        if not contacts:
+            no_contact.append(filial)
+        # Quem já recebe a lista completa da sede não precisa do e-mail da filial.
+        to = [address for address in contacts if address.lower() not in in_sede]
+        if to:
+            targets.append((filial, to, group))
+    if not targets:
+        return SendResult("ignorado", "nenhum destinatário: cadastre a sede ou os contatos das filiais")
+
+    delivered, failed, errors, branches_sent = set(), set(), [], []
+    for filial, to, group in targets:
+        subject, html = _license_email(group, filial, filial_by_license)
+        result = _send_logged(EmailLog.KIND_LICENCAS, cfg.account, to, subject, html, triggered_by, filial)
+        ids = {lic.id for lic, _left, _reached in group}
+        if result.status == "ok":
+            delivered |= ids
+            if filial:
+                branches_sent.append(filial)
+        else:
+            failed |= ids
+            errors.append(f"{filial or 'sede'}: {result.message}")
+    if not manual:
         for lic, _left, reached in items:
+            if lic.id not in delivered or lic.id in failed:
+                continue
             for days in reached:
                 if not LicenseAlertSent.query.filter_by(license_id=lic.id, data_fim=lic.data_fim, days=days).first():
                     db.session.add(LicenseAlertSent(license_id=lic.id, data_fim=lic.data_fim, days=days))
         db.session.commit()
-    return result
+
+    parts = []
+    if sede and not any(e.startswith("sede:") for e in errors):
+        parts.append("sede")
+    if branches_sent:
+        parts.append(f"filial(is) {', '.join(branches_sent)}")
+    message = f"enviado para {' e '.join(parts)}" if parts else "nada enviado"
+    if no_contact:
+        message += f"; sem contato cadastrado: {', '.join(no_contact)}"
+    if errors:
+        return SendResult("erro", f"{message}; falhas: {'; '.join(errors)}")
+    return SendResult("ok", message)
 
 
 # --- tarefa agendada -------------------------------------------------------------------

@@ -476,8 +476,10 @@ URL `/softwares/contratados/`).
   `instance\importacoes_licencas` entre o relatório e a confirmação (apagada ao confirmar,
   cancelar ou após um dia); se as licenças mudarem nesse meio-tempo, o relatório é refeito e
   precisa ser confirmado de novo. Qualquer linha com erro impede a confirmação.
-- **Avisos** — card na tela Início e e-mails de vencimento (Configurações > Notificações),
-  como antes; perpétuas não entram.
+- **Avisos** — card na tela Início e e-mails de vencimento (Configurações > Notificações);
+  perpétuas não entram. O e-mail só inclui softwares com "Notificar" ligado no Catálogo (desligado
+  por padrão). A sede recebe a lista completa e cada obra, nos Contatos das Filiais, as licenças dos
+  usuários cadastrados nela (filial do colaborador no último snapshot do Protheus).
 - **Envio ao Protheus (futuro)** — `protheus_api.license_payload`: `ZZY_CODIGO` = código do
   SAMI (único por licença); valor e perpétua no bloco `sami`. IDENT não é enviado.
 - **Próximo passo de automação** — ler as notas fiscais na caixa automation@milplan.com.br

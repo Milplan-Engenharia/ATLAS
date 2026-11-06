@@ -26,6 +26,7 @@ from sami.models import (
     InconformityReportBranch,
     LicenseNotificationConfig,
     LicenseNotificationRecipient,
+    SoftwareProduct,
     User,
 )
 from sami.notifications import (
@@ -37,6 +38,7 @@ from sami.notifications import (
     get_approval_config,
     get_inconformity_config,
     get_license_config,
+    licenses_expiring_notified,
     licenses_to_alert,
     pending_approvals,
     send_approval_report,
@@ -209,15 +211,14 @@ def send_colaboradores_retroativo():
 
 
 def _license_context() -> dict:
-    from sami.licencas import expiring
-
     cfg = get_license_config()
     return {
         "license_cfg": cfg,
         "license_day_options": LicenseNotificationConfig.DAY_OPTIONS,
         "license_recipients": LicenseNotificationRecipient.query.order_by(LicenseNotificationRecipient.email).all(),
         "license_next": next_occurrence(cfg) if cfg.enabled else None,
-        "license_expiring_count": len(expiring(max(cfg.day_list or [30]))),
+        "license_expiring_count": len(licenses_expiring_notified(max(cfg.day_list or [30]))),
+        "license_notify_products": SoftwareProduct.query.filter_by(notify_expiry=True).count(),
         "license_pending_alerts": len(licenses_to_alert(cfg)) if cfg.enabled else 0,
     }
 

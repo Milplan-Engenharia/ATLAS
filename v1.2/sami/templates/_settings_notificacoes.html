@@ -268,6 +268,12 @@
                         <input class="form-check-input" type="checkbox" role="switch" id="lic_enabled" name="lic_enabled" value="1"
                                {{ 'checked' if license_cfg.enabled }}>
                         <label class="form-check-label" for="lic_enabled">Enviar aviso automático quando uma licença de software (Softwares &gt; Contratados) estiver vencendo</label>
+                        <div class="form-text mt-0">
+                            Cada obra recebe, nos Contatos das Filiais, as licenças dos usuários cadastrados nela.
+                            Só entram os softwares com o aviso ligado no
+                            <a href="{{ url_for('contratados.catalogo') }}#softwares">Catálogo</a>
+                            ({{ license_notify_products }} ligado(s) hoje).
+                        </div>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-8">{{ account_select(license_cfg, 'lic_account') }}</div>
@@ -299,7 +305,7 @@
             </div>
 
             <div class="col-xl-4">
-                <h4 class="h6 fw-semibold">Quem recebe <span class="badge text-bg-secondary">{{ license_recipients|length }}</span></h4>
+                <h4 class="h6 fw-semibold">Sede: recebe todas as licenças <span class="badge text-bg-secondary">{{ license_recipients|length }}</span></h4>
                 <form method="post" action="{{ url_for('notificacoes.add_license_recipient') }}" class="mb-2">
                     <div class="input-group input-group-sm">
                         <input type="text" class="form-control" name="email" list="sami-user-emails" autocomplete="off"

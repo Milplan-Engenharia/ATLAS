@@ -3,7 +3,7 @@
 {%- set td = "padding:6px 8px;border:1px solid #dee2e6;font-size:13px;vertical-align:top;" -%}
 <p>Olá,</p>
 <p>{{ 'A licença de software abaixo vence' if items|length == 1 else 'As ' ~ items|length ~ ' licenças de software abaixo vencem' }}
-em breve ({{ now.strftime('%d/%m/%Y') }}):</p>
+em breve{% if filial %}, na filial <strong>{{ filial }}</strong>{% endif %} ({{ now.strftime('%d/%m/%Y') }}):</p>
 <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:0 0 18px 0;">
     <tr>
         <th style="{{ th }}">Vencimento</th>
@@ -13,6 +13,7 @@ em breve ({{ now.strftime('%d/%m/%Y') }}):</p>
         <th style="{{ th }}">Fornecedor</th>
         <th style="{{ th }}">Locado</th>
         <th style="{{ th }}">Colaborador</th>
+        {% if not filial %}<th style="{{ th }}">Filial</th>{% endif %}
         <th style="{{ th }}">Centro de custo</th>
     </tr>
     {% for lic, left, _reached in items %}
@@ -24,9 +25,14 @@ em breve ({{ now.strftime('%d/%m/%Y') }}):</p>
         <td style="{{ td }}">{{ lic.fornecedor or '' }}</td>
         <td style="{{ td }}">{{ 'Sim' if lic.locado else ('Não' if lic.locado is false else '') }}</td>
         <td style="{{ td }}">{{ (lic.matricula ~ ' - ' if lic.matricula else '') ~ (lic.colaborador or '') }}</td>
+        {% if not filial %}<td style="{{ td }}">{{ filial_by_license.get(lic.id, '') }}</td>{% endif %}
         <td style="{{ td }}">{{ lic.centro_custo or '' }}</td>
     </tr>
     {% endfor %}
 </table>
+{% if filial %}
+<p>Em caso de dúvida, procure a equipe de TI da sede.</p>
+{% else %}
 <p><a href="{{ base_url }}/softwares/contratados/?f_situacao={{ 'Vence em até 30 dias'|urlencode }}">Abrir as licenças no SAMI</a></p>
+{% endif %}
 <p style="color:#6c757d;font-size:12px;">Mensagem automática do SAMI. Não responda este e-mail.</p>

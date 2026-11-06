@@ -850,6 +850,8 @@ class SoftwareProduct(db.Model):
     fabricante = db.Column(db.String(120), nullable=True)
     # Padrão sugerido ao cadastrar/renovar licenças deste software.
     perpetua_padrao = db.Column(db.Boolean, nullable=True)
+    # Avisar por e-mail quando licenças deste software estiverem vencendo (sede e obras).
+    notify_expiry = db.Column(db.Boolean, nullable=False, default=False)
     observacao = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     created_by = db.Column(db.String(80), nullable=True)

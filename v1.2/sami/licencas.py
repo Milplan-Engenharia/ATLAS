@@ -413,7 +413,7 @@ def link_supplier(lic: SoftwareLicense, supplier: SoftwareSupplier | None) -> No
 
 
 def save_product(product: SoftwareProduct, nome: str, sigla: str, fabricante: str | None, perpetua_padrao,
-                 performed_by: str) -> str | None:
+                 performed_by: str, notify_expiry: bool = False) -> str | None:
     """Cria/altera um software do catálogo; renomear atualiza a cópia nas licenças.
     A sigla não muda depois de criada (forma os códigos das licenças)."""
     nome, sigla = upper_text(nome), normalize_sigla(sigla)
@@ -436,6 +436,7 @@ def save_product(product: SoftwareProduct, nome: str, sigla: str, fabricante: st
     product.nome = nome
     product.fabricante = upper_text(fabricante)
     product.perpetua_padrao = perpetua_padrao
+    product.notify_expiry = notify_expiry
     db.session.flush()
     SoftwareLicense.query.filter_by(product_id=product.id).update({"descricao": product.nome, "grupo": product.sigla})
     return None
