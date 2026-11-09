@@ -94,10 +94,69 @@
                 </div>
             </div>
         </div>
-        <div class="card-footer"><button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar retenção</button></div>
+        <div class="card-footer d-flex flex-wrap gap-2">
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar retenção</button>
+            <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#m365-snapshots-lista">
+                <i class="bi bi-list-ul me-1"></i>Ver snapshots <span class="badge text-bg-secondary ms-1">{{ m365_snapshots|length }}</span>
+            </button>
+        </div>
     </form>
 </div>
 {{ source_schedule_card(source_schedules['snapshot']) }}
+
+<div class="modal fade" id="m365-snapshots-lista" tabindex="-1" aria-labelledby="m365-snapshots-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="m365-snapshots-titulo"><i class="bi bi-camera me-1"></i>Snapshots do ambiente Microsoft</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body p-0">
+                {% if m365_snapshots %}
+                <div class="table-responsive">
+                <table class="table table-hover table-sm align-middle mb-0 table-sami table-center">
+                    <thead class="table-light">
+                        <tr><th class="ps-3">Snapshot</th><th>Fonte</th><th>Contas</th><th>Licenças atribuídas</th><th>Sites</th>
+                            <th>Armazenamento em</th><th>Registros Protheus</th><th>Gravado</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                    {% for s in m365_snapshots %}
+                        <tr>
+                            <td class="ps-3 fw-semibold">{{ s.label }}{% if s.note %}<div class="small text-secondary fw-normal">{{ s.note }}</div>{% endif %}</td>
+                            <td>{{ m365_snapshot_sources.get(s.source, s.source) }}</td>
+                            <td>{{ '{:,}'.format(s.accounts_count).replace(',', '.') }}</td>
+                            <td>{{ '{:,}'.format(s.assignments_count).replace(',', '.') }}</td>
+                            <td>{{ s.sites_count }}</td>
+                            <td>{{ s.storage_report_date.strftime('%d/%m/%Y') if s.storage_report_date else '—' }}</td>
+                            <td>{{ '{:,}'.format(s.employees_count).replace(',', '.') }}
+                                <div class="small text-secondary">{{ 'view' if s.protheus_source == 'view' else s.protheus_source }}</div></td>
+                            <td class="small">{{ s.taken_at|brt('%d/%m/%Y %H:%M') }}<div class="text-secondary">{{ s.taken_by }}</div></td>
+                            <td class="pe-3">
+                                {% if s.id in m365_snapshots_used %}
+                                    <span class="badge text-bg-secondary" title="Usado no faturamento {{ m365_snapshots_used[s.id] }}">em uso ({{ m365_snapshots_used[s.id] }})</span>
+                                {% else %}
+                                <form method="post" action="{{ url_for('faturamento.snapshot_excluir', snapshot_id=s.id) }}"
+                                      onsubmit="return confirm('Excluir o {{ s.label }}?');">
+                                    <button class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
+                                </form>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                </div>
+                {% else %}
+                <p class="text-secondary p-3 mb-0">Nenhum snapshot ainda.</p>
+                {% endif %}
+            </div>
+            <div class="modal-footer small text-secondary justify-content-start">
+                Novo snapshot na hora: <a href="{{ url_for('faturamento.index') }}">Microsoft &gt; Faturamento</a> &gt; "Novo snapshot".
+                Os em uso por um faturamento não podem ser excluídos.
+            </div>
+        </div>
+    </div>
+</div>
 
 <div class="card card-outline card-secondary mb-3" id="m365-fixos">
     <div class="card-header">

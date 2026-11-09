@@ -193,9 +193,57 @@ class EmcCredential(db.Model):
     api_key_encrypted = db.Column(db.Text, nullable=False, default="")
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     updated_by = db.Column(db.String(80), nullable=True)
+    # Dias que os snapshots diários da API ficam guardados (1 a 180), como os do Microsoft.
+    snapshot_retention_days = db.Column(db.Integer, nullable=False, default=90)
 
     def is_configured(self) -> bool:
         return bool(self.cnpj and self.api_key_encrypted)
+
+
+class EmcSnapshot(db.Model):
+    """Foto do que a API de Itens de Contrato da EMC devolveu num dia (sami/emc_snapshots.py).
+    Guardada para uso futuro (histórico do parque contratado); hoje só é listada."""
+
+    __tablename__ = "emc_snapshots"
+
+    SOURCE_MANUAL = "manual"
+    # Snapshot diário da tarefa "SAMI - Snapshot EMC": é o único apagado pela retenção
+    # (EmcCredential.snapshot_retention_days); os tirados na tela ficam até alguém excluir.
+    SOURCE_SCHEDULED = "agendado"
+    SOURCE_LABELS = {SOURCE_MANUAL: "Tirado na tela", SOURCE_SCHEDULED: "Diário (agendado)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    taken_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
+    taken_by = db.Column(db.String(80), nullable=False)
+    source = db.Column(db.String(10), nullable=False, default=SOURCE_MANUAL)
+    collected_on = db.Column(db.Date, nullable=True)  # dia (Brasília)
+    note = db.Column(db.String(255), nullable=True)
+    items_count = db.Column(db.Integer, nullable=False, default=0)
+    contracts_count = db.Column(db.Integer, nullable=False, default=0)
+    total_value = db.Column(db.Float, nullable=True)  # soma do "valor" dos itens
+
+    @property
+    def label(self) -> str:
+        day = self.collected_on.strftime("%d/%m/%Y") if self.collected_on else "?"
+        return f"Snapshot nº {self.id} — {day}"
+
+
+class EmcSnapshotItem(db.Model):
+    """Um item de contrato no snapshot: os campos da API e o JSON completo do item."""
+
+    __tablename__ = "emc_snapshot_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("emc_snapshots.id"), nullable=False, index=True)
+    serie = db.Column(db.String(100), nullable=True)
+    serial_key = db.Column(db.String(8), nullable=True, index=True)
+    numero_contrato = db.Column(db.String(50), nullable=True)
+    imobilizado = db.Column(db.String(50), nullable=True)
+    modelo = db.Column(db.String(255), nullable=True)
+    valor = db.Column(db.Float, nullable=True)
+    data_inicio = db.Column(db.String(20), nullable=True)
+    cnpj = db.Column(db.String(20), nullable=True)
+    raw = db.Column(db.Text, nullable=True)  # item como veio da API (JSON)
 
 
 class SharePointConfig(db.Model):
@@ -1585,6 +1633,19 @@ class TelecomConfig(db.Model):
     no_general_share = db.Column(db.String(255), nullable=False, default="M.002, M.902")
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
+
+
+class TelecomReportException(db.Model):
+    """Linhas fora da lista "Linhas de colaboradores demitidos" do relatório de inconformidades
+    (Configurações > Notificações > Telefonia): ex.: linha que a sede mantém com o desligado de propósito."""
+
+    __tablename__ = "telecom_report_exceptions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    line = db.Column(db.String(20), unique=True, nullable=False)  # só dígitos, DDD + número
+    note = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
 
 
 class TelecomBilling(db.Model):

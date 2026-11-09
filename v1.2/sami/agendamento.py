@@ -7,7 +7,7 @@ Windows rodam a cada poucos minutos e só executam quando está na hora:
 
 - fontes: cada tarefa ("SAMI - Absolute", "SAMI - EMC", "SAMI - Softwares",
   "SAMI - Solicitacoes", "SAMI - Comprovantes", "SAMI - Protheus", "SAMI - Licencas M365",
-  "SAMI - Snapshot Microsoft") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
+  "SAMI - Snapshot Microsoft", "SAMI - Snapshot EMC") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
   trabalhar. Rodado à mão (sem `--agendado`), o script executa na hora, como sempre;
 - e-mails: "SAMI - E-mails" (scripts/enviar_emails.py -> notifications.run_scheduled).
 
@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 
 from sami.config import is_test_mode
 from sami.extensions import db
-from sami.models import EmcReceiptConfig, M365Snapshot, SharePointConfig, SourceSchedule, SyncState
+from sami.models import EmcReceiptConfig, EmcSnapshot, M365Snapshot, SharePointConfig, SourceSchedule, SyncState
 from sami.timezone import now_brasilia, to_brasilia
 
 CATCH_UP = timedelta(hours=12)
@@ -259,6 +259,15 @@ SOURCES: dict[str, Source] = {
             "Configurações > Microsoft (os usados por um faturamento ficam).",
         ),
         Source(
+            "emc_snapshot",
+            "Snapshot da API da EMC",
+            "SAMI - Snapshot EMC",
+            60,
+            {"enabled": True, "frequency": SourceSchedule.FREQ_DAILY, "weekdays": "0,1,2,3,4,5,6", "send_time": "18:00"},
+            help="Guarda tudo o que a API de Itens de Contrato devolveu no dia, para uso futuro. Os snapshots diários são "
+            "apagados depois do tempo de retenção definido acima (os tirados na tela ficam).",
+        ),
+        Source(
             "colaboradores",
             "Novos colaboradores (Protheus)",
             "SAMI - E-mails",
@@ -300,6 +309,9 @@ def last_sync_at(key: str) -> datetime | None:
     if key == "snapshot":
         return db.session.query(db.func.max(M365Snapshot.taken_at)).filter(
             M365Snapshot.source == M365Snapshot.SOURCE_SCHEDULED).scalar()
+    if key == "emc_snapshot":
+        return db.session.query(db.func.max(EmcSnapshot.taken_at)).filter(
+            EmcSnapshot.source == EmcSnapshot.SOURCE_SCHEDULED).scalar()
     state = SyncState.query.filter_by(source=key).first()
     return state.last_synced_at if state else None
 

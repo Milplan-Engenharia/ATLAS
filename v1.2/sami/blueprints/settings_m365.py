@@ -14,7 +14,7 @@ from sami import m365
 from sami.blueprints.settings import bp
 from sami.extensions import db
 from sami.faturamento import MAX_RETENTION_DAYS, prune_snapshots
-from sami.models import (M365ApiToken, M365FixedAccount, M365Participant, M365Sku, M365Snapshot, SharePointConfig,
+from sami.models import (LattineBilling, M365ApiToken, M365FixedAccount, M365Participant, M365Sku, M365Snapshot, SharePointConfig,
                          User)
 from sami.security import encrypt_secret
 from sami.sharepoint_client import SharePointError
@@ -46,6 +46,9 @@ def settings_context() -> dict:
         "m365_participant_count": sum(1 for p in participants.values() if p.is_requester or p.is_provisioner),
         "snapshot_max_retention": MAX_RETENTION_DAYS,
         "m365_fixed_accounts": M365FixedAccount.query.order_by(M365FixedAccount.cost_center, M365FixedAccount.email).all(),
+        "m365_snapshots": M365Snapshot.query.order_by(M365Snapshot.taken_at.desc()).all(),
+        "m365_snapshots_used": {b.snapshot_id: b.competencia for b in LattineBilling.query.filter(LattineBilling.snapshot_id.isnot(None))},
+        "m365_snapshot_sources": M365Snapshot.SOURCE_LABELS,
         "snapshot_counts": {
             "diarios": M365Snapshot.query.filter_by(source=M365Snapshot.SOURCE_SCHEDULED).count(),
             "mais_antigo": db.session.query(db.func.min(M365Snapshot.taken_at))

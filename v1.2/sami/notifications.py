@@ -33,7 +33,8 @@ from sami.agendamento import claim, due_occurrence, finish
 from sami.config import is_test_mode
 from sami.emc_lookup import branch_names
 from sami.extensions import db
-from sami.inconformidades import DESCRIPTIONS, DETAIL_LABELS, REPORT_MODULES, branch_report, collect, module_label
+from sami.inconformidades import (DESCRIPTIONS, DETAIL_LABELS, REPORT_MODULES, TABLE_HEADERS, branch_report, collect,
+                                  module_label, unit)
 from sami.mailer import MailError, send_mail, split_addresses
 from sami.models import (
     ApprovalNotificationConfig,
@@ -76,6 +77,7 @@ PLACEHOLDERS = {
     "data": "Data do envio (dd/mm/aaaa)",
     "total": "Quantidade de inconformidades",
     "maquinas": "Quantidade de máquinas com inconformidade",
+    "itens": "Quantidade de licenças vencendo e linhas de demitidos",
     "resumo": "Lista com a quantidade por módulo",
     "tabelas": "Tabelas com as máquinas de cada módulo",
 }
@@ -239,15 +241,18 @@ def build_inconformity_email(cfg: InconformityReportConfig, report, subject_temp
         report=report,
         module_label=module_label,
         detail_labels=DETAIL_LABELS,
+        table_headers=TABLE_HEADERS,
     )
     summary = render_template(
-        "email/inconformidades_resumo.html", report=report, module_label=module_label, descriptions=DESCRIPTIONS
+        "email/inconformidades_resumo.html", report=report, module_label=module_label, descriptions=DESCRIPTIONS,
+        unit=unit,
     )
     values = {
         "filial": report.filial,
         "data": now_brasilia().strftime("%d/%m/%Y"),
         "total": report.total,
         "maquinas": report.device_total,
+        "itens": sum(len(rows) for rows in report.tables.values()),
         "resumo": Markup(summary),
         "tabelas": Markup(tables),
     }

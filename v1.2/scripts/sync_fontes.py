@@ -2,7 +2,8 @@
 comprovantes de entrega da EMC (e-mail -> desktops no Envio à Obra), a view do Protheus
 (licenças de software — Softwares > Contratados), as licenças do Microsoft 365
 (Microsoft > Movimentações de Licenças) ou o snapshot diário do ambiente Microsoft
-(Microsoft > Faturamento; tarefa "SAMI - Snapshot Microsoft", também apaga os fora da retenção).
+(Microsoft > Faturamento; tarefa "SAMI - Snapshot Microsoft", também apaga os fora da retenção) ou o
+snapshot diário da API da EMC (tarefa "SAMI - Snapshot EMC", idem).
 
 Mesma sincronização do botão "Atualizar dados" das telas (`data_sync.sync_absolute` /
 `data_sync.sync_emc`) e do "Ler comprovantes agora" do Envio à Obra
@@ -34,13 +35,15 @@ from sami.agendamento import SOURCES, claim, finish  # noqa: E402
 from sami.comprovantes_emc import process_receipts  # noqa: E402
 from sami.config import BASE_DIR  # noqa: E402
 from sami.data_sync import sync_absolute, sync_emc  # noqa: E402
+from sami.emc_snapshots import EmcSnapshotError  # noqa: E402
+from sami.emc_snapshots import daily_snapshot as emc_daily_snapshot  # noqa: E402
 from sami.extensions import db  # noqa: E402
 from sami.faturamento import FaturamentoError, daily_snapshot  # noqa: E402
 from sami.m365 import refresh as refresh_m365  # noqa: E402
 from sami.timezone import BRASILIA  # noqa: E402
 
 LOG_PATH = os.path.join(BASE_DIR, "logs", "sync_fontes.log")
-FONTES = ("absolute", "emc", "comprovantes", "m365", "snapshot")
+FONTES = ("absolute", "emc", "comprovantes", "m365", "snapshot", "emc_snapshot")
 
 log = logging.getLogger("sync_fontes")
 
@@ -78,6 +81,12 @@ def sync(fonte: str) -> tuple[bool, str]:
         try:
             return True, daily_snapshot(performed_by)
         except FaturamentoError as exc:
+            db.session.rollback()
+            return False, str(exc)
+    if fonte == "emc_snapshot":
+        try:
+            return True, emc_daily_snapshot(performed_by)
+        except EmcSnapshotError as exc:
             db.session.rollback()
             return False, str(exc)
     if fonte == "absolute":

@@ -27,6 +27,7 @@ from sami.models import (
     LicenseNotificationConfig,
     LicenseNotificationRecipient,
     SoftwareProduct,
+    TelecomReportException,
     User,
 )
 from sami.notifications import (
@@ -67,7 +68,8 @@ def settings_context() -> dict:
     inconf = get_inconformity_config()
     approvals = get_approval_config()
     branches = sync_branches()
-    collected = collect()
+    # Sem a telefonia: ela lê o Protheus na hora, e a tela abre sem depender dele.
+    collected = collect([m for m in REPORT_MODULES if m != "telefonia"])
     counts = {
         b.id: branch_report(b.filial, b.module_list, collected).total if b.module_list else 0 for b in branches
     }
@@ -82,6 +84,7 @@ def settings_context() -> dict:
         "inconf_schedule": schedule_summary(inconf),
         "inconf_next": next_occurrence(inconf) if inconf.enabled else None,
         "report_modules": [(m, module_label(m), DESCRIPTIONS[m]) for m in REPORT_MODULES],
+        "telecom_exceptions": TelecomReportException.query.order_by(TelecomReportException.line).all(),
         "approval_cfg": approvals,
         "approval_recipients": ApprovalNotificationRecipient.query.order_by(ApprovalNotificationRecipient.email).all(),
         "approval_schedule": schedule_summary(approvals),
@@ -549,6 +552,58 @@ def preview_template():
         get_inconformity_config(), report, request.form.get("subject") or " ", request.form.get("body") or " "
     )
     return jsonify(subject=subject, html=html, total=report.total)
+
+
+# ---------------------------------------------------------------------------
+# Telefonia: linhas fora da lista de linhas de demitidos
+# ---------------------------------------------------------------------------
+
+TELEFONIA_TAB = "#notif-telefonia"
+
+
+@bp.route("/notificacoes/telefonia/excecoes", methods=["POST"])
+@login_required
+def add_telecom_exception():
+    from sami.telefonia import _phone, normalize_line
+
+    line = normalize_line(request.form.get("linha"))
+    if len(line) not in (10, 11):
+        flash("Informe a linha com DDD (ex.: 31 99999-9999).", "danger")
+        return _settings(TELEFONIA_TAB)
+    if TelecomReportException.query.filter_by(line=line).first():
+        flash(f"A linha {_phone(line)} já está na lista.", "info")
+        return _settings(TELEFONIA_TAB)
+    note = (request.form.get("observacao") or "").strip()[:255] or None
+    db.session.add(TelecomReportException(line=line, note=note, created_by=current_user.username))
+    db.session.commit()
+    flash(f"Linha {_phone(line)} fora do relatório de linhas de demitidos.", "success")
+    return _settings(TELEFONIA_TAB)
+
+
+@bp.route("/notificacoes/telefonia/excecoes/<int:item_id>/excluir", methods=["POST"])
+@login_required
+def delete_telecom_exception(item_id):
+    from sami.telefonia import _phone
+
+    item = db.session.get(TelecomReportException, item_id) or abort(404)
+    db.session.delete(item)
+    db.session.commit()
+    flash(f"Linha {_phone(item.line)} volta a ser conferida no relatório.", "success")
+    return _settings(TELEFONIA_TAB)
+
+
+@bp.route("/notificacoes/telefonia/previa")
+@login_required
+def preview_dismissed_lines():
+    """Linhas de demitidos agora, por filial (lê a view do Protheus), para conferir a lista."""
+    from sami.inconformidades import dismissed_lines_by_branch
+
+    try:
+        by_branch = dismissed_lines_by_branch()
+    except Exception as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc))
+    return jsonify(ok=True, branches=[{"filial": f, "rows": [list(r) for r in rows]} for f, rows in sorted(by_branch.items())])
 
 
 # ---------------------------------------------------------------------------

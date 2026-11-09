@@ -33,6 +33,9 @@
         <button class="nav-link" data-bs-toggle="tab" data-sub-tab data-bs-target="#notif-tab-avisos" type="button" role="tab"><i class="bi bi-megaphone me-1"></i>Avisos</button>
     </li>
     <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-sub-tab data-bs-target="#notif-tab-telefonia" type="button" role="tab"><i class="bi bi-telephone me-1"></i>Telefonia</button>
+    </li>
+    <li class="nav-item" role="presentation">
         <button class="nav-link" data-bs-toggle="tab" data-sub-tab data-bs-target="#notif-tab-log" type="button" role="tab"><i class="bi bi-clock-history me-1"></i>LOG</button>
     </li>
 </ul>
@@ -97,7 +100,7 @@
                         {% for module_id, label, description in report_modules %}
                             <th class="text-center" title="{{ description }}">{{ label }}</th>
                         {% endfor %}
-                        <th class="text-center" title="Inconformidades atuais nos módulos marcados">Atuais</th>
+                        <th class="text-center" title="Inconformidades atuais nos itens marcados (a telefonia lê o Protheus e só é conferida no envio)">Atuais</th>
                         <th>Última execução</th>
                         <th class="pe-3"></th>
                     </tr>
@@ -386,6 +389,67 @@
 {{ source_schedule_card(source_schedules['colaboradores']) }}
 </div>
 
+<div class="tab-pane fade" id="notif-tab-telefonia" role="tabpanel">
+{# ================= Telefonia: linhas de demitidos ================= #}
+<div class="card card-outline card-secondary" id="notif-telefonia">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-telephone-x me-1"></i>Linhas de colaboradores demitidos</h3>
+        <div class="card-tools small text-secondary">{{ telecom_exceptions|length }} linha(s) fora do relatório</div>
+    </div>
+    <div class="card-body">
+        <p class="small text-secondary">
+            No <a href="#notif-inconformidades">relatório de inconformidades</a>, a coluna "{{ report_modules|selectattr(0, 'equalto', 'telefonia')|map(attribute=1)|first }}"
+            lista para cada filial/obra as linhas da view de movimentação das linhas (Conexões &gt; Protheus, "Faturamento Telefonia")
+            cujo colaborador está demitido (<code>RA_DEMISSA</code> preenchida) e que continuam com ele (<code>ZZ4_DTFIM</code> em branco).
+            A filial é a do colaborador (<code>RA_FILIAL</code>). As linhas abaixo nunca entram nessa lista.
+        </p>
+        <form method="post" action="{{ url_for('notificacoes.add_telecom_exception') }}" class="row g-2 align-items-end mb-3">
+            <div class="col-md-3">
+                <label for="tel_exc_linha" class="form-label">Linha</label>
+                <input class="form-control" id="tel_exc_linha" name="linha" required placeholder="(31) 99999-9999" inputmode="tel" maxlength="20">
+            </div>
+            <div class="col-md-6">
+                <label for="tel_exc_obs" class="form-label">Motivo <span class="text-secondary small">(opcional)</span></label>
+                <input class="form-control" id="tel_exc_obs" name="observacao" maxlength="255">
+            </div>
+            <div class="col-md-3">
+                <button type="submit" class="btn btn-primary w-100"><i class="bi bi-plus-lg me-1"></i>Adicionar à lista</button>
+            </div>
+        </form>
+        {% if telecom_exceptions %}
+        <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0 table-sami">
+                <thead class="table-light"><tr><th>Linha</th><th>Motivo</th><th>Incluída</th><th></th></tr></thead>
+                <tbody>
+                {% for e in telecom_exceptions %}
+                    <tr>
+                        <td class="fw-semibold text-nowrap">{{ e.line|telefone }}</td>
+                        <td class="small">{{ e.note or '—' }}</td>
+                        <td class="small text-secondary">{{ e.created_at|brt('%d/%m/%Y') }}{% if e.created_by %} por {{ e.created_by }}{% endif %}</td>
+                        <td class="text-end">
+                            <form method="post" action="{{ url_for('notificacoes.delete_telecom_exception', item_id=e.id) }}"
+                                  onsubmit="return confirm('Voltar a conferir a linha {{ e.line|telefone }} no relatório?');">
+                                <button class="btn btn-outline-danger btn-sm" title="Remover da lista"><i class="bi bi-trash"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="small text-secondary mb-0">Nenhuma linha na lista: todas as linhas de demitidos entram no relatório.</p>
+        {% endif %}
+    </div>
+    <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+        <button type="button" class="btn btn-outline-primary btn-sm" data-tel-previa="{{ url_for('notificacoes.preview_dismissed_lines') }}">
+            <i class="bi bi-search me-1"></i>Ver as linhas de demitidos agora</button>
+        <span class="small text-secondary">Consulta a view do Protheus na hora, já sem as linhas da lista.</span>
+    </div>
+    <div class="card-body border-top d-none" id="tel-previa"></div>
+</div>
+</div>
+
 <div class="tab-pane fade" id="notif-tab-log" role="tabpanel">
 {# ================= Registro de envios ================= #}
 <div class="card card-outline card-secondary">
@@ -429,3 +493,31 @@
 </div>
 </div>
 </div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    var btn = document.querySelector("[data-tel-previa]");
+    var box = document.getElementById("tel-previa");
+    if (!btn || !box) return;
+    function esc(t) { var d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
+    btn.addEventListener("click", function () {
+        btn.disabled = true;
+        box.classList.remove("d-none");
+        box.innerHTML = '<span class="text-secondary small">Consultando o Protheus...</span>';
+        fetch(btn.dataset.telPrevia, {credentials: "same-origin"}).then(function (r) { return r.json(); }).then(function (data) {
+            if (!data.ok) { box.innerHTML = '<div class="text-danger small">Não foi possível ler a view: ' + esc(data.error) + "</div>"; return; }
+            if (!data.branches.length) { box.innerHTML = '<div class="text-success small">Nenhuma linha de colaborador demitido.</div>'; return; }
+            var html = "";
+            data.branches.forEach(function (b) {
+                html += '<h4 class="h6 fw-semibold mt-2">' + esc(b.filial) + ' <span class="badge text-bg-warning">' + b.rows.length + "</span></h4>";
+                html += '<div class="table-responsive"><table class="table table-sm mb-2"><thead class="table-light"><tr><th>Linha</th><th>Colaborador</th><th>Matrícula</th><th>Demissão</th><th>Com a linha desde</th><th>Aparelho</th></tr></thead><tbody>';
+                b.rows.forEach(function (r) { html += "<tr>" + r.map(function (c) { return "<td class=\"small\">" + esc(c) + "</td>"; }).join("") + "</tr>"; });
+                html += "</tbody></table></div>";
+            });
+            box.innerHTML = html;
+        }).catch(function () {
+            box.innerHTML = '<div class="text-danger small">Falha na consulta.</div>';
+        }).finally(function () { btn.disabled = false; });
+    });
+});
+</script>

@@ -78,6 +78,10 @@ def create_app(config_class=Config):
 
     # Datas do banco (UTC) sempre exibidas no horário de Brasília: {{ dt|brt }}.
     app.add_template_filter(format_brasilia, "brt")
+    # Linha telefônica só com dígitos -> (31) 99999-9999.
+    from sami.telefonia import _phone
+
+    app.add_template_filter(lambda line: _phone(line or ""), "telefone")
     # Contadores do Absolute (ativos x agente desativado) — templates/_listagem.html (absolute_device_counts).
     from sami.models import Device
 

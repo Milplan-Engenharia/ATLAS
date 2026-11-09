@@ -21,7 +21,7 @@
 {% block content %}
 <div class="callout callout-info mb-3 small">
     <strong>Como fechar uma competência:</strong>
-    1) tire um <a href="#snapshots">snapshot</a> do ambiente Microsoft no dia de referência (contas, licenças, armazenamento e Protheus);
+    1) tire um snapshot do ambiente Microsoft no dia de referência (contas, licenças, armazenamento e Protheus) ou use o diário{% if current_user.is_admin %} (<a href="{{ url_for('settings.index') }}#m365-snapshots">ver os snapshots</a>){% endif %};
     2) importe a planilha do pedido da Lattine — a competência sai do nome do arquivo;
     3) confira na competência os totais com a NF e as pendências;
     4) exporte o rateio e feche.
@@ -62,55 +62,6 @@
     </div>
     {% else %}
     <div class="card-body text-secondary">Nenhuma competência ainda: importe a planilha do pedido da Lattine.</div>
-    {% endif %}
-</div>
-
-{# Snapshots #}
-<div class="card card-outline card-secondary mb-3" id="snapshots">
-    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-camera me-1"></i>Snapshots do ambiente Microsoft</h3></div>
-    {% if snapshots %}
-    <div class="card-body p-0 table-responsive">
-        <table class="table table-hover table-sm align-middle mb-0 table-sami table-center">
-            <thead class="table-light">
-                <tr>
-                    <th class="ps-3">Snapshot</th>
-                    <th>Fonte</th>
-                    <th class="text-end">Contas</th>
-                    <th class="text-end">Licenças atribuídas</th>
-                    <th class="text-end">Sites</th>
-                    <th>Armazenamento em</th>
-                    <th class="text-end">Registros Protheus</th>
-                    <th>Gravado</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-            {% for s in snapshots %}
-                <tr>
-                    <td class="ps-3 fw-semibold">{{ s.label }}{% if s.note %}<div class="small text-secondary fw-normal">{{ s.note }}</div>{% endif %}</td>
-                    <td>{{ source_labels.get(s.source, s.source) }}</td>
-                    <td class="text-end">{{ '{:,}'.format(s.accounts_count).replace(',', '.') }}</td>
-                    <td class="text-end">{{ '{:,}'.format(s.assignments_count).replace(',', '.') }}</td>
-                    <td class="text-end">{{ s.sites_count }}</td>
-                    <td>{{ s.storage_report_date.strftime('%d/%m/%Y') if s.storage_report_date else '—' }}</td>
-                    <td class="text-end">{{ '{:,}'.format(s.employees_count).replace(',', '.') }}
-                        <div class="small text-secondary">{{ 'view' if s.protheus_source == 'view' else s.protheus_source }}</div></td>
-                    <td class="small">{{ s.taken_at|brt('%d/%m/%Y %H:%M') }}<div class="text-secondary">{{ s.taken_by }}</div></td>
-                    <td class="text-end pe-3">
-                        {% if s.id not in used_snapshots %}
-                        <form method="post" action="{{ url_for('faturamento.snapshot_excluir', snapshot_id=s.id) }}"
-                              onsubmit="return confirm('Excluir o {{ s.label }}?');">
-                            <button class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
-                        </form>
-                        {% else %}<span class="badge text-bg-secondary">em uso</span>{% endif %}
-                    </td>
-                </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-    </div>
-    {% else %}
-    <div class="card-body text-secondary">Nenhum snapshot ainda.</div>
     {% endif %}
 </div>
 

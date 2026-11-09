@@ -555,7 +555,9 @@ planilha de `Documentação/Faturamento Lattine/gerar_rateio_lattine.py`. Regras
   a view do Protheus (sem CSV: a view precisa estar configurada) e grava com origem "agendado".
   A cada execução apaga os snapshots diários mais antigos que a retenção
   (`m365_config.snapshot_retention_days`, 1 a 180 dias, padrão 90, na mesma tela). Não apaga os
-  usados por um faturamento nem os tirados ou importados na tela.
+  usados por um faturamento nem os tirados ou importados na tela. A lista dos snapshots fica em
+  Configurações > Licenças M365 (botão "Ver snapshots" no card da retenção); o "Novo snapshot"
+  continua na tela inicial do Faturamento.
 - **Pedido** (`lattine_billings`, `lattine_billing_items`) — importação da planilha
   "PEDIDOS MILPLAN - <MÊS>_<AA>.xlsx": blocos "Nome da assinatura" e seção de cada um (anual,
   mensal, adições, consumo); competência pelo nome do arquivo. Nome da licença no pedido ->
@@ -616,7 +618,17 @@ Substitui as planilhas `Conta_Vivo.xlsm` / `Conta_VIVO_SEDE_<ano>.xlsx`. Regras 
 
 **Configurações > Geral > Notificações** tem o menu superior Inconformidades (relatório por
 filial/obra e solicitações aguardando aprovação), Avisos (licenças vencendo e novos colaboradores)
-e LOG (últimos envios).
+Telefonia (linhas fora do relatório) e LOG (últimos envios).
+
+- **Relatório de inconformidades por filial/obra** (`sami/inconformidades.py`): além dos módulos
+  por máquina (Nome do Dispositivo, Windows 10, Softwares), cada filial tem chave para
+  **Licenças de software vencendo** (licenças dos usuários da obra que vencem dentro da maior
+  antecedência do aviso de licenças, só softwares com o aviso ligado no Catálogo) e **Linhas de
+  colaboradores demitidos** (view "Faturamento Telefonia" de Conexões > Protheus, lida na hora do
+  envio: `RA_DEMISSA` preenchida e `ZZ4_DTFIM` em branco, filial do colaborador por `RA_FILIAL`).
+  As linhas da aba Telefonia (`telecom_report_exceptions`) nunca entram. Se o Protheus falhar, o
+  e-mail sai com o aviso de que a telefonia não foi conferida. A coluna "Atuais" da tela não conta
+  a telefonia (a tela não consulta o Protheus).
 
 - **Contatos das Filiais** (Configurações > Geral, tabela `branch_contacts`): cadastro único de
   quem recebe os alertas de cada filial. Todo e-mail enviado às obras deve usar
@@ -735,6 +747,16 @@ de erro da EMC). Corrigido em `sami/emc_client.py` enviando sempre um `User-Agen
 de navegador comum (`BROWSER_HEADERS`). Validado com credenciais reais após a correção:
 1.478 itens de contrato sincronizados, com 841 de 861 dispositivos do Absolute (97,7%)
 batendo pela chave de série — confirma que a regra dos últimos 8 dígitos está correta.
+
+### Snapshots da API da EMC
+
+`sami/emc_snapshots.py`, mesmo modelo dos snapshots do Microsoft: a tarefa `SAMI - Snapshot EMC`
+(`scripts/sync_fontes.py emc_snapshot --agendado`, padrão todos os dias às 18:00, agenda em
+Configurações > Conexões > EMC) grava em `emc_snapshots`/`emc_snapshot_items` tudo o que
+`/v1/itenscontrato` devolveu (campos conhecidos + JSON completo do item em `raw`) e apaga os
+diários mais antigos que a retenção (`emc_credential.snapshot_retention_days`, 1 a 180, padrão 90).
+"Tirar snapshot agora" grava um manual, que só sai quando alguém exclui. Ainda sem uso além da
+lista: guardados para o histórico do parque contratado.
 
 ## Fuso horário (horário de Brasília)
 

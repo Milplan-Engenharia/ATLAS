@@ -1,6 +1,7 @@
 """Microsoft > Faturamento — rateio da fatura da Lattine entre obras/filiais e sede.
 
-Tela inicial: faturamentos por competência, snapshots do ambiente Microsoft e o mapa de
+Tela inicial: faturamentos por competência, novo snapshot do ambiente Microsoft (a lista fica em
+Configurações > Licenças M365) e o mapa de
 licenças do pedido. Detalhe da competência: conferência (pedido x NF x rateio), escolha do
 snapshot, rateio total, de licenças e de armazenamento, exportação em .xlsx e fechamento.
 Regras e cálculos em sami/faturamento.py.
@@ -55,19 +56,15 @@ def index():
     totals = {}
     for b in billings:
         totals[b.id] = round(sum(float(i.valor or 0) for i in b.items), 2)
-    used = {b.snapshot_id for b in billings if b.snapshot_id}
     return render_template(
         "faturamento.html",
         module_id=MODULE_ID,
         billings=billings,
         totals=totals,
-        snapshots=M365Snapshot.query.order_by(M365Snapshot.taken_at.desc()).all(),
-        used_snapshots=used,
         sku_map=sorted(LattineSkuMap.query.all(), key=lambda m: m.order_name),
         tipo_labels=LattineSkuMap.TIPO_LABELS,
         graph_ready=m365.is_ready(),
         protheus_ready=fat.protheus_view_ready(),
-        source_labels=M365Snapshot.SOURCE_LABELS,
         rules=fat.RULES,
     )
 
@@ -102,7 +99,7 @@ def snapshot_graph():
     else:
         flash(f"{snap.label} gravado: {snap.accounts_count} conta(s), {snap.assignments_count} licença(s) atribuída(s), "
               f"{snap.sites_count} site(s), {snap.employees_count} registro(s) do Protheus.", "success")
-    return redirect(request.form.get("voltar") or url_for("faturamento.index") + "#snapshots")
+    return redirect(request.form.get("voltar") or url_for("faturamento.index"))
 
 
 @bp.route("/snapshots/arquivos", methods=["POST"])
@@ -120,7 +117,7 @@ def snapshot_arquivos():
     else:
         flash(f"{snap.label} importado: {snap.accounts_count} conta(s), {snap.assignments_count} licença(s) atribuída(s), "
               f"{snap.sites_count} site(s), {snap.employees_count} registro(s) do Protheus.", "success")
-    return redirect(url_for("faturamento.index") + "#snapshots")
+    return redirect(url_for("faturamento.index"))
 
 
 @bp.route("/snapshots/<int:snapshot_id>/excluir", methods=["POST"])
@@ -134,7 +131,8 @@ def snapshot_excluir(snapshot_id):
         flash(str(exc), "warning")
     else:
         flash(f"{label} excluído.", "success")
-    return redirect(url_for("faturamento.index") + "#snapshots")
+    # A lista dos snapshots fica em Configurações > Licenças M365.
+    return redirect(url_for("settings.index") + "#m365-snapshots-lista")
 
 
 @bp.route("/mapa", methods=["POST"])

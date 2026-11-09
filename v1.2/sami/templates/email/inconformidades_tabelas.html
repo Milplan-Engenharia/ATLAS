@@ -24,6 +24,19 @@
     </tr>
     {% endfor %}
 </table>
-{% else %}
-<p style="color:#198754;"><strong>Nenhuma inconformidade encontrada nos módulos acompanhados.</strong></p>
 {% endfor %}
+{% for module_id, rows in report.tables.items() if rows %}
+<h3 style="font-size:15px;margin:20px 0 8px 0;color:#0d6efd;">{{ module_label(module_id) }} ({{ rows|length }})</h3>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:0 0 18px 0;">
+    <tr>{% for h in table_headers[module_id] %}<th style="{{ th }}">{{ h }}</th>{% endfor %}</tr>
+    {% for row in rows %}
+    <tr>{% for cell in row %}<td style="{{ td }}">{{ cell }}</td>{% endfor %}</tr>
+    {% endfor %}
+</table>
+{% endfor %}
+{% for module_id, message in report.errors.items() %}
+<p style="color:#b02a37;"><strong>{{ module_label(module_id) }}:</strong> não foi possível conferir nesta execução ({{ message }}).</p>
+{% endfor %}
+{% if report.total == 0 and not report.errors %}
+<p style="color:#198754;"><strong>Nenhuma inconformidade encontrada nos itens acompanhados.</strong></p>
+{% endif %}

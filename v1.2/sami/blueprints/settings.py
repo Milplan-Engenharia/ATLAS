@@ -20,6 +20,7 @@ from sami.models import (
     EmcContractBranch,
     EmcCredential,
     EmcReceipt,
+    EmcSnapshot,
     InstalledSoftware,
     ProtheusApiConfig,
     ProtheusCredential,
@@ -28,7 +29,7 @@ from sami.models import (
     SyncState,
 )
 from sami.software_rules import LIST_LABELS, add_rule, clean_rule_name, normalize_name, remove_rule, rule_conflict
-from sami import protheus_api
+from sami import emc_snapshots, protheus_api
 from sami.protheus import FEATURES as PROTHEUS_FEATURES
 from sami.protheus import ProtheusError, get_views, preview, sql_error, test_connection, view_name_error
 from sami.security import decrypt_secret, encrypt_secret
@@ -108,6 +109,10 @@ def index():
         protheus_features=PROTHEUS_FEATURES,
         protheus_views=get_views(),
         emc_cred=emc_cred,
+        emc_snapshots=EmcSnapshot.query.order_by(EmcSnapshot.taken_at.desc()).all(),
+        emc_snapshot_sources=EmcSnapshot.SOURCE_LABELS,
+        emc_snapshot_counts=emc_snapshots.counts(),
+        emc_snapshot_max_retention=emc_snapshots.MAX_RETENTION_DAYS,
         branch_mappings=branch_mappings,
         regions=REGIONS,
         blacklist=[r for r in software_rules if r.list_type == SoftwareRule.BLACKLIST],
@@ -153,7 +158,7 @@ def _source_schedule_items() -> dict:
 SOURCE_TABS = {"absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
                "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint",
                "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos", "colaboradores": "#agenda-colaboradores",
-               "m365": "#agenda-m365", "snapshot": "#agenda-snapshot"}
+               "m365": "#agenda-m365", "snapshot": "#agenda-snapshot", "emc_snapshot": "#agenda-emc_snapshot"}
 
 
 @bp.route("/agenda/<source>", methods=["POST"])
@@ -780,6 +785,53 @@ def test_emc():
         flash("Conexão com a EMC validada com sucesso.", "success")
 
     return redirect(url_for("settings.index"))
+
+
+EMC_SNAPSHOTS = "#emc-snapshots"
+
+
+@bp.route("/emc/snapshots", methods=["POST"])
+@login_required
+def save_emc_snapshots():
+    """Retenção dos snapshots diários da API da EMC (1 a MAX_RETENTION_DAYS dias)."""
+    target = redirect(url_for("settings.index") + EMC_SNAPSHOTS)
+    try:
+        days = int(request.form.get("snapshot_retention_days", ""))
+    except ValueError:
+        days = 0
+    if not 1 <= days <= emc_snapshots.MAX_RETENTION_DAYS:
+        flash(f"A retenção dos snapshots deve ficar entre 1 e {emc_snapshots.MAX_RETENTION_DAYS} dias.", "danger")
+        return target
+    cred = _get_emc_credential()
+    cred.snapshot_retention_days = days
+    db.session.commit()
+    removed = emc_snapshots.prune_snapshots(days)
+    flash(f"Snapshots diários da EMC guardados por {days} dia(s)."
+          + (f" {removed} snapshot(s) mais antigo(s) apagado(s)." if removed else ""), "success")
+    return target
+
+
+@bp.route("/emc/snapshots/novo", methods=["POST"])
+@login_required
+def take_emc_snapshot():
+    try:
+        snap = emc_snapshots.capture_snapshot(current_user.username, note=request.form.get("observacao"))
+    except emc_snapshots.EmcSnapshotError as exc:
+        db.session.rollback()
+        flash(f"Snapshot da EMC não gravado: {exc}", "danger")
+        return redirect(url_for("settings.index") + EMC_SNAPSHOTS)
+    flash(f"{snap.label} da EMC gravado: {snap.items_count} item(ns) em {snap.contracts_count} contrato(s).", "success")
+    return redirect(url_for("settings.index") + "#emc-snapshots-lista")
+
+
+@bp.route("/emc/snapshots/<int:snapshot_id>/excluir", methods=["POST"])
+@login_required
+def delete_emc_snapshot(snapshot_id):
+    snap = db.session.get(EmcSnapshot, snapshot_id) or abort(404)
+    label = snap.label
+    emc_snapshots.delete_snapshot(snap)
+    flash(f"{label} da EMC excluído.", "success")
+    return redirect(url_for("settings.index") + "#emc-snapshots-lista")
 
 
 @bp.route("/emc/filiais", methods=["POST"])

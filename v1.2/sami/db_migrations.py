@@ -58,6 +58,7 @@ _COLUMNS = [
     ("software_licenses", "codigo_legado", "VARCHAR(50)"),
     ("software_licenses", "perpetua", "BOOLEAN"),
     ("software_licenses", "valor_centavos", "INTEGER"),
+    ("emc_credential", "snapshot_retention_days", "INTEGER NOT NULL DEFAULT 90"),
 ]
 
 

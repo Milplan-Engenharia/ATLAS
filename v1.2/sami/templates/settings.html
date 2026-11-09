@@ -235,6 +235,89 @@
 
         {{ source_schedule_card(source_schedules['emc']) }}
 
+        <div class="card card-outline card-secondary mb-3" id="emc-snapshots">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-camera me-1"></i>Snapshots diários da API</h3></div>
+            <form method="post" action="{{ url_for('settings.save_emc_snapshots') }}">
+                <div class="card-body">
+                    <p class="small text-secondary">A tarefa "SAMI - Snapshot EMC" guarda todo dia (horário abaixo, padrão 18:00) tudo o que a
+                        API de Itens de Contrato devolveu — os campos e o item completo como veio da EMC —, para uso futuro (histórico do
+                        parque contratado). Snapshots diários mais antigos que a retenção são apagados a cada execução; os tirados na tela
+                        não são apagados.</p>
+                    <div class="row g-3 align-items-end">
+                        <div class="col-sm-6 col-lg-3">
+                            <label for="emc_retention" class="form-label">Guardar os snapshots diários por</label>
+                            <div class="input-group">
+                                <input type="number" class="form-control" id="emc_retention" name="snapshot_retention_days"
+                                       min="1" max="{{ emc_snapshot_max_retention }}" required value="{{ emc_cred.snapshot_retention_days or 90 }}">
+                                <span class="input-group-text">dias</span>
+                            </div>
+                            <div class="form-text">De 1 a {{ emc_snapshot_max_retention }} dias.</div>
+                        </div>
+                        <div class="col-sm-6 col-lg-9 small text-secondary">
+                            {{ emc_snapshot_counts.diarios }} snapshot(s) diário(s) guardado(s){% if emc_snapshot_counts.mais_antigo %}, o mais antigo de
+                            {{ emc_snapshot_counts.mais_antigo|brt('%d/%m/%Y') }}{% endif %}.
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar retenção</button>
+                    <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#emc-snapshots-lista">
+                        <i class="bi bi-list-ul me-1"></i>Ver snapshots <span class="badge text-bg-secondary ms-1">{{ emc_snapshots|length }}</span>
+                    </button>
+                    {% if emc_cred.is_configured() %}
+                    <button type="submit" form="emc-snapshot-novo" class="btn btn-outline-secondary"><i class="bi bi-camera me-1"></i>Tirar snapshot agora</button>
+                    {% endif %}
+                </div>
+            </form>
+            {% if emc_cred.is_configured() %}
+            <form method="post" action="{{ url_for('settings.take_emc_snapshot') }}" id="emc-snapshot-novo"
+                  onsubmit="return confirm('Ler a API da EMC agora e guardar um snapshot?');"></form>
+            {% endif %}
+        </div>
+        {{ source_schedule_card(source_schedules['emc_snapshot']) }}
+
+        <div class="modal fade" id="emc-snapshots-lista" tabindex="-1" aria-labelledby="emc-snapshots-titulo" aria-hidden="true">
+            <div class="modal-dialog modal-lg modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="emc-snapshots-titulo"><i class="bi bi-camera me-1"></i>Snapshots da API da EMC</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                    </div>
+                    <div class="modal-body p-0">
+                        {% if emc_snapshots %}
+                        <div class="table-responsive">
+                        <table class="table table-hover table-sm align-middle mb-0 table-sami table-center">
+                            <thead class="table-light">
+                                <tr><th class="ps-3">Snapshot</th><th>Fonte</th><th>Itens</th><th>Contratos</th><th>Valor dos itens</th><th>Gravado</th><th></th></tr>
+                            </thead>
+                            <tbody>
+                            {% for s in emc_snapshots %}
+                                <tr>
+                                    <td class="ps-3 fw-semibold">{{ s.label }}{% if s.note %}<div class="small text-secondary fw-normal">{{ s.note }}</div>{% endif %}</td>
+                                    <td>{{ emc_snapshot_sources.get(s.source, s.source) }}</td>
+                                    <td>{{ '{:,}'.format(s.items_count).replace(',', '.') }}</td>
+                                    <td>{{ s.contracts_count }}</td>
+                                    <td class="text-nowrap">{{ s.total_value|brl if s.total_value is not none else '—' }}</td>
+                                    <td class="small">{{ s.taken_at|brt('%d/%m/%Y %H:%M') }}<div class="text-secondary">{{ s.taken_by }}</div></td>
+                                    <td class="pe-3">
+                                        <form method="post" action="{{ url_for('settings.delete_emc_snapshot', snapshot_id=s.id) }}"
+                                              onsubmit="return confirm('Excluir o {{ s.label }} da EMC?');">
+                                            <button class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                        </div>
+                        {% else %}
+                        <p class="text-secondary p-3 mb-0">Nenhum snapshot ainda.</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
         {# ---------------- Filiais x contrato ---------------- #}
         <h5 class="fw-semibold mt-4 mb-3">
             <i class="bi bi-building me-1"></i>Filiais x contrato
@@ -711,7 +794,11 @@ document.addEventListener("DOMContentLoaded", function () {
             var paneBtn = document.querySelector('[data-bs-target="#' + pane.id + '"]');
             if (paneBtn) bootstrap.Tab.getOrCreateInstance(paneBtn).show();
         }
-        setTimeout(function () { anchor.scrollIntoView(); }, 200);
+        setTimeout(function () {
+            // Âncora de uma janela (ex.: lista de snapshots depois de excluir um): reabre a janela.
+            if (anchor.classList.contains("modal")) bootstrap.Modal.getOrCreateInstance(anchor).show();
+            else anchor.scrollIntoView();
+        }, 200);
     }
     // Pesquisa nas listas de softwares (blacklist/whitelist): filtra pelo nome da regra
     // e pelos nomes instalados que casam com ela.
