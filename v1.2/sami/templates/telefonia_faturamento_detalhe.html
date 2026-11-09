@@ -13,10 +13,19 @@
 {% block page_actions %}
 <div class="d-flex flex-wrap gap-2">
     {% if result.lines %}
-    <a href="{{ url_for('telefonia_faturamento.exportar', billing_id=billing.id) }}" class="btn btn-export btn-sm"
-       title="Custos por linha, custos gerais, total da conta e rateio por centro de custo (formato da Conta_VIVO_SEDE)">
-        <i class="bi bi-file-earmark-excel me-1"></i>Exportar planilha
-    </a>
+    <div class="dropdown">
+        <button type="button" class="btn btn-export btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+            <i class="bi bi-download me-1"></i>Exportar
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="{{ url_for('telefonia_faturamento.exportar', billing_id=billing.id) }}"
+                   title="Custos por linha, custos gerais, total da conta e rateio por centro de custo (formato da Conta_VIVO_SEDE)">
+                <i class="bi bi-file-earmark-excel me-1"></i>Planilha Detalhada</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('telefonia_faturamento.exportar_pdf', billing_id=billing.id) }}"
+                   title="Rateio por centro de custo e custos por linha, em A4 paisagem">
+                <i class="bi bi-file-earmark-pdf me-1"></i>PDF Faturamento</a></li>
+        </ul>
+    </div>
     {% endif %}
     {% if billing.is_closed %}
     <form method="post" action="{{ url_for('telefonia_faturamento.reabrir', billing_id=billing.id) }}">

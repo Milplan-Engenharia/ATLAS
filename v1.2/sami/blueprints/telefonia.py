@@ -283,14 +283,24 @@ def excluir(billing_id):
 @bp.route("/<int:billing_id>/rateio.xlsx")
 @login_required
 def exportar(billing_id):
+    return _export(billing_id, "xlsx")
+
+
+@bp.route("/<int:billing_id>/rateio.pdf")
+@login_required
+def exportar_pdf(billing_id):
+    return _export(billing_id, "pdf")
+
+
+def _export(billing_id: int, kind: str):
     billing = _billing_or_404(billing_id)
     result = tel.calculate(billing)
     if not result.lines:
         flash("Importe a conta antes de exportar.", "warning")
         return _detail(billing)
-    name = f"Conta_{billing.operator_label.upper()}_{billing.account}_{billing.competencia}.xlsx"
-    return Response(
-        tel.export_xlsx(result),
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename={name}"},
-    )
+    name = f"Conta_{billing.operator_label.upper()}_{billing.account}_{billing.competencia}.{kind}"
+    if kind == "pdf":
+        data, mimetype = tel.export_pdf(result), "application/pdf"
+    else:
+        data, mimetype = tel.export_xlsx(result), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return Response(data, mimetype=mimetype, headers={"Content-Disposition": f"attachment; filename={name}"})

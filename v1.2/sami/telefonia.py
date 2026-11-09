@@ -964,3 +964,156 @@ def export_xlsx(result: Result) -> bytes:
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()
+
+
+def _phone(line: str) -> str:
+    if len(line) == 11:
+        return f"({line[:2]}) {line[2:7]}-{line[7:]}"
+    if len(line) == 10:
+        return f"({line[:2]}) {line[2:6]}-{line[6:]}"
+    return line
+
+
+def _brl(value, dash: bool = True) -> str:
+    if value is None or (dash and not round(value, 2)):
+        return "-"
+    text = f"{abs(value):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{'-' if value < 0 else ''}R$ {text}"
+
+
+def export_pdf(result: Result) -> bytes:
+    """PDF do rateio no layout do PDF do faturamento Microsoft (A4 paisagem, todas as colunas numa
+    página de largura): logotipo centralizado no cabeçalho, rateio por centro de custo, custos por
+    linha (do maior para o menor custo), custos gerais e total da conta — o conteúdo da planilha."""
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_LEFT
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Image, KeepTogether, Paragraph, Spacer, Table, TableStyle
+
+    from sami.faturamento import LOGO_PATH
+    from sami.pdf import SamiDocTemplate
+
+    billing = result.billing
+    usage = billing.invoice_start or datetime.strptime(billing.competencia + "-01", "%Y-%m-%d").date()
+    prev_month = add_months(usage.replace(day=1), -1)
+    competencia = f"{MESES[usage.month - 1][:3]}/{usage.year}"
+    pagesize = landscape(A4)
+    margin = 12 * mm
+    width = pagesize[0] - 2 * margin - 12  # o Frame do reportlab tem 6 pt de padding de cada lado
+    navy, grid, light, band = (colors.HexColor(c) for c in ("#1F4E78", "#BFBFBF", "#F2F2F2", "#F3F6FA"))
+    red, green = colors.HexColor("#C00000"), colors.HexColor("#2E7D32")
+
+    title = ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=15, leading=19, alignment=TA_CENTER)
+    sub = ParagraphStyle("sub", fontName="Helvetica", fontSize=8.5, leading=11, alignment=TA_CENTER,
+                         textColor=colors.HexColor("#404040"))
+    section = ParagraphStyle("section", fontName="Helvetica-Bold", fontSize=10, leading=13, textColor=navy)
+    cell = ParagraphStyle("cell", fontName="Helvetica", fontSize=7, leading=8.4, alignment=TA_LEFT)
+    note = ParagraphStyle("note", fontName="Helvetica-Oblique", fontSize=7, leading=9,
+                          textColor=colors.HexColor("#595959"))
+
+    details = f"Competência: {competencia}"
+    if billing.period_start and billing.period_end:
+        details += f" · Rateio de {billing.period_start:%d/%m/%Y} a {billing.period_end:%d/%m/%Y}"
+    details += f" · {len(result.lines)} linhas"
+    if not billing.is_closed:
+        details += f" · <font color='#C00000'><b>{billing.status_label}</b></font>"
+    logo = Image(LOGO_PATH, width=22 * mm, height=22 * mm * 96 / 123, mask="auto")
+    header = Table([[logo], [Paragraph(f"Rateio telefonia {billing.operator_label} · Conta {billing.account}", title)],
+                    [Paragraph(details, sub)]], colWidths=[width])
+    header.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                                ("BOX", (0, 0), (-1, -1), 1, navy), ("TOPPADDING", (0, 0), (0, 0), 6),
+                                ("BOTTOMPADDING", (0, -1), (0, -1), 6)]))
+
+    def style(extra=()):
+        return TableStyle([
+            ("FONT", (0, 0), (-1, -1), "Helvetica", 7),
+            ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("BACKGROUND", (0, 0), (-1, 0), navy),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("GRID", (0, 0), (-1, -1), 0.5, grid),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            *extra,
+        ])
+
+    # Rateio por centro de custo (o resumo, como a tabela do PDF da Microsoft)
+    rows = [["Centro de custo", "Linhas", "Custo das linhas", "Custos gerais", "Total", "Média por linha", "% do total"]]
+    for share in result.centers:
+        rows.append([share.label, share.lines, _brl(share.lines_total), _brl(share.general + share.rounding),
+                     _brl(share.total), _brl(share.average),
+                     f"{100 * share.total / result.total:.2f}%".replace(".", ",") if result.total else "-"])
+    rows.append(["Total", sum(c.lines for c in result.centers), _brl(sum(c.lines_total for c in result.centers)),
+                 _brl(result.general_total), _brl(sum(c.total for c in result.centers)), "", "100%"])
+    rateio = Table(rows, colWidths=[w * width * 0.72 for w in (0.18, 0.09, 0.16, 0.15, 0.16, 0.15, 0.11)],
+                   repeatRows=1, hAlign="CENTER")
+    rateio.setStyle(style([("FONT", (0, -1), (-1, -1), "Helvetica-Bold", 7), ("BACKGROUND", (0, -1), (-1, -1), light),
+                           ("FONTSIZE", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 3),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+
+    # Custos por linha (colunas da planilha)
+    headers = ["Telefone", "Responsável", "C/Custo", "Assinatura", "SMS", "Outros", "Interurb.\n(min)",
+               "Interurb.\n(R$)", f"Total\n{MESES[usage.month - 1]}", f"Total\n{MESES[prev_month.month - 1]}",
+               "Coloc.\natual", "Coloc.\nant.", "Variação"]
+    rows = [headers]
+    extra = []
+    for i, cost in enumerate(result.lines, start=1):
+        v = cost.values
+        others = v.get("outros", 0) + v.get("local", 0) + v.get("dados", 0)
+        variation = cost.variation
+        rows.append([_phone(cost.line), Paragraph(cost.owner.responsible or "", cell), cost.owner.cost_center,
+                     _brl(v.get("assinatura", 0)), _brl(v.get("sms", 0)), _brl(others),
+                     f"{cost.seconds_interurbano / 60:.1f}".replace(".", ",") if cost.seconds_interurbano else "-",
+                     _brl(v.get("interurbano", 0)), _brl(cost.total), _brl(cost.previous),
+                     cost.rank, cost.previous_rank or "-",
+                     "-" if variation is None else f"{100 * variation:+.1f}%".replace(".", ",")])
+        if i % 2 == 0:
+            extra.append(("BACKGROUND", (0, i), (-1, i), band))
+        if variation:
+            extra.append(("TEXTCOLOR", (12, i), (12, i), red if variation > 0 else green))
+        extra.append(("FONT", (8, i), (8, i), "Helvetica-Bold", 7))
+    general_rows = [("Compra de aparelho e outros", result.general.get("aparelho", 0.0)),
+                    ("Multa de cancelamento de linha", result.general.get("cancelamento", 0.0)),
+                    ("Ajuste", result.general.get("ajuste", 0.0))]
+    for label, value in general_rows:
+        r = len(rows)
+        rows.append([label, "", "GERAL", _brl(value), "", "", "", "", _brl(value), "", "", "", ""])
+        extra += [("SPAN", (0, r), (1, r)), ("ALIGN", (0, r), (1, r), "LEFT"), ("FONT", (8, r), (8, r), "Helvetica-Bold", 7)]
+    general_sum = sum(v for _, v in general_rows)
+    r = len(rows)
+    rows.append(["TOTAL DA CONTA", "", "", _brl(result.category_total("assinatura") + general_sum),
+                 _brl(result.category_total("sms")),
+                 _brl(sum(result.category_total(k) for k in ("outros", "local", "dados"))),
+                 f"{sum(c.seconds_interurbano for c in result.lines) / 60:,.1f}".replace(",", "X").replace(".", ",").replace("X", "."),
+                 _brl(result.category_total("interurbano")),
+                 _brl(sum(c.total for c in result.lines) + general_sum),
+                 _brl(sum(c.previous or 0 for c in result.lines)), "", "", ""])
+    extra += [("SPAN", (0, r), (1, r)), ("ALIGN", (0, r), (1, r), "LEFT"), ("FONT", (0, r), (-1, r), "Helvetica-Bold", 7),
+              ("BACKGROUND", (0, r), (-1, r), light), ("LINEABOVE", (0, r), (-1, r), 1, navy),
+              ("LINEBELOW", (0, r), (-1, r), 1, navy), ("ALIGN", (1, 1), (1, len(result.lines)), "LEFT")]
+    fractions = (0.085, 0.19, 0.06, 0.075, 0.06, 0.07, 0.055, 0.07, 0.08, 0.08, 0.045, 0.045, 0.06)
+    lines = Table(rows, colWidths=[f * width for f in fractions], repeatRows=1)
+    lines.setStyle(style(extra))
+
+    config = get_config()
+    notes = [
+        "Custos gerais (aparelhos, multas e ajuste) divididos pelo número de linhas dos centros de custo, exceto: "
+        + ", ".join(sorted(set(cost_center_list(config.no_general_share)) | {SEDE})) + ".",
+        "Somados à sede: " + (", ".join(cost_center_list(config.sede_group)) or "—")
+        + ". Centavos de arredondamento: sede. Outros = outros + ligações locais + dados.",
+        "Coloc. atual: posição da linha do maior para o menor custo neste faturamento. Coloc. ant.: posição da mesma "
+        "linha no faturamento anterior. Variação: em relação ao total do mês (aumento em vermelho, redução em verde).",
+    ]
+
+    buffer = io.BytesIO()
+    doc = SamiDocTemplate(buffer, pagesize=pagesize, leftMargin=margin, rightMargin=margin, topMargin=margin,
+                          bottomMargin=margin + 2 * mm, author="SAMI",
+                          title=f"Rateio telefonia {billing.operator_label} {billing.account} {competencia}")
+    doc.build([header, Spacer(1, 5 * mm),
+               KeepTogether([Paragraph("Rateio por centro de custo", section), Spacer(1, 2 * mm), rateio]),
+               Spacer(1, 6 * mm), Paragraph("Custos por linha", section), Spacer(1, 2 * mm), lines,
+               Spacer(1, 4 * mm), *[Paragraph(n, note) for n in notes]])
+    return buffer.getvalue()
