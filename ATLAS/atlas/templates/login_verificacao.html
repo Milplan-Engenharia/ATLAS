@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "_ui.html" import flash_messages %}
+{% block title %}Verificação{% endblock %}
+{% block anonymous %}
+<main class="login-box">
+    <div class="text-center mb-2 header-logo">
+        <img src="{{ url_for('static', filename='adminlte/img/milplan-logo.png') }}" alt="Milplan Engenharia" class="logo-light" style="height:64px">
+        <img src="{{ url_for('static', filename='adminlte/img/milplan-logo-dark.png') }}" alt="Milplan Engenharia" class="logo-dark" style="height:64px">
+    </div>
+    <h1 class="login-logo mb-1"><b>ATLAS</b></h1>
+    <p class="text-center text-secondary small mb-3">Auditoria de TI, Licenças, Ativos e Segurança</p>
+    {{ flash_messages() }}
+    <div class="card card-outline card-primary">
+        <div class="card-body login-card-body">
+            <p class="login-box-msg mb-2"><i class="bi bi-shield-lock me-1"></i>Verificação de acesso</p>
+            <p class="small text-secondary">
+                Enviamos um código de 6 dígitos para <strong>{{ email }}</strong>. Ele vale por 10 minutos.
+            </p>
+            <form method="post" action="{{ url_for('auth.verify') }}" autocomplete="off">
+                <div class="input-group mb-3">
+                    <div class="form-floating">
+                        <input type="text" class="form-control text-center fs-4" id="code" name="code" placeholder="Código"
+                               inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" autofocus required
+                               style="letter-spacing:0.3em;">
+                        <label for="code">Código</label>
+                    </div>
+                    <div class="input-group-text"><i class="bi bi-envelope-check"></i></div>
+                </div>
+                <div class="d-grid">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-check2-circle me-1"></i>Confirmar</button>
+                </div>
+            </form>
+            <p class="small text-secondary mt-3 mb-2">
+                Depois de confirmado, este navegador não pede o código de novo por {{ validity_days }} dias.
+            </p>
+            <div class="d-flex justify-content-between align-items-center">
+                <form method="post" action="{{ url_for('auth.resend_code') }}">
+                    <button type="submit" class="btn btn-link btn-sm px-0" id="resend" {{ 'disabled' if resend_wait }}
+                            data-wait="{{ resend_wait }}">Reenviar código</button>
+                </form>
+                <a href="{{ url_for('auth.login') }}" class="small">Voltar ao login</a>
+            </div>
+        </div>
+    </div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// "Reenviar código" liberado só depois do intervalo mínimo entre envios (atlas/mfa.py).
+document.addEventListener("DOMContentLoaded", function () {
+    var button = document.getElementById("resend");
+    var wait = parseInt(button.dataset.wait, 10) || 0;
+    if (!wait) return;
+    var label = button.textContent;
+    var timer = setInterval(function () {
+        wait -= 1;
+        if (wait <= 0) {
+            clearInterval(timer);
+            button.disabled = false;
+            button.textContent = label;
+        } else {
+            button.textContent = label + " (" + wait + " s)";
+        }
+    }, 1000);
+    button.textContent = label + " (" + wait + " s)";
+});
+</script>
+{% endblock %}

@@ -7,14 +7,14 @@
     <div class="small text-secondary">
         {% if sync_state and sync_state.last_synced_at %}
             <i class="bi bi-cloud-check me-1"></i>Absolute: {{ sync_state.last_synced_at|brt }} por {{ sync_state.last_synced_by }}
-            — {{ absolute_device_counts().active }} dispositivo(s) com agente ativo
+            {% if not current_user.is_obra %}— {{ absolute_device_counts().active }} dispositivo(s) com agente ativo{% endif %}
         {% else %}
             <i class="bi bi-cloud-slash me-1"></i>Absolute: dados ainda não atualizados
         {% endif %}
         {% if emc_sync_state and emc_sync_state.last_synced_at %}
             <span class="mx-1">·</span>EMC: {{ emc_sync_state.last_synced_at|brt }} — {{ emc_sync_state.device_count }} item(ns) de contrato
         {% endif %}
-        {% if next_sync_at %}
+        {% if next_sync_at and not current_user.is_obra %}
             <span class="mx-1">·</span><i class="bi bi-hourglass-split"></i> próxima atualização às {{ next_sync_at|brt }}
             (mín. {{ min_sync_minutes }} min)
         {% endif %}
@@ -96,7 +96,9 @@
    tipo_by_device: coluna "Tipo" — Notebook/Computador, atlas/device_type.py (Envio à Obra). #}
 {% macro device_table(module, form_id, summary, show_os=False, mapa_by_device=None, software_summaries=None,
                       situacao_by_device=None, details=False, tipo_by_device=None, hidden={}) %}
-{% set ncols = 7 + (1 if details else 0) + (1 if show_os else 0) + (1 if software_summaries else 0)
+{# Perfil Obra (atlas/obras.py): só consulta — sem seleção nem bloqueio/desbloqueio. #}
+{% set readonly = current_user.is_obra %}
+{% set ncols = (6 if readonly else 7) + (1 if details else 0) + (1 if show_os else 0) + (1 if software_summaries else 0)
                + (1 if situacao_by_device else 0) + (1 if tipo_by_device else 0) %}
 <form method="post" id="{{ form_id }}">
     {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
@@ -109,7 +111,7 @@
             <table class="table table-hover {{ '' if details else 'table-striped' }} table-sm align-middle mb-0 table-atlas">
                 <thead class="table-light">
                     <tr>
-                        <th class="ps-3" style="width:36px;"><input class="form-check-input" type="checkbox" id="select-all" aria-label="Selecionar todas"></th>
+                        {% if not readonly %}<th class="ps-3" style="width:36px;"><input class="form-check-input" type="checkbox" id="select-all" aria-label="Selecionar todas"></th>{% endif %}
                         {% if details %}<th style="width:28px;"><span class="visually-hidden">Expandir</span></th>{% endif %}
                         <th>Nome da máquina (Absolute)</th>
                         <th>Número de série</th>
@@ -127,8 +129,8 @@
                     {% for d in devices %}
                     <tr {% if mapa_by_device %}title="Origem: {{ mapa_by_device.get(d.device_uid) }}"{% endif %}
                         {% if details %}class="device-row" tabindex="0" aria-expanded="false" aria-controls="device-detail-{{ loop.index }}"{% endif %}>
-                        <td class="ps-3"><input class="form-check-input row-check" type="checkbox" name="device_uids" value="{{ d.device_uid }}"
-                                                aria-label="Selecionar {{ d.device_name }}"></td>
+                        {% if not readonly %}<td class="ps-3"><input class="form-check-input row-check" type="checkbox" name="device_uids" value="{{ d.device_uid }}"
+                                                aria-label="Selecionar {{ d.device_name }}"></td>{% endif %}
                         {% if details %}<td><i class="bi bi-chevron-right device-chevron"></i></td>{% endif %}
                         <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
                         <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
@@ -160,6 +162,7 @@
                 </tbody>
             </table>
         </div>
+        {% if not readonly %}
         <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
             <button type="submit" formaction="{{ url_for(module ~ '.confirmar_bloqueio') }}" class="btn btn-danger btn-sm">
                 <i class="bi bi-lock-fill me-1"></i>Bloquear selecionadas (<span data-selected-count>0</span>)
@@ -169,6 +172,7 @@
             </button>
             <span class="small text-secondary ms-auto">Bloqueio e desbloqueio sempre passam por uma tela de confirmação.</span>
         </div>
+        {% endif %}
     </div>
 </form>
 {% endmacro %}

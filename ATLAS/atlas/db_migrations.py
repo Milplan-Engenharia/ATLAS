@@ -59,6 +59,10 @@ _COLUMNS = [
     ("software_licenses", "perpetua", "BOOLEAN"),
     ("software_licenses", "valor_centavos", "INTEGER"),
     ("emc_credential", "snapshot_retention_days", "INTEGER NOT NULL DEFAULT 90"),
+    ("users", "perfil", "VARCHAR(10) NOT NULL DEFAULT 'sede'"),
+    ("return_requests", "deleted_at", "DATETIME"),
+    ("return_requests", "deleted_by", "VARCHAR(80)"),
+    ("return_request_items", "status_changed_at", "DATETIME"),
 ]
 
 

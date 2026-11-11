@@ -77,6 +77,14 @@ FEATURES: dict[str, Feature] = {
             "Movimentação das linhas telefônicas (RA_FILIAL, RA_MAT, RA_NOME, ZAC_NUMERO, ZAC_OPERAD, ZAC_STATUS, "
             "ZZ4_DTINI, ZZ4_DTFIM, ZZ4_DESCPT...): quem usou cada linha no período do rateio da conta da operadora.",
         ),
+        Feature(
+            "devolucao",
+            "Devolução de locados",
+            "Notas de movimentação dos itens locados (C6_DATFAT, C6_NOTA, C6_SERIE, C6_DESCRI, A2_NOME, ORIGEM, "
+            "DESTINO): andamento das solicitações de Dispositivos > Solicitar Devolução (nota para a sede e nota "
+            "de devolução à EMC).",
+            "VIEW_BI_TI_MOV_LOCADO",
+        ),
     )
 }
 

@@ -8,12 +8,14 @@
 {% endblock %}
 {% block page_actions %}
 <div class="d-flex gap-2">
+    {% if not current_user.is_obra %}
     <form method="post" action="{{ url_for('modulo4.sincronizar') }}">
         <input type="hidden" name="visao" value="{{ visao }}">
         <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if not can_sync or not absolute_configured }}>
             <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
         </button>
     </form>
+    {% endif %}
     <a href="{{ url_for('modulo4.exportar_csv', **visao_hidden) }}" class="btn btn-export btn-sm"
        title="{{ 'Máquinas com Windows 10' if visao == 'inconformidades' else 'Todas as máquinas, com a situação' }}">
         <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
@@ -28,7 +30,7 @@
     <div class="col-12 col-md-4">{{ info_box('bi-windows', 'warning', 'Máquinas com Windows 10', nonconforming_count or 0) }}</div>
     <div class="col-12 col-md-4">{{ info_box('bi-funnel', 'secondary', 'Exibidas com os filtros atuais', devices|length) }}</div>
     <div class="col-12 col-md-4">{{ info_box('bi-laptop', 'primary', 'Agentes ativos no Absolute',
-                                             absolute_device_counts().active if sync_state and sync_state.last_synced_at else '—') }}</div>
+                                             (obra_active_count if current_user.is_obra else absolute_device_counts().active) if sync_state and sync_state.last_synced_at else '—') }}</div>
 </div>
 
 <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">

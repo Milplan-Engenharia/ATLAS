@@ -99,6 +99,16 @@ def sync(fonte: str) -> tuple[bool, str]:
         db.session.rollback()
     else:
         db.session.commit()
+    if fonte == "emc" and error is None:
+        # Andamento das devoluções (Dispositivos > Solicitar Devolução): view do Protheus + API da EMC.
+        try:
+            from atlas.devolucoes import check_status
+
+            message += f" Devoluções: {check_status().summary}"
+        except Exception as exc:
+            db.session.rollback()
+            log.exception("Devoluções: erro na conferência de status.")
+            message += f" Devoluções: erro na conferência ({exc})."
     return error is None, message
 
 

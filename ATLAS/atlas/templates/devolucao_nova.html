@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% from "_ui.html" import empty_state %}
+{% block title %}Nova devolução{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Escolha os itens locados da EMC que a obra está devolvendo à sede. A solicitação só é registrada depois da confirmação.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('devolucao.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
+{% endblock %}
+
+{% block content %}
+<form method="get" action="{{ url_for('devolucao.nova') }}" class="card card-outline card-primary mb-3">
+    <div class="card-body d-flex flex-wrap align-items-end gap-3">
+        <div>
+            <label for="filial" class="form-label small mb-1">Obra / filial</label>
+            <select class="form-select form-select-sm" id="filial" name="filial" onchange="this.form.submit()" style="min-width:200px">
+                {% if not filial %}<option value="">Selecione...</option>{% endif %}
+                {% for f in filiais %}<option value="{{ f }}" {{ 'selected' if f == filial }}>{{ f }}</option>{% endfor %}
+            </select>
+        </div>
+        {% if filial %}
+        <div class="small text-secondary">Código no Protheus: <strong>{{ filial_codigo or '—' }}</strong>
+            · itens de contrato da EMC {% if emc_state and emc_state.last_synced_at %}atualizados em {{ emc_state.last_synced_at|brt }}{% else %}ainda não atualizados{% endif %}</div>
+        {% endif %}
+        <noscript><button type="submit" class="btn btn-primary btn-sm">Abrir</button></noscript>
+    </div>
+</form>
+
+{% if not filial %}
+    {{ empty_state('bi-buildings', 'Selecione a obra para ver os itens locados.') }}
+{% elif not items %}
+    {{ empty_state('bi-inbox', 'Nenhum item locado da EMC encontrado para ' ~ filial ~ ' (contratos mapeados em Configurações).') }}
+{% else %}
+<form method="post" action="{{ url_for('devolucao.confirmar') }}" id="devolucao-form">
+    <input type="hidden" name="filial" value="{{ filial }}">
+    <div class="card mb-3">
+        <div class="card-header d-flex flex-wrap align-items-center gap-2">
+            <h3 class="card-title fw-semibold me-auto">Itens locados — {{ filial }}</h3>
+            <input type="search" class="form-control form-control-sm" style="max-width:280px" placeholder="Buscar patrimônio, série, máquina..."
+                   data-item-search aria-label="Buscar item">
+            <span class="small text-secondary">{{ items|length }} item(ns)</span>
+        </div>
+        <div class="card-body p-0 table-scroll">
+            <table class="table table-hover table-sm align-middle mb-0 table-atlas" data-no-sort>
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3" style="width:36px;"><input class="form-check-input" type="checkbox" id="select-all" aria-label="Selecionar todos"></th>
+                        <th>Patrimônio</th>
+                        <th>N. Série</th>
+                        <th>Nome da máquina</th>
+                        <th>Tipo / modelo</th>
+                        <th style="min-width:220px">Observação</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for i in items %}
+                    <tr data-item-row data-search="{{ [i.patrimonio, i.serie, i.device_name or '', i.modelo or '']|join(' ')|lower }}"
+                        class="{{ 'opacity-50' if i.open_request }}">
+                        <td class="ps-3">
+                            {% if i.open_request %}
+                                <i class="bi bi-lock text-secondary" title="Já está na devolução {{ i.open_request.numero }}"></i>
+                            {% else %}
+                                <input class="form-check-input row-check" type="checkbox" name="patrimonio" value="{{ i.patrimonio }}"
+                                       id="pat_{{ loop.index }}" {{ 'checked' if i.patrimonio in selected }} aria-label="Selecionar {{ i.patrimonio }}">
+                            {% endif %}
+                        </td>
+                        <td class="fw-semibold"><label for="pat_{{ loop.index }}" class="mb-0">{{ i.patrimonio }}</label></td>
+                        <td><code class="text-body">{{ i.serie }}</code></td>
+                        <td>{{ i.device_name or '—' }}</td>
+                        <td class="small">{{ i.tipo or '' }}<div class="text-secondary">{{ i.modelo or '' }}</div></td>
+                        <td>
+                            {% if i.open_request %}
+                                <span class="small text-secondary">Em devolução: {{ i.open_request.numero }} ({{ i.open_item.status_label }})</span>
+                            {% else %}
+                                <input type="text" class="form-control form-control-sm" name="obs_{{ i.patrimonio }}" maxlength="500"
+                                       placeholder="Ex.: com carregador, tela trincada..." aria-label="Observação do patrimônio {{ i.patrimonio }}">
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="card-body border-top">
+            <label for="observacao" class="form-label small mb-1">Observação geral <span class="text-secondary">(opcional)</span></label>
+            <textarea class="form-control form-control-sm" id="observacao" name="observacao" rows="2" maxlength="2000"></textarea>
+        </div>
+        <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
+            <button type="submit" class="btn btn-primary btn-sm">
+                <i class="bi bi-check2-square me-1"></i>Revisar e confirmar (<span data-selected-count>0</span>)
+            </button>
+            <span class="small text-secondary ms-auto">Itens com <i class="bi bi-lock"></i> já estão em uma devolução em andamento.</span>
+        </div>
+    </div>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+    const search = document.querySelector('[data-item-search]');
+    if (!search) return;
+    search.addEventListener('input', () => {
+        const term = search.value.trim().toLowerCase();
+        document.querySelectorAll('[data-item-row]').forEach((row) => {
+            row.classList.toggle('d-none', term && !row.dataset.search.includes(term));
+        });
+    });
+})();
+</script>
+{% endblock %}

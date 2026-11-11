@@ -5,15 +5,17 @@
 {% from "_solicitacoes.html" import pending_table, requests_table with context %}
 {% block title %}Dispositivos{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">Todos os dispositivos com agente ativo no Absolute, para bloqueio e desbloqueio, e as solicitações de desbloqueio enviadas pelo formulário das filiais.</p>
+<p class="text-secondary mb-0 small">{% if current_user.is_obra %}Dispositivos com agente ativo no Absolute das suas obras ({{ current_user.obra_filiais|join(', ') }}).{% else %}Todos os dispositivos com agente ativo no Absolute, para bloqueio e desbloqueio, e as solicitações de desbloqueio enviadas pelo formulário das filiais.{% endif %}</p>
 {% endblock %}
 {% block page_actions %}
 <div class="d-flex gap-2">
+    {% if not current_user.is_obra %}
     <form method="post" action="{{ url_for('geral.sincronizar') }}">
         <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if not can_sync or not absolute_configured }}>
             <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
         </button>
     </form>
+    {% endif %}
     {% if visao == 'dispositivos' %}
     <a href="{{ url_for('geral.exportar_csv') }}" class="btn btn-export btn-sm"><i class="bi bi-filetype-csv me-1"></i>Exportar CSV</a>
     {% endif %}
@@ -25,18 +27,21 @@
 
 <div class="row g-3 mb-3 kpi-row">
     <div class="col">{{ info_box('bi-laptop', 'primary', 'Agentes ativos no Absolute',
-                                 absolute_device_counts().active if sync_state and sync_state.last_synced_at else '—') }}</div>
+                                 (total_count if current_user.is_obra else absolute_device_counts().active) if sync_state and sync_state.last_synced_at else '—') }}</div>
+    {% if not current_user.is_obra %}
     <div class="col">
         <a href="#pendentes" class="text-reset text-decoration-none d-block h-100">
             {{ info_box('bi-hourglass-split', 'warning', 'Análises de termo pendentes',
                         pending|selectattr('status', 'equalto', 'aguardando_aprovacao')|list|length) }}
         </a>
     </div>
+    {% endif %}
     <div class="col">{{ info_box('bi-funnel', 'secondary', 'Exibidas com os filtros atuais',
                                  (requests_shown|length) if visao == 'solicitacoes' else devices|length) }}</div>
 </div>
 
 {# ---------- Solicitações pendentes de aprovação (formulário das filiais) ---------- #}
+{% if not current_user.is_obra %}
 <div class="card card-outline card-warning mb-3 {{ '' if pending else 'collapsed-card' }}" id="pendentes">
     <div class="card-header">
         <h3 class="card-title fw-semibold"><i class="bi bi-hourglass-split me-1"></i>Solicitações de desbloqueio pendentes de aprovação
@@ -77,8 +82,11 @@
     </div>
 </div>
 
+{% endif %}
+
 <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
     {{ sync_info() }}
+    {% if not current_user.is_obra %}
     <div class="form-check form-switch fs-6 mb-0">
         <input class="form-check-input" type="checkbox" role="switch" id="visao-switch" data-visao-switch
                {{ 'checked' if visao == 'solicitacoes' }} data-url-on="{{ switch_url_on }}" data-url-off="{{ switch_url_off }}">
@@ -88,6 +96,7 @@
                else 'Todos os dispositivos com agente ativo.' }}
         </div>
     </div>
+    {% endif %}
 </div>
 
 {% if visao == 'solicitacoes' %}

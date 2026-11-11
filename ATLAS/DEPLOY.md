@@ -422,6 +422,15 @@ cd C:\ATLAS
 sc.exe start ATLAS
 ```
 
+Com a **verificação em duas etapas** ligada (Configurações > Contas de E-mail), o login pede um
+código enviado ao e-mail do cadastro — todo usuário ativo precisa ter e-mail. Se a conta de
+envio parar de funcionar e ninguém conseguir entrar, desligar a verificação no servidor:
+
+```powershell
+cd C:\ATLAS
+.\venv\Scripts\python -m flask --app run.py mfa --desligar
+```
+
 ## 16. Backup
 
 Arquivos que precisam de backup: `instance\sami.db`, `instance\secret.key` e `.env`.

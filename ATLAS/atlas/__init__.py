@@ -1,6 +1,6 @@
 import os
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import click
 from flask import Flask, request
@@ -37,6 +37,7 @@ def create_app(config_class=Config):
     from atlas.blueprints import (
         contratados,
         dashboard,
+        devolucao,
         faturamento,
         geral,
         m365,
@@ -60,6 +61,7 @@ def create_app(config_class=Config):
     app.register_blueprint(modulo1.bp)
     app.register_blueprint(modulo4.bp)
     app.register_blueprint(modulo5.bp)
+    app.register_blueprint(devolucao.bp)
     app.register_blueprint(modulo6.bp)
     app.register_blueprint(contratados.bp)
     app.register_blueprint(m365.bp)
@@ -133,6 +135,29 @@ def register_cli(app: Flask):
                 user.active = True
                 click.echo(f"'{username}' marcado como administrador.")
             db.session.commit()
+
+    @app.cli.command("mfa")
+    @click.option("--desligar", is_flag=True, help="Desliga a verificação por e-mail no login.")
+    def mfa_command(desligar):
+        """Mostra (ou desliga) a verificação em duas etapas do login (atlas/mfa.py).
+
+        Recuperação: se a conta que envia os códigos parar de funcionar, ninguém consegue
+        entrar — `mfa --desligar` libera o login só com usuário e senha até ela ser corrigida
+        em Configurações > Contas de E-mail."""
+        from atlas import mfa
+
+        with app.app_context():
+            cfg = mfa.get_config()
+            if desligar:
+                cfg.enabled = False
+                cfg.updated_at = datetime.utcnow()
+                cfg.updated_by = "linha de comando"
+                db.session.commit()
+                click.echo("Verificação por e-mail no login DESLIGADA.")
+                return
+            account = cfg.account.display if cfg.account else "nenhuma"
+            click.echo(f"Verificação por e-mail: {'ligada' if cfg.enabled else 'desligada'}; "
+                       f"conta de envio: {account}; validade: {cfg.validity_days} dias.")
 
     @app.cli.command("rename-user")
     @click.argument("old_username")

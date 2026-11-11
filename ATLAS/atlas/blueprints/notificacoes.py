@@ -9,6 +9,7 @@ from datetime import datetime
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
+from atlas import mfa
 from atlas.agendamento import TIME_RE, next_occurrence, read_schedule_form, schedule_summary
 from atlas.auth import require_admin
 from atlas.colaboradores import MAX_AGE_DAYS, RETROACTIVE_MAX_DAYS, ColaboradoresError, pending_summary, send_retroactive
@@ -100,6 +101,7 @@ def settings_context() -> dict:
         "newhire_retro_max": RETROACTIVE_MAX_DAYS,
         "newhire_max_age": MAX_AGE_DAYS,
         **_license_context(),
+        **_mfa_context(),
     }
 
 
@@ -289,6 +291,8 @@ def _accounts_in_use(account: EmailAccount) -> list[str]:
         uses.append("licenças vencendo")
     if get_newhire_config().account_id == account.id:
         uses.append("novos colaboradores")
+    if mfa.get_config().account_id == account.id:
+        uses.append("verificação em duas etapas do login")
     return uses
 
 
@@ -407,6 +411,57 @@ def delete_account(account_id):
     db.session.delete(account)
     db.session.commit()
     flash(f"Conta \"{account.name}\" excluída.", "success")
+    return _settings(EMAIL_TAB)
+
+
+# ---------------------------------------------------------------------------
+# Verificação em duas etapas do login (código por e-mail — atlas/mfa.py)
+# ---------------------------------------------------------------------------
+
+
+def _mfa_context() -> dict:
+    return {
+        "mfa_cfg": mfa.get_config(),
+        "mfa_max_days": mfa.MAX_VALIDITY_DAYS,
+        "mfa_users_without_email": User.query.filter(User.active.is_(True), (User.email.is_(None)) | (User.email == ""))
+        .order_by(User.username)
+        .all(),
+    }
+
+
+@bp.route("/email/verificacao", methods=["POST"])
+@login_required
+def save_mfa():
+    cfg = mfa.get_config()
+    account_id, account_error = _account_from_form()
+    enabled = bool(request.form.get("enabled"))
+    try:
+        validity_days = int(request.form.get("validity_days", ""))
+    except ValueError:
+        validity_days = 0
+    error = account_error
+    if not 1 <= validity_days <= mfa.MAX_VALIDITY_DAYS:
+        error = f"A validade deve ficar entre 1 e {mfa.MAX_VALIDITY_DAYS} dias."
+    elif enabled and account_id is None:
+        error = "Escolha a conta que envia os códigos antes de ligar a verificação."
+    elif enabled and not db.session.get(EmailAccount, account_id).active:
+        error = "A conta escolhida está desativada."
+    if error:
+        flash(error, "danger")
+        return _settings(EMAIL_TAB)
+
+    cfg.enabled = enabled
+    cfg.account_id = account_id
+    cfg.validity_days = validity_days
+    cfg.updated_at = datetime.utcnow()
+    cfg.updated_by = current_user.username
+    db.session.commit()
+    flash(f"Verificação em duas etapas {'ligada' if enabled else 'desligada'}.", "success")
+    if enabled:
+        sem_email = _mfa_context()["mfa_users_without_email"]
+        if sem_email:
+            flash("Sem e-mail no cadastro, estes usuários não conseguirão entrar: "
+                  + ", ".join(u.username for u in sem_email) + ".", "warning")
     return _settings(EMAIL_TAB)
 
 

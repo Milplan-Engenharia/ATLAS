@@ -25,6 +25,7 @@ from atlas.block_actions import (
 )
 from atlas.emc_lookup import branch_names, build_emc_columns_by_device
 from atlas.extensions import db
+from atlas.obras import devices_for_user, filial_choices
 from atlas.models import AbsoluteCredential, Device, SyncState, UnlockRequest
 from atlas.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from atlas.table_filters import apply_filters, choice_options, read_filters_from_args
@@ -56,12 +57,15 @@ REQUEST_CHOICE_COLUMNS = ("status",)
 
 
 def _visao() -> str:
+    if current_user.is_obra:
+        return VISAO_DISPOSITIVOS  # solicitações de desbloqueio são da TI da sede
     return VISAO_SOLICITACOES if request.args.get("visao") == VISAO_SOLICITACOES else VISAO_DISPOSITIVOS
 
 
 def _devices():
     # Só considera máquinas com o agente ativo no Absolute (Device.active_query).
-    return Device.active_query().order_by(Device.device_name.asc()).all()
+    # Perfil Obra: só as máquinas das obras do usuário (atlas/obras.py).
+    return devices_for_user(Device.active_query().order_by(Device.device_name.asc()).all())
 
 
 def _requests_listing():
@@ -92,7 +96,7 @@ def index():
     emc_sync_state = SyncState.query.filter_by(source="emc").first()
     common = {
         "visao": visao,
-        "pending": pending_requests(),
+        "pending": [] if current_user.is_obra else pending_requests(),
         "sp_config": get_config(),
         "switch_url_on": _switch_url(VISAO_SOLICITACOES),
         "switch_url_off": _switch_url(VISAO_DISPOSITIVOS),
@@ -128,7 +132,7 @@ def index():
     filters = read_filters_from_args(FILTER_COLUMNS, CHOICE_COLUMNS)
     filter_options = {
         "os_name": choice_options([d.os_name for d in devices]),
-        "filial": choice_options([*branch_names(), *filial_by_device.values()], none_label="Sem filial mapeada"),
+        "filial": choice_options([*filial_choices(branch_names()), *filial_by_device.values()], none_label="Sem filial mapeada"),
         "last_action": choice_options(LAST_ACTION_LABELS, none_label="Nenhuma ação"),
     }
     getters = {

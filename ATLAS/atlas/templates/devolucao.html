@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import info_box, filter_card, empty_state with context %}
+{% block title %}Solicitar Devolução{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">
+    Devolução de itens locados da EMC da obra para a sede, que segue com a devolução à EMC.
+    {% if current_user.is_obra %}Suas obras: {{ current_user.obra_filiais|join(', ') }}.{% endif %}
+</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex gap-2">
+    {% if not current_user.is_obra %}
+    <form method="post" action="{{ url_for('devolucao.atualizar_status') }}">
+        <button type="submit" class="btn btn-outline-secondary btn-sm"
+                title="Confere agora a view do Protheus e a API da EMC (a tarefa agendada da EMC faz o mesmo)">
+            <i class="bi bi-arrow-repeat me-1"></i>Conferir status agora
+        </button>
+    </form>
+    {% endif %}
+    {% if filiais %}
+    <a href="{{ url_for('devolucao.nova') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nova solicitação</a>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-3 kpi-row">
+    {% set icons = {'entregue_logistica': 'bi-box-seam', 'nf_sede': 'bi-receipt', 'nf_emc': 'bi-truck', 'concluida': 'bi-check2-circle'} %}
+    {% for status, label in status_labels.items() %}
+    <div class="col-6 col-lg-3">{{ info_box(icons[status], status_colors[status], label, counts[status]) }}</div>
+    {% endfor %}
+</div>
+
+{% if requests_all %}
+    {% call filter_card(url_for('devolucao.index'), url_for('devolucao.index'), filters, hidden={'filtrado': 1}) %}
+        {{ text_filter('dispositivo', 'Dispositivo (nome da máquina)', filters.dispositivo) }}
+        {{ text_filter('serie', 'Número de série', filters.serie) }}
+        {{ text_filter('patrimonio', 'Patrimônio', filters.patrimonio) }}
+        {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
+        {{ text_filter('solicitante', 'Solicitante', filters.solicitante) }}
+        {{ choice_filter('status', 'Status', filter_options.status, filters.status) }}
+    {% endcall %}
+{% endif %}
+
+{% if items_shown %}
+<div class="card mb-0">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Dispositivos em devolução</h3>
+        <div class="card-tools small text-secondary">
+            {{ items_shown|length }} de {{ items_all|length }} dispositivo(s) em {{ requests_all|length }} solicitação(ões)
+            {% if last_check %}· status conferido em {{ last_check|brt }}{% endif %}
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Patrimônio</th>
+                    <th>N. Série</th>
+                    <th>Nome da máquina</th>
+                    <th>Filial</th>
+                    <th>Solicitação</th>
+                    <th>Data da solicitação</th>
+                    <th>Solicitante</th>
+                    <th>Status</th>
+                    <th>Desde</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% set opened = namespace(ids=[]) %}
+                {% for i in items_shown %}
+                {% set r = i.request %}
+                {% set url = url_for('devolucao.detalhe', request_id=r.id, item=i.id) %}
+                <tr>
+                    <td class="ps-3"><a href="#" class="fw-semibold" data-devolucao="{{ url }}"
+                        {% if r.id not in opened.ids %}data-devolucao-id="{{ r.id }}"{% set opened.ids = opened.ids + [r.id] %}{% endif %}>{{ i.patrimonio }}</a></td>
+                    <td><code class="text-body">{{ i.numero_serie or '—' }}</code></td>
+                    <td>{{ i.device_name or '—' }}</td>
+                    <td>{{ r.filial }}</td>
+                    <td><a href="#" class="text-reset" data-devolucao="{{ url }}" title="Abrir a solicitação de origem">{{ r.numero }}</a></td>
+                    <td>{{ r.requested_at|brt }}</td>
+                    <td>{{ r.requested_by_name or r.requested_by }}</td>
+                    <td><span class="badge text-bg-{{ i.status_color }}">{{ i.status_label }}</span></td>
+                    <td class="small text-secondary">{{ i.status_since|brt }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% elif requests_all %}
+    {{ empty_state('bi-search', 'Nenhum dispositivo encontrado com os filtros aplicados.' if items_all else 'Nenhum dispositivo nas solicitações.') }}
+{% elif filiais %}
+    {{ empty_state('bi-box-arrow-in-left', 'Nenhuma solicitação de devolução ainda. Use "Nova solicitação" para devolver itens à sede.') }}
+{% else %}
+    {{ empty_state('bi-buildings', 'Nenhuma obra disponível: peça a um administrador para vincular suas obras no cadastro de usuários.') }}
+{% endif %}
+
+<div class="modal fade" id="devolucao-modal" tabindex="-1" aria-labelledby="devolucao-modal-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content" data-devolucao-body>
+            <div class="modal-body text-center text-secondary py-5"><span class="spinner-border spinner-border-sm me-2"></span>Carregando...</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+    const modalEl = document.getElementById('devolucao-modal');
+    const body = modalEl.querySelector('[data-devolucao-body]');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    const loading = body.innerHTML;
+    async function open(url) {
+        body.innerHTML = loading;
+        modal.show();
+        try {
+            const response = await fetch(url, {headers: {'X-Requested-With': 'fetch'}});
+            if (!response.ok) throw new Error(response.status);
+            body.innerHTML = await response.text();
+        } catch (err) {
+            body.innerHTML = '<div class="modal-body text-danger">Não foi possível carregar a solicitação.</div>';
+        }
+    }
+    // Exclusão (só administradores): confirmação antes de enviar. O conteúdo do pop-up é
+    // carregado depois, por isso o evento é tratado no próprio pop-up.
+    // Dentro do pop-up, clicar num patrimônio mostra o andamento daquele dispositivo.
+    body.addEventListener('click', (event) => {
+        const link = event.target.closest('[data-devolucao]');
+        if (link) { event.preventDefault(); open(link.dataset.devolucao); }
+    });
+    body.addEventListener('submit', (event) => {
+        const form = event.target.closest('[data-confirm-delete]');
+        if (form && !window.confirm(form.dataset.confirmText)) event.preventDefault();
+    });
+    document.querySelectorAll('[data-devolucao]').forEach((link) => {
+        link.addEventListener('click', (event) => { event.preventDefault(); open(link.dataset.devolucao); });
+    });
+    {% if abrir %}
+    const first = document.querySelector('[data-devolucao-id="{{ abrir }}"]');
+    if (first) open(first.dataset.devolucao);
+    {% endif %}
+})();
+</script>
+{% endblock %}

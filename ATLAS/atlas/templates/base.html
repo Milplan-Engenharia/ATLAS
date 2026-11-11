@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="color-scheme" content="light dark">
-    <title>{% block title %}ATLAS{% endblock %} — Auditoria de TI, Licenças, Ativos e Segurança</title>
+    <title>{% block title %}Início{% endblock %} - ATLAS</title>
     {% set A = 'adminlte/' %}
     <link rel="icon" href="{{ url_for('static', filename=A ~ 'img/favicon.ico') }}" sizes="any">
     <link rel="apple-touch-icon" href="{{ url_for('static', filename=A ~ 'img/apple-touch-icon.png') }}">
@@ -21,7 +21,7 @@
                          'softwares': 'bi-app-indicator', 'microsoft': 'bi-microsoft'} %}
 {% set module_icons = {'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
                        'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
-                       'modulo6': 'bi-app-indicator', 'contratados': 'bi-key',
+                       'modulo6': 'bi-app-indicator', 'contratados': 'bi-key', 'devolucao': 'bi-box-arrow-in-left',
                        'm365': 'bi-arrow-left-right', 'faturamento': 'bi-receipt',
                        'geral': 'bi-grid', 'telefonia_faturamento': 'bi-receipt'} %}
 {% set current_blueprint = request.blueprint or '' %}
@@ -84,7 +84,8 @@
                     <ul class="dropdown-menu dropdown-menu-end">
                         <li class="dropdown-header">
                             {{ current_user.username }}
-                            {% if current_user.is_admin %}<span class="badge text-bg-primary ms-1">Administrador</span>{% endif %}
+                            {% if current_user.is_admin %}<span class="badge text-bg-primary ms-1">Administrador</span>
+                            {% elif current_user.is_obra %}<span class="badge text-bg-warning ms-1" title="{{ current_user.obra_filiais|join(', ') }}">Obra</span>{% endif %}
                         </li>
                         <li><a class="dropdown-item" href="{{ url_for('auth.change_password') }}"><i class="bi bi-key me-2"></i>Alterar senha</a></li>
                         <li><hr class="dropdown-divider"></li>
@@ -106,11 +107,13 @@
             <nav class="mt-2" aria-label="Menu principal">
                 {# Categorias e módulos vêm de atlas/catalog.py (TOOL_CATEGORIES). #}
                 <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" data-accordion="false" id="navigation">
+                    {% if not current_user.is_obra %}
                     <li class="nav-item">
                         <a href="{{ url_for('dashboard.index') }}" class="nav-link {{ 'active' if request.endpoint == 'dashboard.index' }}">
                             <i class="nav-icon bi bi-speedometer2"></i><p>Início</p>
                         </a>
                     </li>
+                    {% endif %}
 
                     <li class="nav-header">AUDITORIA</li>
                     {% for category in tool_categories %}
@@ -152,12 +155,14 @@
 
                     {# Registro é de todo o ATLAS (bloqueios de todas as seções, listas de softwares
                        etc.), não de uma seção da Auditoria: fica em seção própria. #}
+                    {% if not current_user.is_obra %}
                     <li class="nav-header">HISTÓRICO</li>
                     <li class="nav-item">
                         <a href="{{ url_for('registro.index') }}" class="nav-link {{ 'active' if current_blueprint == 'registro' }}">
                             <i class="nav-icon bi bi-clock-history"></i><p>Registro</p>
                         </a>
                     </li>
+                    {% endif %}
 
                     {% if current_user.is_admin %}
                     <li class="nav-header">ADMINISTRAÇÃO</li>

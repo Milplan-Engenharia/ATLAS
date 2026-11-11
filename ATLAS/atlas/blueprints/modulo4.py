@@ -18,6 +18,7 @@ from atlas.emc_lookup import (
     get_emc_info_for_serial,
 )
 from atlas.extensions import db
+from atlas.obras import devices_for_user, filial_choices
 from atlas.models import AbsoluteCredential, Device, SyncState
 from atlas.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from atlas.table_filters import apply_filters, choice_options, read_filters_from_args
@@ -62,7 +63,7 @@ def _index_url(visao: str) -> str:
 
 def _listed_devices(visao: str = VISAO_INCONFORMIDADES):
     # Só considera máquinas com o agente ativo no Absolute (Device.active_query).
-    devices = Device.active_query().order_by(Device.device_name.asc()).all()
+    devices = devices_for_user(Device.active_query().order_by(Device.device_name.asc()).all())
     if visao == VISAO_TODOS:
         return devices
     return [d for d in devices if _is_windows10(d)]
@@ -91,7 +92,7 @@ def index():
     filter_options = {
         "os_name": choice_options([d.os_name for d in devices]),
         "filial": choice_options(
-            [*branch_names(), *filial_by_device.values()], none_label="Sem filial mapeada"
+            [*filial_choices(branch_names()), *filial_by_device.values()], none_label="Sem filial mapeada"
         ),
         "situacao": [(v, v) for v in SITUACAO_LABELS],
         "last_action": choice_options(LAST_ACTION_LABELS, none_label="Nenhuma ação"),
@@ -133,6 +134,8 @@ def index():
         can_sync=can_sync,
         next_sync_at=next_sync_at,
         min_sync_minutes=current_app.config["MIN_SYNC_INTERVAL_MINUTES"],
+        # Perfil Obra: o indicador "agentes ativos" conta só as máquinas das obras do usuário.
+        obra_active_count=len(_listed_devices(VISAO_TODOS)) if current_user.is_obra else None,
     )
 
 

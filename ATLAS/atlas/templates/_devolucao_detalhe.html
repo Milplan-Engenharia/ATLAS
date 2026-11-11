@@ -1,0 +1,90 @@
+{# Conteúdo do pop-up de uma solicitação de devolução (rota devolucao.detalhe). #}
+<div class="modal-header">
+    <h5 class="modal-title" id="devolucao-modal-title">
+        <i class="bi bi-box-arrow-in-left me-1"></i>Devolução {{ req.numero }}
+        {% for status, n in req.status_counts %}
+        <span class="badge text-bg-{{ req.STATUS_COLORS[status] }} ms-1 fw-normal">{{ n }} {{ req.STATUS_LABELS[status] }}</span>
+        {% endfor %}
+    </h5>
+    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+</div>
+<div class="modal-body">
+    <dl class="row small mb-3">
+        <dt class="col-sm-3 text-secondary fw-normal">Data da solicitação</dt><dd class="col-sm-3">{{ req.requested_at|brt }}</dd>
+        <dt class="col-sm-3 text-secondary fw-normal">Filial</dt><dd class="col-sm-3">{{ req.filial }} <span class="text-secondary">({{ req.filial_codigo }})</span></dd>
+        <dt class="col-sm-3 text-secondary fw-normal">Solicitante</dt><dd class="col-sm-3">{{ req.requested_by_name or req.requested_by }} <span class="text-secondary">({{ req.requested_by }})</span></dd>
+        <dt class="col-sm-3 text-secondary fw-normal">Última conferência</dt><dd class="col-sm-3">{{ req.checked_at|brt or '—' }}</dd>
+        {% if req.observacao %}
+        <dt class="col-sm-3 text-secondary fw-normal">Observação</dt><dd class="col-sm-9">{{ req.observacao }}</dd>
+        {% endif %}
+    </dl>
+
+    {% if item %}
+    <h6 class="fw-semibold">Acompanhamento do dispositivo {{ item.patrimonio }}
+        <span class="fw-normal text-secondary">{{ item.device_name or '' }}{% if item.numero_serie %} · {{ item.numero_serie }}{% endif %}</span></h6>
+    <div class="row g-2 mb-3">
+        {% for step in timeline %}
+        <div class="col-6 col-lg-3">
+            <div class="border rounded p-2 h-100 {{ 'border-primary bg-primary-subtle' if step.current else ('bg-body-tertiary' if step.done else '') }}">
+                <div class="small fw-semibold {{ '' if step.done else 'text-secondary' }}">
+                    <i class="bi {{ 'bi-check-circle-fill text-success' if step.done else 'bi-circle' }} me-1"></i>{{ loop.index }}. {{ step.label }}
+                </div>
+                <div class="small text-secondary">{{ step.at|brt if step.at else ('—' if not step.done else '') }}</div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <h6 class="fw-semibold">Itens da solicitação ({{ req.items|length }})
+        <span class="fw-normal small text-secondary">— cada dispositivo tem o próprio status; clique no patrimônio para ver o andamento</span></h6>
+    <div class="table-responsive mb-3">
+        <table class="table table-sm table-striped align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Patrimônio</th><th>N. Série</th><th>Nome da máquina</th><th>Modelo</th><th>Observação</th>
+                    <th>Status</th><th>Nota para a sede</th><th>Nota devolução EMC</th><th>Concluída</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for i in req.items %}
+                <tr class="{{ 'table-primary' if item and i.id == item.id }}">
+                    <td class="fw-semibold"><a href="#" data-devolucao="{{ url_for('devolucao.detalhe', request_id=req.id, item=i.id) }}">{{ i.patrimonio }}</a></td>
+                    <td><code class="text-body">{{ i.numero_serie or '—' }}</code></td>
+                    <td>{{ i.device_name or '—' }}</td>
+                    <td class="small">{{ i.modelo or '—' }}</td>
+                    <td class="small">{{ i.observacao or '—' }}</td>
+                    <td><span class="badge text-bg-{{ i.status_color }}">{{ i.status_label }}</span>
+                        <div class="small text-secondary">desde {{ i.status_since|brt }}</div></td>
+                    <td class="small">{% if i.nf_sede_data %}{{ i.nf_sede_numero or 's/n' }}<div class="text-secondary">{{ i.nf_sede_data.strftime('%d/%m/%Y') }}</div>{% else %}—{% endif %}</td>
+                    <td class="small">{% if i.nf_emc_data %}{{ i.nf_emc_numero or 's/n' }}<div class="text-secondary">{{ i.nf_emc_data.strftime('%d/%m/%Y') }}</div>{% else %}—{% endif %}</td>
+                    <td class="small">{{ i.concluded_at|brt or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <h6 class="fw-semibold">Histórico de status</h6>
+    <ul class="list-unstyled small mb-0">
+        {% for e in req.events|reverse %}
+        <li class="mb-1">
+            <span class="text-secondary">{{ e.at|brt }}</span> —
+            <span class="badge text-bg-light border">{{ e.status_label }}</span>
+            {{ e.note or '' }} <span class="text-secondary">({{ e.performed_by or '—' }})</span>
+        </li>
+        {% endfor %}
+    </ul>
+</div>
+<div class="modal-footer">
+    {% if current_user.is_admin %}
+    <form method="post" action="{{ url_for('devolucao.excluir', request_id=req.id) }}" class="me-2" data-confirm-delete
+          data-confirm-text="Excluir a solicitação {{ req.numero }} ({{ req.filial }}, {{ req.items|length }} item(ns))? Ela sai da lista e da conferência de status, e os itens ficam livres para uma nova devolução.">
+        <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash me-1"></i>Excluir solicitação</button>
+    </form>
+    {% endif %}
+    <span class="small text-secondary me-auto">Mapa de movimentação (LOG.FP-25) com os itens desta devolução.</span>
+    <a href="{{ url_for('devolucao.mapa_xlsx', request_id=req.id) }}" class="btn btn-export btn-sm"><i class="bi bi-file-earmark-excel me-1"></i>Gerar Excel</a>
+    <a href="{{ url_for('devolucao.mapa_pdf', request_id=req.id) }}" target="_blank" rel="noopener" class="btn btn-outline-danger btn-sm"><i class="bi bi-file-earmark-pdf me-1"></i>Gerar PDF</a>
+    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Fechar</button>
+</div>

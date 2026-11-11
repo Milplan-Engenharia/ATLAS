@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Confirmar devolução{% endblock %}
+{% block content %}
+<form method="post" action="{{ url_for('devolucao.registrar') }}" class="card card-warning card-outline" style="max-width:1100px;">
+    <input type="hidden" name="filial" value="{{ filial }}">
+    <input type="hidden" name="observacao" value="{{ observacao }}">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-exclamation-triangle me-1 text-warning"></i>
+            Confirme a devolução de {{ rows|length }} item(ns) da {{ filial }} para a sede</h3>
+    </div>
+    <div class="card-body">
+        <p class="mb-2">Ao confirmar, a solicitação é registrada em nome de <strong>{{ current_user.full_name or current_user.username }}</strong>
+            com o status <span class="badge text-bg-secondary">Entregue na logística - Obra</span>. Confira os itens:</p>
+        {% if blocked %}
+        <div class="alert alert-danger small">
+            {{ blocked|length }} item(ns) já estão em outra devolução em andamento e impedem o registro. Volte e desmarque-os.
+        </div>
+        {% endif %}
+        <div class="table-responsive">
+            <table class="table table-sm table-striped align-middle mb-3">
+                <thead class="table-light">
+                    <tr><th>Filial</th><th>Patrimônio</th><th>N. Série</th><th>Nome da máquina</th><th>Observação</th></tr>
+                </thead>
+                <tbody>
+                    {% for item, obs in rows %}
+                    <tr class="{{ 'table-danger' if item.open_request }}">
+                        <td>{{ filial }}</td>
+                        <td class="fw-semibold">{{ item.patrimonio }}
+                            <input type="hidden" name="patrimonio" value="{{ item.patrimonio }}">
+                            <input type="hidden" name="obs_{{ item.patrimonio }}" value="{{ obs }}">
+                        </td>
+                        <td><code class="text-body">{{ item.serie }}</code></td>
+                        <td>{{ item.device_name or '—' }}</td>
+                        <td class="small">{{ obs or '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if observacao %}<p class="small mb-0"><strong>Observação geral:</strong> {{ observacao }}</p>{% endif %}
+    </div>
+    <div class="card-footer d-flex gap-2">
+        <button type="submit" class="btn btn-primary" {{ 'disabled' if blocked }}><i class="bi bi-check2 me-1"></i>Confirmar devolução</button>
+        <a href="{{ url_for('devolucao.nova', filial=filial) }}" class="btn btn-outline-secondary">Voltar e alterar</a>
+    </div>
+</form>
+{% endblock %}

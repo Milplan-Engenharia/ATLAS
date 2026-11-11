@@ -817,6 +817,55 @@ para os demais usuários.
 - Tela nova de faturamento: as duas linhas acima. Permissão nova: entrada em
   `User.PERMISSIONS`, coluna `can_<id>` no model e em `atlas/db_migrations.py`.
 
+### Perfil Sede x Obra
+
+O cadastro tem o **Perfil** (`users.perfil`): **Sede** (como sempre) ou **Obra**, com as
+**obras** do usuário (`user_obras`; filiais do de-para de contratos da EMC, ex.: `M.450`; pode
+ter mais de uma). Administrador acessa tudo, qualquer que seja o perfil — o cadastro não deixa
+marcar Obra + Administrador. Regras em `atlas/obras.py`:
+
+- Usuário de obra só vê a seção **Dispositivos** (Geral, Nome do Dispositivo, Windows 10 e
+  Solicitar Devolução) — sem Início, Registro, Envio à Obra, Usuários e Configurações.
+- Nunca bloqueia/desbloqueia nem dispara "Atualizar dados" (sem seleção nem barra de ações).
+- Só enxerga as máquinas das obras marcadas (filial pela EMC), inclusive nos CSVs.
+- A trava vale para todas as requisições (`before_app_request` em `atlas/auth.py`,
+  lista `OBRA_ENDPOINTS`): rota fora da lista volta para Solicitar Devolução.
+
+## Dispositivos > Solicitar Devolução
+
+Obra devolve itens locados da EMC à sede, que devolve à EMC (`atlas/devolucoes.py`,
+blueprint `devolucao`). "Nova solicitação" lista os itens de contrato da EMC da obra (contrato
+-> filial em Configurações), com observação por item; nada é gravado antes da tela de
+confirmação.
+
+O **status é por dispositivo** (devoluções parciais são comuns: alguns itens andam, outros
+ficam esquecidos). A lista mostra um dispositivo por linha, ligado à solicitação de origem
+(nº, data, filial, solicitante); os indicadores contam dispositivos. Cada linha abre o pop-up
+da solicitação com o andamento daquele dispositivo (datas de cada etapa), os demais itens com
+o status de cada um, o histórico e o **mapa de movimentação** (LOG.FP-25) em Excel e PDF.
+Ao abrir a tela, o filtro de Status vem com todos os status menos "Devolução Concluída", para
+todos os usuários (o formulário manda `filtrado=1`; desmarcar tudo mostra todos).
+
+Status de cada dispositivo (só avança):
+
+1. **Entregue na logística - Obra** — ao registrar a solicitação.
+2. **Nota Emitida para Sede** — na view do Protheus "Devolução de locados" (Configurações >
+   Conexões > Protheus, padrão `VIEW_BI_TI_MOV_LOCADO`): patrimônio no `C6_DESCRI`,
+   `ORIGEM` = código da obra (`M.450` -> `0450`), `DESTINO` = `0001`, `C6_DATFAT` a partir do
+   dia da solicitação.
+3. **Nota Devolução EMC Emitida** — patrimônio no `C6_DESCRI`, `ORIGEM` = `0001`,
+   `A2_NOME` = `EMC TECNOLOGIA LTDA`, `C6_DATFAT` a partir da nota da etapa 2.
+4. **Devolução Concluída** — o patrimônio não consta mais nos itens de contrato da API da EMC.
+
+No `C6_DESCRI` o patrimônio tem que aparecer como número inteiro; números de nota
+("NFE: 89036", "NF EMC 97589") são ignorados. A conferência roda junto da tarefa agendada
+"ATLAS - EMC" (`scripts/sync_fontes.py emc`) e pelo botão "Conferir status agora" (só sede).
+
+**Excluir** (só administradores, botão no pop-up com confirmação; rota `devolucao.excluir`):
+a solicitação sai da lista e da conferência de status e os itens ficam livres para outra
+devolução. O registro continua no banco (`return_requests.deleted_at`/`deleted_by`, mais um
+evento no histórico).
+
 ## Login e sessão
 
 Login é exigido sempre que o ATLAS é reaberto — antes, navegadores que restauram a sessão
@@ -832,6 +881,27 @@ Login é exigido sempre que o ATLAS é reaberto — antes, navegadores que resta
 - Sem "lembrar de mim" (`remember=False`); `Cache-Control: no-store` em todas as páginas
   (voltar/reabrir a aba depois de sair não mostra dados); formulário de login com
   `autocomplete="off"` e `next` aceitando só caminho relativo do próprio ATLAS.
+
+### Verificação em duas etapas (código por e-mail)
+
+`atlas/mfa.py`, ligada em Configurações > Contas de E-mail > "Verificação em duas etapas"
+(`MfaConfig`, desligada por padrão; precisa de uma conta de envio ativa):
+
+- Depois de usuário e senha corretos, o ATLAS envia um código de 6 dígitos ao e-mail do
+  cadastro (`/login/verificacao`). O código vale 10 min, aceita 5 tentativas erradas e um
+  novo só pode ser pedido após 60 s; no banco fica só o HMAC (`mfa_codes`).
+- Confirmado o código, o navegador fica confiável pelo prazo configurado (padrão **90 dias**):
+  cookie `atlas_mfa_<id do usuário>` com token aleatório, só o hash no banco
+  (`mfa_trusted_devices`). Outro navegador/computador ou prazo vencido pede o código de novo.
+  Mudar o prazo vale na hora para os navegadores já liberados.
+- Trocar a senha (pela própria pessoa: os outros navegadores dela; pelo cadastro: todos) ou o
+  e-mail encerra os navegadores liberados. No cadastro: "Exigir nova verificação".
+- Usuário sem e-mail no cadastro não entra com a verificação ligada (a tela de configuração
+  lista quem está nessa situação). Falha no envio também bloqueia — nunca entra sem código.
+  Todo envio fica no log de e-mails (tipo "Código de verificação (login)"; o código não vai no assunto).
+- Recuperação (conta de envio parou e ninguém entra):
+  `venv\Scripts\python -m flask --app run.py mfa --desligar` (sem `--desligar`, mostra o estado).
+- Não vale para o Widget de Licenças (`POST /api/m365/login`), que continua só com senha.
 
 ## Filtros das listagens
 

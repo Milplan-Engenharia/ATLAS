@@ -28,9 +28,32 @@ class User(UserMixin, db.Model):
     # Permissão "Licenças de software": Softwares > Contratados (cadastrar, renovar, trocar
     # colaborador, ver chaves de ativação).
     can_licencas = db.Column(db.Boolean, nullable=False, default=False)
+    # Perfil "sede" (acesso ao ATLAS como sempre) ou "obra": só a seção Dispositivos, sem
+    # bloqueio/desbloqueio e só com as máquinas das obras marcadas no cadastro (UserObra;
+    # regras em atlas/obras.py). Administrador sempre acessa tudo, qualquer que seja o perfil.
+    perfil = db.Column(db.String(10), nullable=False, default="sede")
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
+
+    obras = db.relationship("UserObra", cascade="all, delete-orphan", order_by="UserObra.filial")
+
+    PERFIL_SEDE = "sede"
+    PERFIL_OBRA = "obra"
+    PERFIL_LABELS = {PERFIL_SEDE: "Sede", PERFIL_OBRA: "Obra"}
+
+    @property
+    def is_obra(self) -> bool:
+        """Usuário de obra (acesso restrito). Administrador nunca é tratado como obra."""
+        return self.perfil == self.PERFIL_OBRA and not self.is_admin
+
+    @property
+    def obra_filiais(self) -> list[str]:
+        return [o.filial for o in self.obras]
+
+    @property
+    def perfil_label(self) -> str:
+        return self.PERFIL_LABELS.get(self.perfil, self.perfil)
 
     @property
     def is_active(self) -> bool:
@@ -63,6 +86,17 @@ class User(UserMixin, db.Model):
 
     def check_password(self, password: str) -> bool:
         return check_password_hash(self.password_hash, password)
+
+
+class UserObra(db.Model):
+    """Obras (filiais do de-para da EMC, ex.: "M.450") que um usuário de perfil Obra acessa."""
+
+    __tablename__ = "user_obras"
+    __table_args__ = (db.UniqueConstraint("user_id", "filial", name="uq_user_obras_user_filial"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    filial = db.Column(db.String(120), nullable=False)
 
 
 class UserPreference(db.Model):
@@ -1167,6 +1201,7 @@ class EmailLog(db.Model):
     KIND_TESTE = "teste"
     KIND_COLABORADORES = "colaboradores"
     KIND_LICENCAS = "licencas"
+    KIND_VERIFICACAO = "verificacao"
     KIND_LABELS = {
         KIND_INCONFORMIDADES: "Inconformidades",
         KIND_APROVACAO_NOVA: "Nova aprovação pendente",
@@ -1174,6 +1209,7 @@ class EmailLog(db.Model):
         KIND_TESTE: "Teste da conta",
         KIND_COLABORADORES: "Novos colaboradores",
         KIND_LICENCAS: "Licenças vencendo",
+        KIND_VERIFICACAO: "Código de verificação (login)",
     }
 
     id = db.Column(db.Integer, primary_key=True)
@@ -1798,3 +1834,186 @@ class EmployeeAdmission(db.Model):
     @property
     def admissao(self):
         return self.admitted_on
+
+
+class ReturnRequest(db.Model):
+    """Solicitação de devolução (Dispositivos > Solicitar Devolução): a obra devolve itens
+    locados da EMC para a sede, que depois os devolve à EMC. Regras em atlas/devolucoes.py.
+
+    O status é de cada dispositivo (ReturnRequestItem): devoluções parciais são comuns, com
+    alguns itens andando e outros esquecidos. `status` aqui é só um resumo interno (o do item
+    menos adiantado), usado para saber se ainda há item a conferir; cada mudança de item fica
+    em ReturnRequestEvent, com a data."""
+
+    __tablename__ = "return_requests"
+
+    STATUS_ENTREGUE = "entregue_logistica"
+    STATUS_NF_SEDE = "nf_sede"
+    STATUS_NF_EMC = "nf_emc"
+    STATUS_CONCLUIDA = "concluida"
+    # Em ordem: cada item só avança (nunca volta).
+    STATUS_ORDER = (STATUS_ENTREGUE, STATUS_NF_SEDE, STATUS_NF_EMC, STATUS_CONCLUIDA)
+    STATUS_LABELS = {
+        STATUS_ENTREGUE: "Entregue na logística - Obra",
+        STATUS_NF_SEDE: "Nota Emitida para Sede",
+        STATUS_NF_EMC: "Nota Devolução EMC Emitida",
+        STATUS_CONCLUIDA: "Devolução Concluída",
+    }
+    STATUS_COLORS = {
+        STATUS_ENTREGUE: "secondary",
+        STATUS_NF_SEDE: "info",
+        STATUS_NF_EMC: "warning",
+        STATUS_CONCLUIDA: "success",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    filial = db.Column(db.String(120), nullable=False, index=True)  # ex.: "M.450"
+    filial_codigo = db.Column(db.String(10), nullable=False)  # ex.: "0450" (ORIGEM/DESTINO da view)
+    requested_by = db.Column(db.String(80), nullable=False)  # login
+    requested_by_name = db.Column(db.String(200), nullable=True)
+    requested_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
+    observacao = db.Column(db.Text, nullable=True)
+    status = db.Column(db.String(30), nullable=False, default=STATUS_ENTREGUE, index=True)
+    status_changed_at = db.Column(db.DateTime, nullable=True)  # UTC
+    checked_at = db.Column(db.DateTime, nullable=True)  # última conferência de status (UTC)
+    # Exclusão (só administradores): a solicitação some das telas e da conferência de status e
+    # libera os itens para outra devolução, mas o registro fica no banco (quem e quando).
+    deleted_at = db.Column(db.DateTime, nullable=True, index=True)  # UTC
+    deleted_by = db.Column(db.String(80), nullable=True)
+
+    items = db.relationship("ReturnRequestItem", cascade="all, delete-orphan", order_by="ReturnRequestItem.id",
+                            back_populates="request")
+    events = db.relationship("ReturnRequestEvent", cascade="all, delete-orphan",
+                             order_by="ReturnRequestEvent.at", back_populates="request")
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def status_color(self) -> str:
+        return self.STATUS_COLORS.get(self.status, "secondary")
+
+    @property
+    def numero(self) -> str:
+        return f"DEV-{self.id:05d}"
+
+    @property
+    def status_counts(self) -> list[tuple[str, int]]:
+        """(status, quantidade de itens) só dos status presentes, na ordem do fluxo."""
+        counts = [(s, sum(1 for i in self.items if i.status == s)) for s in self.STATUS_ORDER]
+        return [(s, n) for s, n in counts if n]
+
+
+class ReturnRequestItem(db.Model):
+    """Item (patrimônio da EMC) de uma solicitação de devolução, com o andamento próprio: o
+    status da devolução é por dispositivo; a solicitação de origem fica em `request`."""
+
+    __tablename__ = "return_request_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    request_id = db.Column(db.Integer, db.ForeignKey("return_requests.id"), nullable=False, index=True)
+    patrimonio = db.Column(db.String(50), nullable=False, index=True)  # imobilizado da EMC
+    numero_serie = db.Column(db.String(100), nullable=True)  # serie completa da EMC
+    serial_key = db.Column(db.String(8), nullable=True, index=True)
+    device_name = db.Column(db.String(255), nullable=True)  # nome no Absolute na data da solicitação
+    modelo = db.Column(db.String(255), nullable=True)
+    numero_contrato = db.Column(db.String(50), nullable=True)
+    observacao = db.Column(db.String(500), nullable=True)
+    status = db.Column(db.String(30), nullable=False, default=ReturnRequest.STATUS_ENTREGUE)
+    # Nota de transferência obra -> sede (ORIGEM = obra, DESTINO = 0001).
+    nf_sede_numero = db.Column(db.String(30), nullable=True)
+    nf_sede_data = db.Column(db.Date, nullable=True)
+    # Nota de devolução sede -> EMC (ORIGEM = 0001, A2_NOME = EMC TECNOLOGIA LTDA).
+    nf_emc_numero = db.Column(db.String(30), nullable=True)
+    nf_emc_data = db.Column(db.Date, nullable=True)
+    # Patrimônio deixou de constar nos itens de contrato da API da EMC.
+    concluded_at = db.Column(db.DateTime, nullable=True)  # UTC
+    status_changed_at = db.Column(db.DateTime, nullable=True)  # UTC; última mudança de status do item
+
+    request = db.relationship("ReturnRequest", back_populates="items")
+
+    @property
+    def status_since(self):
+        """Desde quando o item está no status atual (itens antigos, sem a coluna: pelo histórico)."""
+        if self.status_changed_at:
+            return self.status_changed_at
+        req = self.request
+        if req is None:
+            return None
+        times = [e.at for e in req.events if e.item_id == self.id and e.status == self.status]
+        return max(times) if times else req.requested_at
+
+    @property
+    def status_label(self) -> str:
+        return ReturnRequest.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def status_color(self) -> str:
+        return ReturnRequest.STATUS_COLORS.get(self.status, "secondary")
+
+
+class ReturnRequestEvent(db.Model):
+    """Histórico de status de uma solicitação de devolução (e de cada item)."""
+
+    __tablename__ = "return_request_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    request_id = db.Column(db.Integer, db.ForeignKey("return_requests.id"), nullable=False, index=True)
+    item_id = db.Column(db.Integer, nullable=True)  # None = mudança da solicitação inteira
+    status = db.Column(db.String(30), nullable=False)
+    at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
+    performed_by = db.Column(db.String(120), nullable=True)
+    note = db.Column(db.String(500), nullable=True)
+
+    request = db.relationship("ReturnRequest", back_populates="events")
+
+    @property
+    def status_label(self) -> str:
+        return ReturnRequest.STATUS_LABELS.get(self.status, self.status)
+
+
+class MfaConfig(db.Model):
+    """Verificação em duas etapas no login (Configurações > Contas de E-mail). Linha única (id=1).
+
+    Ligada, quem entra com usuário e senha recebe um código por e-mail no endereço do cadastro;
+    o navegador fica confiável por `validity_days` (regras em atlas/mfa.py)."""
+
+    __tablename__ = "mfa_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    validity_days = db.Column(db.Integer, nullable=False, default=90)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
+
+
+class MfaCode(db.Model):
+    """Código de verificação enviado por e-mail (um pendente por usuário; só o HMAC fica gravado)."""
+
+    __tablename__ = "mfa_codes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    code_hash = db.Column(db.String(64), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+
+
+class MfaTrustedDevice(db.Model):
+    """Navegador que passou pela verificação: dispensa o código até vencer a validade
+    (MfaConfig.validity_days contados de `verified_at`). O cookie guarda o token; aqui fica o hash."""
+
+    __tablename__ = "mfa_trusted_devices"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    verified_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    last_used_at = db.Column(db.DateTime, nullable=True)
+    ip = db.Column(db.String(45), nullable=True)
+    user_agent = db.Column(db.String(255), nullable=True)

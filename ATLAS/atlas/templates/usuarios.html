@@ -31,7 +31,9 @@
                     <td>{{ u.email or '—' }}</td>
                     <td>
                         {% if u.is_admin %}<span class="badge text-bg-primary">Administrador</span>
-                        {% else %}<span class="badge text-bg-secondary">Usuário</span>{% endif %}
+                        {% elif u.is_obra %}<span class="badge text-bg-warning">Obra</span>
+                            {% for filial in u.obra_filiais %}<span class="badge text-bg-light border">{{ filial }}</span>{% endfor %}
+                        {% else %}<span class="badge text-bg-secondary">Sede</span>{% endif %}
                         {% for perm, (label, _) in permissions.items() if u.granted(perm) and not u.is_admin %}
                             <span class="badge text-bg-light border">{{ label }}</span>
                         {% endfor %}

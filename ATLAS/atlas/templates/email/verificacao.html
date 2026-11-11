@@ -1,0 +1,7 @@
+<p>Olá{% if user.first_name %}, {{ user.first_name }}{% endif %}.</p>
+<p>Use o código abaixo para concluir a entrada no ATLAS com o usuário <strong>{{ user.username }}</strong>:</p>
+<p style="font-size:28px;font-weight:bold;letter-spacing:6px;font-family:Consolas,monospace;margin:16px 0;">{{ code }}</p>
+<p>O código vale por {{ minutes }} minutos. Depois de confirmado, o navegador fica liberado por {{ validity_days }} dias.</p>
+<p>Se não foi você que tentou entrar (pedido feito do endereço {{ ip }}), não informe o código a ninguém e
+troque a sua senha do ATLAS: alguém conhece a sua senha atual.</p>
+<p style="color:#6c757d;font-size:12px;">Mensagem automática do ATLAS. Não responda este e-mail. <a href="{{ base_url }}">{{ base_url }}</a></p>

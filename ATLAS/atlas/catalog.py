@@ -100,6 +100,12 @@ _CATEGORIES = (
                 "Máquinas ainda no Windows 10 (fim de suporte).",
             ),
             ToolModule(
+                "devolucao",
+                "Solicitar Devolução",
+                "devolucao.index",
+                "Devolução de itens locados da EMC pelas obras à sede, com o andamento até a EMC.",
+            ),
+            ToolModule(
                 "modulo5",
                 "Envio à Obra",
                 "modulo5.index",
@@ -178,7 +184,14 @@ def visible_categories(user) -> tuple[ToolCategory, ...]:
     """Catálogo sem os módulos que o usuário não tem permissão de ver (menu e tela Início)."""
     from dataclasses import replace
 
-    return tuple(replace(c, modules=tuple(m for m in c.modules if m.visible_to(user))) for c in TOOL_CATEGORIES)
+    from atlas.obras import OBRA_CATEGORIES, OBRA_MODULES
+
+    obra = bool(user and user.is_authenticated and user.is_obra)
+    return tuple(
+        replace(c, modules=tuple(m for m in c.modules if m.visible_to(user) and (not obra or m.id in OBRA_MODULES)))
+        for c in TOOL_CATEGORIES
+        if not obra or c.id in OBRA_CATEGORIES
+    )
 
 
 MODULE_LABELS: dict[str, str] = {m.id: m.log_label or m.label for c in TOOL_CATEGORIES for m in c.modules}
