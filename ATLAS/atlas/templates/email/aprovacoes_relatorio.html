@@ -1,0 +1,10 @@
+<p>Olá,</p>
+{% if requests %}
+<p>Há <strong>{{ requests|length }}</strong> solicitação(ões) de desbloqueio com o termo de responsabilidade aguardando
+aprovação no ATLAS ({{ now.strftime('%d/%m/%Y %H:%M') }}):</p>
+{% include "email/_aprovacoes_tabela.html" %}
+<p><a href="{{ base_url }}/geral/#pendentes">Abrir as aprovações pendentes no ATLAS</a></p>
+{% else %}
+<p>Nenhuma solicitação de desbloqueio aguarda aprovação no ATLAS ({{ now.strftime('%d/%m/%Y %H:%M') }}).</p>
+{% endif %}
+<p style="color:#6c757d;font-size:12px;">Mensagem automática do ATLAS. Não responda este e-mail.</p>

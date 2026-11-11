@@ -1,0 +1,79 @@
+{# Configurações > Geral > Contatos das Filiais: quem recebe os alertas de cada filial/obra.
+   Cadastro único — todo e-mail enviado às obras usa notifications.branch_recipients. #}
+<p class="small text-secondary" id="contatos">
+    E-mails que recebem os alertas de cada filial/obra (TI da obra e responsáveis). Vale para todos os envios às filiais:
+    relatório de inconformidades, novos colaboradores e os que vierem a ser criados.
+</p>
+<div class="card card-primary card-outline">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-person-lines-fill me-1"></i>Contatos por filial/obra</h3></div>
+    <form method="post" action="{{ url_for('notificacoes.save_contacts') }}">
+        <div class="card-body p-0">
+            <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0" data-no-sort>
+                <thead class="table-light">
+                    <tr><th class="ps-3" style="width:1%">Filial/obra</th><th style="width:1%">CC</th><th>E-mails <span class="fw-normal text-secondary small"></span></th><th class="pe-3" style="width:1%"></th></tr>
+                </thead>
+                <tbody>
+                    {% for c in branch_contacts %}
+                    <tr>
+                        <td class="ps-3 fw-semibold text-nowrap">{{ c.filial }}</td>
+                        <td class="small text-nowrap">
+                            {% if c.cc_prefix %}<span title="Colaboradores da filial {{ c.parent_filial }} com centro de custo iniciado em {{ c.cc_prefix }}">{{ c.parent_filial }} · {{ c.cc_prefix }}…</span>
+                            {% else %}<span class="text-secondary">—</span>{% endif %}
+                        </td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm" name="c{{ c.id }}_recipients" value="{{ c.recipients or '' }}"
+                                   placeholder="ti.obra@milplan.com.br; responsavel@milplan.com.br" aria-label="E-mails da filial {{ c.filial }}">
+                        </td>
+                        <td class="pe-3 text-end">
+                            {% if c.filial not in contact_fixed or c.cc_prefix %}
+                                <button type="submit" form="del-contact-{{ c.id }}" class="btn btn-outline-danger btn-sm" title="Remover filial do cadastro"><i class="bi bi-trash"></i></button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="4" class="ps-3 text-secondary">Nenhuma filial cadastrada.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+        </div>
+        <div class="card-footer"><button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar contatos</button></div>
+    </form>
+    {% for c in branch_contacts if c.filial not in contact_fixed or c.cc_prefix %}
+        <form method="post" action="{{ url_for('notificacoes.delete_contact', contact_id=c.id) }}" id="del-contact-{{ c.id }}"
+              onsubmit="return confirm('Remover esta filial do cadastro de contatos?');"></form>
+    {% endfor %}
+</div>
+<form method="post" action="{{ url_for('notificacoes.add_contact_site') }}" class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-diagram-2 me-1"></i>Obra dentro de uma filial</h3></div>
+    <div class="card-body">
+        <p class="small text-secondary">
+            Quando uma filial do Protheus tem mais de uma obra: colaboradores e licenças de usuários com centro de custo iniciado
+            pelo prefixo vão para a obra; os demais continuam na filial.
+        </p>
+        <div class="row g-2 align-items-end">
+            <div class="col-sm-3"><label class="form-label small mb-1" for="site_parent">Filial</label>
+                <input type="text" class="form-control form-control-sm" id="site_parent" name="parent" maxlength="10" placeholder="M.454" required></div>
+            <div class="col-sm-3"><label class="form-label small mb-1" for="site_prefix">Centro de custo começa com</label>
+                <input type="text" class="form-control form-control-sm text-uppercase" id="site_prefix" name="cc_prefix" maxlength="20" placeholder="454A" required></div>
+            <div class="col-sm-3"><label class="form-label small mb-1" for="site_name">Nome da obra <span class="text-secondary">(opcional)</span></label>
+                <input type="text" class="form-control form-control-sm" id="site_name" name="nome" maxlength="120" placeholder="M.454A"></div>
+            <div class="col-sm-3"><button type="submit" class="btn btn-outline-primary btn-sm w-100"><i class="bi bi-plus-lg me-1"></i>Incluir obra</button></div>
+        </div>
+        <div class="form-text">
+            Inconformidades seguem o contrato da EMC: para as máquinas irem para a obra, aponte o contrato dela para o mesmo nome
+            em EMC &gt; Filiais x contrato.
+        </div>
+    </div>
+</form>
+<form method="post" action="{{ url_for('notificacoes.add_contact') }}" class="card card-outline card-secondary">
+    <div class="card-body">
+        <label for="contact_filial" class="form-label">Incluir filial que não está em EMC &gt; Filiais x contrato</label>
+        <div class="input-group" style="max-width: 24rem;">
+            <input type="text" class="form-control" id="contact_filial" name="filial" maxlength="10" placeholder="M.902 ou 0902" required>
+            <button type="submit" class="btn btn-outline-primary"><i class="bi bi-plus-lg me-1"></i>Incluir</button>
+        </div>
+        <div class="form-text">Para obras que têm admissões no Protheus, mas ainda não têm máquinas no contrato da EMC.</div>
+    </div>
+</form>

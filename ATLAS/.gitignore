@@ -1,0 +1,11 @@
+venv/
+__pycache__/
+*.pyc
+instance/
+.env
+*.log
+exports/
+dist/
+backups/
+installer/tools/
+installer/wheels/

@@ -1,0 +1,38 @@
+{# Aviso de licenças de software vencendo (atlas/notifications.py::send_license_alerts). Sem chaves de ativação. #}
+{%- set th = "text-align:left;padding:6px 8px;background:#f1f3f5;border:1px solid #dee2e6;font-size:13px;" -%}
+{%- set td = "padding:6px 8px;border:1px solid #dee2e6;font-size:13px;vertical-align:top;" -%}
+<p>Olá,</p>
+<p>{{ 'A licença de software abaixo vence' if items|length == 1 else 'As ' ~ items|length ~ ' licenças de software abaixo vencem' }}
+em breve{% if filial %}, na filial <strong>{{ filial }}</strong>{% endif %} ({{ now.strftime('%d/%m/%Y') }}):</p>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:0 0 18px 0;">
+    <tr>
+        <th style="{{ th }}">Vencimento</th>
+        <th style="{{ th }}">Faltam</th>
+        <th style="{{ th }}">Software</th>
+        <th style="{{ th }}">Código</th>
+        <th style="{{ th }}">Fornecedor</th>
+        <th style="{{ th }}">Locado</th>
+        <th style="{{ th }}">Colaborador</th>
+        {% if not filial %}<th style="{{ th }}">Filial</th>{% endif %}
+        <th style="{{ th }}">Centro de custo</th>
+    </tr>
+    {% for lic, left, _reached in items %}
+    <tr>
+        <td style="{{ td }}{{ 'color:#b02a37;font-weight:600;' if left <= 5 }}">{{ lic.data_fim.strftime('%d/%m/%Y') }}</td>
+        <td style="{{ td }}">{{ 'hoje' if left == 0 else (left ~ ' dia(s)') }}</td>
+        <td style="{{ td }}">{{ lic.descricao or '' }}</td>
+        <td style="{{ td }}">{{ lic.codigo }}</td>
+        <td style="{{ td }}">{{ lic.fornecedor or '' }}</td>
+        <td style="{{ td }}">{{ 'Sim' if lic.locado else ('Não' if lic.locado is false else '') }}</td>
+        <td style="{{ td }}">{{ (lic.matricula ~ ' - ' if lic.matricula else '') ~ (lic.colaborador or '') }}</td>
+        {% if not filial %}<td style="{{ td }}">{{ filial_by_license.get(lic.id, '') }}</td>{% endif %}
+        <td style="{{ td }}">{{ lic.centro_custo or '' }}</td>
+    </tr>
+    {% endfor %}
+</table>
+{% if filial %}
+<p>Em caso de dúvida, procure a equipe de TI da sede.</p>
+{% else %}
+<p><a href="{{ base_url }}/softwares/contratados/?f_situacao={{ 'Vence em até 30 dias'|urlencode }}">Abrir as licenças no ATLAS</a></p>
+{% endif %}
+<p style="color:#6c757d;font-size:12px;">Mensagem automática do ATLAS. Não responda este e-mail.</p>

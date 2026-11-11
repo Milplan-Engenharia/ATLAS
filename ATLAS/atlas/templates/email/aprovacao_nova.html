@@ -1,0 +1,8 @@
+<p>Olá,</p>
+<p>{% if requests|length == 1 %}Uma nova solicitação de desbloqueio foi recebida pelo formulário das filiais. A máquina já foi
+desbloqueada e o termo de responsabilidade aguarda aprovação{% else %}{{ requests|length }} novas solicitações de desbloqueio
+foram recebidas pelo formulário das filiais. As máquinas já foram desbloqueadas e os termos de responsabilidade aguardam
+aprovação{% endif %}:</p>
+{% include "email/_aprovacoes_tabela.html" %}
+<p><a href="{{ base_url }}/geral/#pendentes">Abrir as aprovações pendentes no ATLAS</a></p>
+<p style="color:#6c757d;font-size:12px;">Mensagem automática do ATLAS. Não responda este e-mail.</p>

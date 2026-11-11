@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Confirmar {{ acao }}{% endblock %}
+{% block page_title %}Confirmar {{ acao }} de máquinas{% endblock %}
+{% block content %}
+<div class="callout callout-danger mb-3">
+    <h5 class="mb-1"><i class="bi bi-shield-exclamation me-1"></i>Confirmação obrigatória</h5>
+    Regra inegociável do ATLAS: nenhuma máquina é bloqueada ou desbloqueada sem esta confirmação explícita.
+</div>
+{% if aviso %}
+<div class="callout callout-info mb-3">
+    <i class="bi bi-arrow-counterclockwise me-1"></i>{{ aviso }}
+</div>
+{% endif %}
+
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Máquinas selecionadas</h3>
+        <div class="card-tools"><span class="badge text-bg-danger">{{ devices|length }}</span></div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-striped table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Nome da máquina</th>
+                    <th>Número de série</th>
+                    <th>Usuário logado</th>
+                    <th>Filial</th>
+                    <th>Patrimônio</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for d in devices %}
+                <tr>
+                    <td class="ps-3 fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
+                    <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
+                    <td>{{ d.current_username or '—' }}</td>
+                    <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>
+                    <td>{{ imobilizado_by_device.get(d.device_uid) or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<form method="post" action="{{ form_action }}" class="card card-outline card-danger">
+    {% for d in devices %}
+        <input type="hidden" name="device_uids" value="{{ d.device_uid }}">
+    {% endfor %}
+    {# Contexto do módulo para voltar à mesma tela depois da ação (ex.: dia no Módulo 5). #}
+    {% for name, value in (hidden_fields or {}).items() %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+
+    {% if mostrar_mensagem %}
+    <div class="card-body">
+        <label for="message" class="form-label">Mensagem exibida na tela da máquina bloqueada (opcional)</label>
+        <textarea class="form-control" id="message" name="message" rows="3">Equipamento bloqueado pela TI - Auditoria de TI, Licenças, Ativos e Segurança (ATLAS). Entre em contato com o suporte de TI.</textarea>
+        {% if mostrar_motivo %}
+        <label for="motivo" class="form-label mt-3">Motivo (fica registrado no ATLAS)</label>
+        <textarea class="form-control" id="motivo" name="motivo" rows="2"
+                  placeholder="Ex.: termo sem assinatura; patrimônio do termo diferente do informado no formulário"></textarea>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="card-footer d-flex gap-2">
+        <button type="submit" class="btn btn-danger">
+            <i class="bi {{ 'bi-lock-fill' if mostrar_mensagem else 'bi-unlock' }} me-1"></i>Confirmar {{ acao }} de {{ devices|length }} máquina(s)
+        </button>
+        <a href="{{ voltar_url }}" class="btn btn-outline-secondary">Cancelar</a>
+    </div>
+</form>
+{% endblock %}

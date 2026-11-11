@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace WidgetLicencas
 {
-    // Janelas simples do widget: login no SAMI, nova solicitação e confirmação de atendimento.
+    // Janelas simples do widget: login no ATLAS, nova solicitação e confirmação de atendimento.
     // Montadas em código (sem designer), com escala pela fonte do sistema.
     abstract class Dialogo : Form
     {
@@ -72,7 +72,7 @@ namespace WidgetLicencas
             rotuloErro.Visible = !string.IsNullOrEmpty(texto);
         }
 
-        // Executa a ação (chamada ao SAMI); fecha com OK se der certo, mostra o erro se não.
+        // Executa a ação (chamada ao ATLAS); fecha com OK se der certo, mostra o erro se não.
         protected void Executar(Action acao)
         {
             MostrarErro(null);
@@ -101,15 +101,15 @@ namespace WidgetLicencas
 
     class LoginForm : Dialogo
     {
-        readonly SamiClient sami;
+        readonly AtlasClient atlas;
         readonly TextBox usuario, senha;
         public Dictionary<string, object> Resposta;
 
-        public LoginForm(SamiClient sami, string usuarioAnterior, string aviso) : base(WidgetForm.AppNome + " — Entrar", "Entrar")
+        public LoginForm(AtlasClient atlas, string usuarioAnterior, string aviso) : base(WidgetForm.AppNome + " — Entrar", "Entrar")
         {
-            this.sami = sami;
-            Rotulo("Entre com seu usuário e senha do SAMI.");
-            Rotulo(sami.BaseUrl, true).Margin = new Padding(0, 0, 0, 4);
+            this.atlas = atlas;
+            Rotulo("Entre com seu usuário e senha do ATLAS.");
+            Rotulo(atlas.BaseUrl, true).Margin = new Padding(0, 0, 0, 4);
             Rotulo("Usuário");
             usuario = Campo(new TextBox { Text = usuarioAnterior ?? "" });
             Rotulo("Senha");
@@ -124,7 +124,7 @@ namespace WidgetLicencas
         protected override void Confirmar()
         {
             if (Usuario.Length == 0 || senha.Text.Length == 0) { MostrarErro("Informe o usuário e a senha."); return; }
-            Executar(delegate { Resposta = sami.Entrar(Usuario, senha.Text); });
+            Executar(delegate { Resposta = atlas.Entrar(Usuario, senha.Text); });
             senha.Text = "";
         }
     }
@@ -138,16 +138,16 @@ namespace WidgetLicencas
 
     class SolicitacaoForm : Dialogo
     {
-        readonly SamiClient sami;
+        readonly AtlasClient atlas;
         readonly ComboBox licenca;
         readonly NumericUpDown quantidade;
         readonly TextBox observacao;
         public int NovoId;
 
-        public SolicitacaoForm(SamiClient sami, List<OpcaoLicenca> opcoes, List<string> responsaveis)
+        public SolicitacaoForm(AtlasClient atlas, List<OpcaoLicenca> opcoes, List<string> responsaveis)
             : base("Solicitar licenças", "Enviar solicitação")
         {
-            this.sami = sami;
+            this.atlas = atlas;
             Rotulo("Licença");
             licenca = Campo(new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList });
             foreach (var o in opcoes) licenca.Items.Add(o);
@@ -158,7 +158,7 @@ namespace WidgetLicencas
             Rotulo("Para quem / motivo (opcional)");
             observacao = Campo(new TextBox { Multiline = true, Height = 64, ScrollBars = ScrollBars.Vertical, MaxLength = 2000 });
             Rotulo(responsaveis.Count == 0
-                ? "Nenhum responsável pelo provisionamento definido no SAMI — a solicitação fica registrada, mas ninguém é avisado."
+                ? "Nenhum responsável pelo provisionamento definido no ATLAS — a solicitação fica registrada, mas ninguém é avisado."
                 : "Avisa no widget: " + string.Join(", ", responsaveis.ToArray()) + ".", true);
             Finalizar();
         }
@@ -169,7 +169,7 @@ namespace WidgetLicencas
             if (o == null) { MostrarErro("Escolha a licença."); return; }
             Executar(delegate
             {
-                var r = sami.Solicitar(o.Sku, (int)quantidade.Value, observacao.Text.Trim());
+                var r = atlas.Solicitar(o.Sku, (int)quantidade.Value, observacao.Text.Trim());
                 NovoId = Json.Inteiro(r, "id", 0);
             });
         }
@@ -177,13 +177,13 @@ namespace WidgetLicencas
 
     class AtenderForm : Dialogo
     {
-        readonly SamiClient sami;
+        readonly AtlasClient atlas;
         readonly Solicitacao s;
         readonly TextBox observacao;
 
-        public AtenderForm(SamiClient sami, Solicitacao s) : base("Confirmar atendimento", "Confirmar atendimento")
+        public AtenderForm(AtlasClient atlas, Solicitacao s) : base("Confirmar atendimento", "Confirmar atendimento")
         {
-            this.sami = sami;
+            this.atlas = atlas;
             this.s = s;
             var l = Rotulo("Solicitação nº " + s.Id + ": " + s.Quantidade + " × " + s.Nome + ", de " + s.SolicitanteNome + ".");
             l.Font = new Font(Font, FontStyle.Bold);
@@ -196,7 +196,7 @@ namespace WidgetLicencas
 
         protected override void Confirmar()
         {
-            Executar(delegate { sami.Atender(s.Id, observacao.Text.Trim()); });
+            Executar(delegate { atlas.Atender(s.Id, observacao.Text.Trim()); });
         }
     }
 }

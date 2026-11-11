@@ -1,0 +1,22 @@
+{%- set th = "text-align:left;padding:6px 8px;background:#f1f3f5;border:1px solid #dee2e6;font-size:13px;" -%}
+{%- set td = "padding:6px 8px;border:1px solid #dee2e6;font-size:13px;vertical-align:top;" -%}
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:0 0 18px 0;">
+    <tr>
+        <th style="{{ th }}">Desbloqueada em</th>
+        <th style="{{ th }}">Patrimônio</th>
+        <th style="{{ th }}">Nº de série</th>
+        <th style="{{ th }}">Máquina</th>
+        <th style="{{ th }}">Enviada por</th>
+        <th style="{{ th }}">Termo</th>
+    </tr>
+    {% for r in requests %}
+    <tr>
+        <td style="{{ td }}">{{ r.unlocked_at|brt('%d/%m/%Y %H:%M') }}</td>
+        <td style="{{ td }}">{{ r.patrimonio or '' }}</td>
+        <td style="{{ td }}">{{ r.serie or '' }}</td>
+        <td style="{{ td }}">{{ r.device_name or '' }}</td>
+        <td style="{{ td }}">{{ r.submitted_by or '' }}</td>
+        <td style="{{ td }}">{% if r.item_link %}<a href="{{ r.item_link }}">Abrir no SharePoint</a>{% endif %}</td>
+    </tr>
+    {% endfor %}
+</table>

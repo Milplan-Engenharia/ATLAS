@@ -8,11 +8,11 @@ using System.Web.Script.Serialization;
 
 namespace WidgetLicencas
 {
-    // config.json (junto do .exe): só o endereço do SAMI. Título, intervalo padrão, alertas e
-    // quais licenças aparecem vêm do SAMI (Configurações > Microsoft > Widget de Licenças).
+    // config.json (junto do .exe): só o endereço do ATLAS. Título, intervalo padrão, alertas e
+    // quais licenças aparecem vêm do ATLAS (Configurações > Microsoft > Widget de Licenças).
     class AppConfig
     {
-        public string SamiUrl;
+        public string AtlasUrl;
         public string Titulo = "Quantidade de Licenças em Uso";
         public int IntervaloMinutos = 1;
         public int AlertaPadrao = 0;
@@ -24,13 +24,14 @@ namespace WidgetLicencas
             var raiz = Json.Objeto(Json.Ler(File.ReadAllText(caminho, Encoding.UTF8)));
 
             var c = new AppConfig();
-            c.SamiUrl = (Json.Texto(raiz, "samiUrl") ?? "").Trim().TrimEnd('/');
-            if (string.IsNullOrEmpty(c.SamiUrl))
-                throw new FormatException("Informe \"samiUrl\" (endereço do SAMI, ex.: http://srvtirpa.milplan.local:8080).");
+            // "samiUrl": config.json de instalações feitas quando o sistema se chamava SAMI.
+            c.AtlasUrl = (Json.Texto(raiz, "atlasUrl") ?? Json.Texto(raiz, "samiUrl") ?? "").Trim().TrimEnd('/');
+            if (string.IsNullOrEmpty(c.AtlasUrl))
+                throw new FormatException("Informe \"atlasUrl\" (endereço do ATLAS, ex.: http://srvtirpa.milplan.local:8080).");
             return c;
         }
 
-        // Padrões do SAMI (resposta de /api/m365/estado ou o cache local).
+        // Padrões do ATLAS (resposta de /api/m365/estado ou o cache local).
         public void Aplicar(Dictionary<string, object> o)
         {
             if (o == null) return;
@@ -48,7 +49,7 @@ namespace WidgetLicencas
         public string Nome;
         public string Exibir = "sempre";   // "sempre", "negativo" ou "nunca"
         public int? Alerta;                // destaca quando Disp. <= Alerta (null = padrão)
-        public bool Nomeado;               // tem nome no SAMI (as sem nome só aparecem com saldo negativo)
+        public bool Nomeado;               // tem nome no ATLAS (as sem nome só aparecem com saldo negativo)
         public int Total;
         public int Usado;
         public int Disponivel { get { return Total - Usado; } }
@@ -82,7 +83,7 @@ namespace WidgetLicencas
         public Snapshot(DateTime atualizado, List<SkuInfo> skus) { Atualizado = atualizado; Skus = skus; }
     }
 
-    // Solicitação de licenças (Microsoft > Movimentações de Licenças no SAMI).
+    // Solicitação de licenças (Microsoft > Movimentações de Licenças no ATLAS).
     class Solicitacao
     {
         public int Id;
@@ -118,7 +119,7 @@ namespace WidgetLicencas
         }
     }
 
-    // Arquivos locais por usuário: cache da última leitura, sessão do SAMI e posição da janela.
+    // Arquivos locais por usuário: cache da última leitura, sessão do ATLAS e posição da janela.
     static class Armazenamento
     {
         public static string Pasta
@@ -243,7 +244,7 @@ namespace WidgetLicencas
             return o != null && o.TryGetValue(chave, out v) && v is bool ? (bool)v : padrao;
         }
 
-        // Datas da API do SAMI: UTC em ISO 8601 ("2026-10-26T14:03:00Z") -> horário local.
+        // Datas da API do ATLAS: UTC em ISO 8601 ("2026-10-26T14:03:00Z") -> horário local.
         public static DateTime? Data(Dictionary<string, object> o, string chave)
         {
             string t = Texto(o, chave);

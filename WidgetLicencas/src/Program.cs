@@ -49,8 +49,10 @@ namespace WidgetLicencas
             if (snapshot != null)
                 return WidgetForm.GerarSnapshot(config, snapshot);
 
-            // Sessão da versão que entrava direto na Microsoft: não serve mais (login agora é no SAMI).
+            // Sessão da versão que entrava direto na Microsoft: não serve mais (login agora é no ATLAS).
             try { System.IO.File.Delete(System.IO.Path.Combine(Armazenamento.Pasta, "sessao.dat")); } catch (Exception) { }
+            // Sessão de quando o sistema se chamava SAMI (outro arquivo e outra chave): o login é pedido de novo.
+            try { System.IO.File.Delete(System.IO.Path.Combine(Armazenamento.Pasta, "sessao-sami.dat")); } catch (Exception) { }
 
             // Uma única instância por usuário.
             bool primeira;

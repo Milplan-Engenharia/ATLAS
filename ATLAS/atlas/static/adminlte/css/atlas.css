@@ -1,0 +1,143 @@
+/* Estilos do ATLAS por cima do AdminLTE 4. */
+body { font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+
+/* Logo do ATLAS (pixel art) no topo do menu lateral. */
+.brand-link .brand-mark {
+    width: 33px; height: 33px; object-fit: contain;
+    image-rendering: pixelated;
+    margin-left: .2rem; margin-right: .5rem;
+}
+
+/* Tabelas largas: cabeçalho fixo na rolagem e texto compacto. */
+.table-atlas { font-size: .9rem; }
+.table-atlas thead th { position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+.table-scroll { max-height: 65vh; overflow: auto; }
+.table-atlas td .small { line-height: 1.1; }
+.table-center th, .table-center td { text-align: center !important; }
+
+/* Filtro por opções: lista rolável dentro do dropdown. */
+.choice-filter .dropdown-menu { max-height: 280px; overflow-y: auto; min-width: 100%; }
+.choice-filter .dropdown-toggle { text-align: left; }
+
+/* Barra de ações das listagens fica visível ao rolar. */
+.action-bar { position: sticky; bottom: 0; z-index: 2; }
+
+/* Calendário do Módulo 5. */
+.calendar { table-layout: fixed; margin-bottom: 0; }
+.calendar th { text-align: center; font-weight: 600; font-size: .8rem; text-transform: uppercase; color: var(--bs-secondary-color); }
+.calendar td { height: 64px; padding: 0 !important; vertical-align: top; }
+.calendar td > a, .calendar td > span.cal-cell {
+    display: flex; flex-direction: column; justify-content: space-between;
+    height: 100%; padding: .35rem .5rem; text-decoration: none; color: inherit;
+}
+.calendar td.outside { opacity: .4; }
+.calendar td.has-dispatch > a { background: var(--bs-primary-bg-subtle); }
+.calendar td.has-dispatch > a:hover { background: var(--bs-primary-border-subtle); }
+.calendar td.selected > a { background: var(--bs-primary); color: #fff; }
+.calendar td.today .cal-day { font-weight: 700; text-decoration: underline; }
+.calendar .cal-count { align-self: flex-end; }
+
+/* Logo da Milplan no cabeçalho: versão colorida no tema claro, texto branco no escuro. */
+.header-logo img { height: 34px; width: auto; }
+.header-logo .logo-dark { display: none; }
+[data-bs-theme="dark"] .header-logo .logo-light { display: none; }
+[data-bs-theme="dark"] .header-logo .logo-dark { display: inline; }
+
+/* "Exportar CSV" e "Reimportar mapas": fonte e borda brancas (destaque sobre o fundo escuro).
+   No tema claro, branco sumiria no fundo; lá ficam com a cor do texto. */
+.btn-export {
+    --bs-btn-color: var(--bs-body-color);
+    --bs-btn-border-color: var(--bs-body-color);
+    --bs-btn-hover-color: var(--bs-body-bg);
+    --bs-btn-hover-bg: var(--bs-body-color);
+    --bs-btn-hover-border-color: var(--bs-body-color);
+    --bs-btn-active-color: var(--bs-body-bg);
+    --bs-btn-active-bg: var(--bs-body-color);
+    --bs-btn-active-border-color: var(--bs-body-color);
+}
+[data-bs-theme="dark"] .btn-export {
+    --bs-btn-color: #fff;
+    --bs-btn-border-color: #fff;
+    --bs-btn-hover-color: #212529;
+    --bs-btn-hover-bg: #fff;
+    --bs-btn-hover-border-color: #fff;
+    --bs-btn-active-color: #212529;
+    --bs-btn-active-bg: #fff;
+    --bs-btn-active-border-color: #fff;
+}
+
+/* Módulo 5: calendário recolhido → lista de máquinas ocupa a largura toda. */
+.m5-layout.calendar-hidden .m5-calendar-col { display: none; }
+.m5-layout.calendar-hidden .m5-list-col { flex: 0 0 auto; width: 100%; }
+
+/* Ordenação das tabelas (atlas.js): cabeçalho clicável com seta indicando o sentido. */
+th.th-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+th.th-sortable:hover { color: var(--bs-primary); }
+th.th-sortable .sort-icon { margin-left: .3rem; font-size: .75em; opacity: .35; }
+th.th-sortable:hover .sort-icon { opacity: .7; }
+th.th-sortable .sort-icon.active { opacity: 1; color: var(--bs-primary); }
+
+/* Linha de indicadores (info-box) sempre numa linha só: os cards dividem a largura e, em
+   telas estreitas, a linha rola para o lado em vez de quebrar. */
+.kpi-row { flex-wrap: nowrap; overflow-x: auto; }
+.kpi-row > .col { min-width: 13rem; }
+.kpi-row .info-box-text { white-space: nowrap !important; overflow: hidden; text-overflow: ellipsis; }
+
+/* Menu lateral: módulos de uma categoria aberta ficam recuados, com uma linha-guia à
+   esquerda, para se distinguirem das categorias (Dispositivos, Rede...). */
+.sidebar-menu .nav-treeview {
+    margin-left: 1.15rem;
+    padding-left: .35rem;
+    border-left: 1px solid var(--bs-border-color);
+}
+.sidebar-menu .nav-treeview > .nav-item > .nav-link { font-size: .925rem; }
+.sidebar-menu .nav-treeview > .nav-item > .nav-link > .nav-icon { font-size: .95rem; }
+/* Menu recolhido em modo só ícones: sem recuo, para os ícones continuarem alinhados. */
+.sidebar-mini.sidebar-collapse .app-sidebar:not(:hover) .sidebar-menu .nav-treeview {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
+}
+
+/* Tela Geral: máquina expansível para ver IP, localização, processador e memória. */
+.device-row { cursor: pointer; }
+.device-row .device-chevron { display: inline-block; transition: transform .15s ease-in-out; }
+.device-row[aria-expanded="true"] .device-chevron { transform: rotate(90deg); }
+.device-row-open > td { background-color: var(--bs-tertiary-bg); }
+.device-detail { border-left: 3px solid var(--bs-primary); }
+
+/* Módulo 5 (busca por filial): dia de envio expansível para ver os patrimônios. */
+.m5-day-row { cursor: pointer; }
+.m5-day-row .m5-chevron { display: inline-block; transition: transform .15s ease-in-out; }
+.m5-day-row[aria-expanded="true"] .m5-chevron { transform: rotate(90deg); }
+
+/* Módulo 6 (visão "todos"): máquina expansível para ver os softwares instalados. */
+.m6-device-row { cursor: pointer; }
+.m6-device-row .m6-chevron { display: inline-block; transition: transform .15s ease-in-out; }
+.m6-device-row[aria-expanded="true"] .m6-chevron { transform: rotate(90deg); }
+.m6-detail { border-left: 3px solid var(--bs-primary); }
+.m6-software-table { font-size: .85rem; --bs-table-bg: transparent; }
+.m6-marcas-bar { z-index: 1040; max-width: calc(100vw - 2rem); }
+
+/* Configurações: menu vertical de seções (grupos Geral / Conexões com as sub-abas recuadas). */
+.settings-menu .settings-menu-group {
+    display: flex; align-items: center; gap: .5rem;
+    padding: .65rem .75rem .3rem;
+    font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--bs-secondary-color);
+}
+.settings-menu .settings-menu-group:first-child { padding-top: .25rem; }
+.settings-menu .nav-link {
+    display: flex; align-items: center; gap: .6rem;
+    padding: .45rem .75rem .45rem 1.6rem;
+    text-align: left; color: var(--bs-body-color);
+}
+.settings-menu .nav-link > span { white-space: nowrap; }
+.settings-menu .nav-link:hover:not(.active) { background-color: var(--bs-tertiary-bg); }
+.settings-menu .nav-link.active { color: #fff; }
+.settings-menu .nav-link.active .badge { background-color: rgba(255, 255, 255, .25) !important; }
+@media (min-width: 992px) {
+    .settings-menu-col { width: 16rem; }
+}
+/* Softwares: linha aberta destacada sem usar "table-active" (reservado à seleção para bloqueio). */
+.m6-device-row[aria-expanded="true"] > td { --bs-table-bg-state: var(--bs-table-hover-bg); }

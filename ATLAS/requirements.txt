@@ -1,0 +1,17 @@
+Flask==3.0.3
+Flask-SQLAlchemy==3.1.1
+Flask-Login==0.6.3
+cryptography==43.0.1
+requests==2.32.3
+python-dotenv==1.0.1
+xlrd==2.0.1
+tzdata==2026.4
+waitress==3.0.2
+# Leitura dos PDFs "Comprovante de Entrega" da EMC (atlas/comprovante_pdf.py).
+pdfplumber==0.11.10
+# SQL Server do Protheus (atlas/protheus.py) — driver embutido, sem ODBC no servidor.
+pymssql==2.4.4
+# Importação de planilhas .xlsx de licenças de software (atlas/licencas.py).
+openpyxl==3.1.5
+# PDF do Faturamento Microsoft (atlas/faturamento.py).
+reportlab==5.1.0

@@ -1,0 +1,871 @@
+import csv
+import io
+import os
+import re
+from datetime import datetime
+
+from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+
+from atlas.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
+from atlas.agendamento import SOURCES, get_schedule, last_sync_at, next_run, read_schedule_form, schedule_summary
+from atlas.auth import require_admin
+from atlas.blueprints.notificacoes import settings_context as notificacoes_context
+from atlas.emc_client import EmcApiError, EmcClient
+from atlas.emc_lookup import build_emc_info_by_serial, normalize_serial_key
+from atlas.extensions import db
+from atlas.models import (
+    AbsoluteCredential,
+    Device,
+    EmcContractBranch,
+    EmcCredential,
+    EmcReceipt,
+    EmcSnapshot,
+    InstalledSoftware,
+    ProtheusApiConfig,
+    ProtheusCredential,
+    SoftwareRule,
+    SoftwareRuleLog,
+    SyncState,
+)
+from atlas.software_rules import LIST_LABELS, add_rule, clean_rule_name, normalize_name, remove_rule, rule_conflict
+from atlas import emc_snapshots, protheus_api
+from atlas.protheus import FEATURES as PROTHEUS_FEATURES
+from atlas.protheus import ProtheusError, get_views, preview, sql_error, test_connection, view_name_error
+from atlas.security import decrypt_secret, encrypt_secret
+from atlas.sharepoint_client import SharePointError
+from atlas.timezone import brasilia_day_start_utc, format_brasilia
+from atlas.comprovantes_emc import client_for as receipt_client_for
+from atlas.comprovantes_emc import get_config as get_receipt_config
+from atlas.comprovantes_emc import is_ready as receipts_ready
+from atlas.unlock_requests import client_for
+from atlas.unlock_requests import get_config as get_sharepoint_config
+
+bp = Blueprint("settings", __name__, url_prefix="/configuracoes")
+# Credenciais e mapeamentos: só administradores (inclui o CSV de inconsistências).
+bp.before_request(require_admin)
+
+
+def _get_absolute_credential() -> AbsoluteCredential:
+    cred = db.session.get(AbsoluteCredential, 1)
+    if cred is None:
+        cred = AbsoluteCredential(id=1)
+        db.session.add(cred)
+        db.session.commit()
+    return cred
+
+
+def _get_protheus_credential() -> ProtheusCredential:
+    cred = db.session.get(ProtheusCredential, 1)
+    if cred is None:
+        cred = ProtheusCredential(id=1)
+        db.session.add(cred)
+        db.session.commit()
+    return cred
+
+
+def _get_emc_credential() -> EmcCredential:
+    cred = db.session.get(EmcCredential, 1)
+    if cred is None:
+        cred = EmcCredential(id=1)
+        db.session.add(cred)
+        db.session.commit()
+    return cred
+
+
+@bp.route("/", methods=["GET"])
+@login_required
+def index():
+    absolute_cred = _get_absolute_credential()
+    protheus_cred = _get_protheus_credential()
+    emc_cred = _get_emc_credential()
+    branch_mappings = EmcContractBranch.query.order_by(EmcContractBranch.filial.asc()).all()
+    software_rules = SoftwareRule.query.order_by(db.func.lower(SoftwareRule.name).asc()).all()
+    # Nomes distintos do inventário (cache do Módulo 6): sugestões ao digitar e, por
+    # regra, quais softwares instalados ela pega — para o analista ver se ficou ampla demais.
+    known_software = [
+        name for (name,) in db.session.query(InstalledSoftware.app_name).distinct().order_by(InstalledSoftware.app_name)
+    ]
+    normalized_known = [(normalize_name(name), name) for name in known_software]
+    matches_by_rule = {
+        rule.id: [name for norm, name in normalized_known if normalize_name(rule.name) in norm]
+        for rule in software_rules
+    }
+    sp_config = get_sharepoint_config()
+    sp_lists, sp_columns, sp_error = _sharepoint_choices(sp_config)
+    return render_template(
+        "settings.html",
+        cr_config=get_receipt_config(),
+        cr_receipts=EmcReceipt.query.order_by(EmcReceipt.received_at.desc()).limit(15).all(),
+        cr_ready=receipts_ready(get_receipt_config()),
+        sp_config=sp_config,
+        sp_lists=sp_lists,
+        sp_columns=sp_columns,
+        sp_error=sp_error,
+        absolute_cred=absolute_cred,
+        protheus_cred=protheus_cred,
+        protheus_api=protheus_api.get_config(),
+        protheus_api_auth_labels=ProtheusApiConfig.AUTH_LABELS,
+        protheus_features=PROTHEUS_FEATURES,
+        protheus_views=get_views(),
+        emc_cred=emc_cred,
+        emc_snapshots=EmcSnapshot.query.order_by(EmcSnapshot.taken_at.desc()).all(),
+        emc_snapshot_sources=EmcSnapshot.SOURCE_LABELS,
+        emc_snapshot_counts=emc_snapshots.counts(),
+        emc_snapshot_max_retention=emc_snapshots.MAX_RETENTION_DAYS,
+        branch_mappings=branch_mappings,
+        regions=REGIONS,
+        blacklist=[r for r in software_rules if r.list_type == SoftwareRule.BLACKLIST],
+        whitelist=[r for r in software_rules if r.list_type == SoftwareRule.WHITELIST],
+        known_software=known_software,
+        matches_by_rule=matches_by_rule,
+        source_schedules=_source_schedule_items(),
+        mapas=_mapas_info(),
+        **notificacoes_context(),
+        **m365_settings_context(),
+    )
+
+
+def _mapas_info() -> dict:
+    """Pasta dos mapas de movimentação (Envio à Obra) — ATLAS_MAPAS_DIR / ATLAS_MAPAS_DESDE do .env."""
+    pasta = current_app.config["MAPAS_DIR"]
+    state = SyncState.query.filter_by(source="despachos").first()
+    return {
+        "pasta": pasta,
+        "desde": current_app.config["MAPAS_DESDE"],
+        # Visto pela conta do serviço web; a tarefa pode rodar com outra conta (a que sincroniza a pasta).
+        "acessivel": os.path.isdir(pasta),
+        "itens": state.device_count if state else None,
+    }
+
+
+def _source_schedule_items() -> dict:
+    """Card "Atualização automática" de cada fonte (templates/_agenda.html::source_schedule_card)."""
+    items = {}
+    for key, source in SOURCES.items():
+        schedule = get_schedule(key)
+        items[key] = {
+            "source": source,
+            "schedule": schedule,
+            "summary": schedule_summary(schedule),
+            "next_run": next_run(schedule),
+            "last_sync": last_sync_at(key),
+        }
+    return items
+
+
+# Aba de Configurações > Conexões de cada fonte (âncora do redirect depois de salvar).
+SOURCE_TABS = {"absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
+               "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint",
+               "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos", "colaboradores": "#agenda-colaboradores",
+               "m365": "#agenda-m365", "snapshot": "#agenda-snapshot", "emc_snapshot": "#agenda-emc_snapshot"}
+
+
+@bp.route("/agenda/<source>", methods=["POST"])
+@login_required
+def save_source_schedule(source):
+    """Periodicidade da atualização automática de uma fonte (Configurações > Conexões)."""
+    if source not in SOURCES:
+        abort(404)
+    target = redirect(url_for("settings.index") + SOURCE_TABS.get(source, f"#agenda-{source}"))
+    schedule = get_schedule(source)
+    label = SOURCES[source].label
+    if request.form.get("action") == "run_now":
+        schedule.run_requested_at = datetime.utcnow()
+        schedule.run_requested_by = current_user.username
+        db.session.commit()
+        flash(f"{label}: execução pedida. A tarefa \"{SOURCES[source].task}\" atualiza na próxima verificação (em até {SOURCES[source].check_minutes} min).", "success")
+        return target
+
+    error = read_schedule_form(schedule, request.form, f"src_{source}_", SOURCES[source].min_interval)
+    if error:
+        db.session.rollback()
+        flash(f"{label}: {error}", "danger")
+        return target
+    schedule.enabled = bool(request.form.get("enabled"))
+    schedule.updated_at = datetime.utcnow()
+    schedule.updated_by = current_user.username
+    db.session.commit()
+    state = f"ligada — {schedule_summary(schedule).lower()}" if schedule.enabled else "desligada"
+    flash(f"{label}: atualização automática {state}.", "success")
+    return target
+
+
+@bp.route("/absolute", methods=["POST"])
+@login_required
+def save_absolute():
+    cred = _get_absolute_credential()
+
+    region = request.form.get("region", "absolute")
+    token_id = request.form.get("token_id", "").strip()
+    secret_key = request.form.get("secret_key", "")
+    expires_at = request.form.get("expires_at", "")
+
+    if region not in REGIONS:
+        flash("Região inválida.", "danger")
+        return redirect(url_for("settings.index"))
+
+    if not token_id:
+        flash("Informe o Token ID (Client ID) do Absolute.", "danger")
+        return redirect(url_for("settings.index"))
+
+    cred.region = region
+    cred.token_id = token_id
+    # Só sobrescreve a secret key se o analista digitou uma nova
+    # (o campo é sempre exibido em branco por segurança).
+    if secret_key:
+        cred.secret_key_encrypted = encrypt_secret(secret_key)
+
+    if expires_at:
+        try:
+            cred.expires_at = datetime.strptime(expires_at, "%Y-%m-%d").date()
+        except ValueError:
+            flash("Data de validade inválida.", "danger")
+            return redirect(url_for("settings.index"))
+    else:
+        cred.expires_at = None
+
+    cred.updated_at = datetime.utcnow()
+    cred.updated_by = current_user.username
+    db.session.commit()
+
+    flash("Credenciais do Absolute salvas.", "success")
+    return redirect(url_for("settings.index"))
+
+
+@bp.route("/absolute/testar", methods=["POST"])
+@login_required
+def test_absolute():
+    cred = _get_absolute_credential()
+
+    if not cred.is_configured():
+        flash("Configure e salve as credenciais do Absolute antes de testar.", "warning")
+        return redirect(url_for("settings.index"))
+
+    try:
+        secret_key = decrypt_secret(cred.secret_key_encrypted)
+        client = AbsoluteClient(cred.token_id, secret_key, cred.region)
+        client.test_connection()
+    except AbsoluteApiError as exc:
+        flash(f"Falha ao conectar no Absolute: {exc}", "danger")
+    except Exception as exc:  # cifra corrompida, chave ausente, etc.
+        flash(f"Erro inesperado ao testar a conexão: {exc}", "danger")
+    else:
+        flash("Conexão com o Absolute validada com sucesso.", "success")
+
+    return redirect(url_for("settings.index"))
+
+
+@bp.route("/absolute/inconsistencias-contratuais.csv")
+@login_required
+def inconsistencias_contratuais_csv():
+    """Máquinas que existem no Absolute mas não têm item de contrato correspondente
+    na EMC, cruzando pelo número de série (últimos 8 dígitos, mesma regra do
+    restante do ATLAS — ver `atlas/emc_lookup.py`). Só considera máquinas com o
+    agente ativo no Absolute (Device.active_query)."""
+    emc_info_by_serial = build_emc_info_by_serial()
+    devices = Device.active_query().order_by(Device.device_name.asc()).all()
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";")
+    writer.writerow(["numero_serie", "nome_maquina", "ultimo_usuario_logado", "data_ultimo_login_sincronizacao"])
+
+    for d in devices:
+        key = normalize_serial_key(d.serial_number)
+        if key and key in emc_info_by_serial:
+            continue  # tem item de contrato correspondente na EMC — não é inconsistência
+
+        writer.writerow(
+            [
+                d.serial_number,
+                d.device_name,
+                d.current_username,
+                format_brasilia(d.last_connected_at, "%Y-%m-%d %H:%M:%S"),
+            ]
+        )
+
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=atlas_inconsistencias_contratuais.csv"},
+    )
+
+
+@bp.route("/absolute/softwares", methods=["POST"])
+@login_required
+def add_software_rule():
+    """Adiciona um software à blacklist ou à whitelist do Módulo 6 (com log no Registro)."""
+    list_type = request.form.get("list_type", "")
+    name = clean_rule_name(request.form.get("name"))
+
+    problem = rule_conflict(list_type, name, SoftwareRule.query.all())
+    if problem:
+        flash(f"\"{name}\" não adicionado: {problem}." if name else "Informe o nome do software.", "warning")
+        return redirect(url_for("settings.index"))
+
+    add_rule(list_type, name, current_user.username, SoftwareRuleLog.ORIGIN_SETTINGS)
+    db.session.commit()
+    flash(f"\"{name}\" adicionado à {LIST_LABELS[list_type]}.", "success")
+    return redirect(url_for("settings.index"))
+
+
+@bp.route("/absolute/softwares/<int:rule_id>/excluir", methods=["POST"])
+@login_required
+def delete_software_rule(rule_id):
+    rule = db.session.get(SoftwareRule, rule_id)
+    if rule:
+        name, label = rule.name, LIST_LABELS.get(rule.list_type, rule.list_type)
+        remove_rule(rule, current_user.username, SoftwareRuleLog.ORIGIN_SETTINGS)
+        db.session.commit()
+        flash(f"\"{name}\" removido da {label}.", "success")
+    return redirect(url_for("settings.index"))
+
+
+# ---------------------------------------------------------------------------
+# SharePoint (solicitações de desbloqueio pelo formulário das filiais)
+# ---------------------------------------------------------------------------
+
+SP_TAB = "#sharepoint"
+
+
+def _sharepoint_choices(config):
+    """(listas do site, colunas da lista escolhida, erro) para os campos da aba —
+    consultados no Graph ao abrir Configurações, só quando já há login e site."""
+    if not config.is_configured() or not config.site_id:
+        return [], [], None
+    try:
+        client = client_for(config)
+        client.timeout = 15
+        lists = client.lists(config.site_id)
+        columns = client.columns(config.site_id, config.list_id) if config.list_id else []
+    except SharePointError as exc:
+        return [], [], str(exc)
+    except Exception as exc:  # cifra corrompida etc.
+        return [], [], f"erro inesperado: {exc}"
+    return sorted(lists, key=lambda item: (item["displayName"] or "").lower()), columns, None
+
+
+def _sp_redirect():
+    return redirect(url_for("settings.index") + SP_TAB)
+
+
+@bp.route("/sharepoint", methods=["POST"])
+@login_required
+def save_sharepoint():
+    """Login (aplicativo do Entra ID) + URL do site. Resolve o site no Graph ao salvar."""
+    config = get_sharepoint_config()
+    tenant_id = request.form.get("tenant_id", "").strip()
+    client_id = request.form.get("client_id", "").strip()
+    client_secret = request.form.get("client_secret", "")
+    site_url = request.form.get("site_url", "").strip()
+    expires_at = request.form.get("secret_expires_at", "")
+
+    if not tenant_id or not client_id or not site_url:
+        flash("Informe o ID do locatário (tenant), o ID do aplicativo (client) e a URL do site.", "danger")
+        return _sp_redirect()
+
+    config.tenant_id = tenant_id
+    config.client_id = client_id
+    if client_secret:
+        config.client_secret_encrypted = encrypt_secret(client_secret)
+    try:
+        config.secret_expires_at = datetime.strptime(expires_at, "%Y-%m-%d").date() if expires_at else None
+    except ValueError:
+        flash("Data de validade do segredo inválida.", "danger")
+        return _sp_redirect()
+    if site_url != config.site_url:
+        # Outro site: a lista e as colunas apontadas deixam de valer.
+        config.site_id = config.list_id = config.list_name = config.list_web_url = None
+        config.col_patrimonio = config.col_serie = config.col_termo = None
+    config.site_url = site_url
+    config.updated_at = datetime.utcnow()
+    config.updated_by = current_user.username
+    db.session.commit()
+
+    if not config.is_configured():
+        flash("Dados salvos. Informe também o segredo do aplicativo (client secret).", "warning")
+        return _sp_redirect()
+    try:
+        site = client_for(config).resolve_site(site_url)
+    except SharePointError as exc:
+        flash(f"Dados salvos, mas não foi possível acessar o site: {exc}", "danger")
+        return _sp_redirect()
+    config.site_id = site["id"]
+    db.session.commit()
+    flash(f"Login validado e site \"{site['displayName']}\" encontrado. Escolha a lista e as colunas abaixo.", "success")
+    return _sp_redirect()
+
+
+@bp.route("/sharepoint/testar", methods=["POST"])
+@login_required
+def test_sharepoint():
+    config = get_sharepoint_config()
+    if not config.is_configured() or not config.site_url:
+        flash("Salve o login e a URL do site antes de testar.", "warning")
+        return _sp_redirect()
+    try:
+        client = client_for(config)
+        site = client.resolve_site(config.site_url)
+        detail = f"site \"{site['displayName']}\""
+        if config.list_id:
+            count = len(client.items(site["id"], config.list_id, page_size=200, max_pages=50))
+            detail += f", lista \"{config.list_name}\" com {count} resposta(s)"
+    except SharePointError as exc:
+        flash(f"Falha ao conectar no SharePoint: {exc}", "danger")
+    except Exception as exc:
+        flash(f"Erro inesperado ao testar a conexão: {exc}", "danger")
+    else:
+        flash(f"Conexão com o SharePoint validada: {detail}.", "success")
+    return _sp_redirect()
+
+
+@bp.route("/sharepoint/lista", methods=["POST"])
+@login_required
+def save_sharepoint_list():
+    """Lista + apontamento das colunas do formulário + opções do processamento."""
+    config = get_sharepoint_config()
+    if not config.is_configured() or not config.site_id:
+        flash("Salve e valide o login e o site antes de escolher a lista.", "warning")
+        return _sp_redirect()
+
+    list_id = request.form.get("list_id", "").strip()
+    try:
+        lists = {item["id"]: item for item in client_for(config).lists(config.site_id)}
+    except SharePointError as exc:
+        flash(f"Não foi possível consultar as listas do site: {exc}", "danger")
+        return _sp_redirect()
+    if list_id not in lists:
+        flash("Escolha uma lista do site.", "danger")
+        return _sp_redirect()
+
+    if list_id != config.list_id:
+        # Lista nova: as colunas precisam ser apontadas de novo.
+        config.list_id = list_id
+        config.list_name = lists[list_id]["displayName"]
+        config.list_web_url = lists[list_id]["webUrl"]
+        config.col_patrimonio = config.col_serie = config.col_termo = None
+        config.enabled = False
+        config.updated_at = datetime.utcnow()
+        config.updated_by = current_user.username
+        db.session.commit()
+        flash(f"Lista \"{config.list_name}\" selecionada. Agora aponte as colunas do formulário.", "success")
+        return _sp_redirect()
+
+    config.col_patrimonio = request.form.get("col_patrimonio") or None
+    config.col_serie = request.form.get("col_serie") or None
+    config.col_termo = request.form.get("col_termo") or None
+    config.require_attachment = bool(request.form.get("require_attachment"))
+    since = request.form.get("process_since", "")
+    try:
+        # Data no horário de Brasília -> início do dia em UTC (como o resto do banco).
+        config.process_since = brasilia_day_start_utc(datetime.strptime(since, "%Y-%m-%d").date()) if since else None
+    except ValueError:
+        flash("Data inicial inválida.", "danger")
+        return _sp_redirect()
+    enabled = bool(request.form.get("enabled"))
+    if enabled and (not config.col_patrimonio or not config.col_serie):
+        flash("Aponte as colunas de patrimônio e de número de série antes de ativar.", "danger")
+        enabled = False
+    if enabled and not config.process_since:
+        # Sem data inicial, respostas antigas da lista seriam desbloqueadas ao ativar.
+        config.process_since = datetime.utcnow()
+    config.enabled = enabled
+    config.updated_at = datetime.utcnow()
+    config.updated_by = current_user.username
+    db.session.commit()
+    flash("Configuração das solicitações de desbloqueio salva" + (" e ativada." if enabled else " (desativada)."), "success")
+    return _sp_redirect()
+
+
+# ---------------------------------------------------------------------------
+# Comprovantes de entrega da EMC (e-mail -> desktops no Envio à Obra)
+# ---------------------------------------------------------------------------
+
+CR_TAB = "#comprovantes"
+
+
+@bp.route("/comprovantes", methods=["POST"])
+@login_required
+def save_comprovantes():
+    config = get_receipt_config()
+    mailbox = request.form.get("mailbox", "").strip()
+    sender = request.form.get("sender", "").strip()
+    if "@" not in mailbox or "@" not in sender:
+        flash("Informe a caixa de e-mail e o remetente (endereços completos).", "danger")
+        return redirect(url_for("settings.index") + CR_TAB)
+    keywords = ", ".join(k.strip().upper() for k in request.form.get("keywords", "").split(",") if k.strip())
+    if not keywords:
+        flash("Informe ao menos uma palavra para procurar na descrição dos itens (ex.: COMPUTADOR).", "danger")
+        return redirect(url_for("settings.index") + CR_TAB)
+
+    config.mailbox = mailbox
+    config.sender = sender
+    config.subject_contains = request.form.get("subject_contains", "").strip()
+    config.keywords = keywords[:255]
+    config.use_sharepoint_app = request.form.get("app") != "proprio"
+    if not config.use_sharepoint_app:
+        config.tenant_id = request.form.get("tenant_id", "").strip() or None
+        config.client_id = request.form.get("client_id", "").strip() or None
+        if request.form.get("client_secret"):
+            config.client_secret_encrypted = encrypt_secret(request.form["client_secret"])
+    since = request.form.get("process_since", "")
+    try:
+        config.process_since = brasilia_day_start_utc(datetime.strptime(since, "%Y-%m-%d").date()) if since else None
+    except ValueError:
+        flash("Data inicial inválida.", "danger")
+        return redirect(url_for("settings.index") + CR_TAB)
+    config.updated_at = datetime.utcnow()
+    config.updated_by = current_user.username
+    db.session.commit()
+    if not receipts_ready(config):
+        flash("Configuração salva, mas falta o login do aplicativo (Conexões > SharePoint ou os campos do aplicativo próprio).", "warning")
+    else:
+        flash("Configuração dos comprovantes da EMC salva. Use \"Testar conexão\" para conferir o acesso à caixa.", "success")
+    return redirect(url_for("settings.index") + CR_TAB)
+
+
+@bp.route("/comprovantes/testar", methods=["POST"])
+@login_required
+def test_comprovantes():
+    config = get_receipt_config()
+    client = receipt_client_for(config)
+    if client is None:
+        flash("Configure o login do aplicativo antes de testar.", "warning")
+        return redirect(url_for("settings.index") + CR_TAB)
+    try:
+        messages = client.messages_from(config.mailbox, config.sender, max_pages=5)
+    except SharePointError as exc:
+        flash(f"Falha ao ler a caixa {config.mailbox}: {exc}", "danger")
+    except Exception as exc:
+        flash(f"Erro inesperado ao testar a conexão: {exc}", "danger")
+    else:
+        subject = (config.subject_contains or "").lower()
+        matching = [m for m in messages if subject in (m.get("subject") or "").lower()]
+        flash(
+            f"Caixa {config.mailbox} acessada: {len(messages)} e-mail(s) de {config.sender} na Caixa de Entrada"
+            f" (até 250 conferidos), {len(matching)} com \"{config.subject_contains}\" no assunto.",
+            "success",
+        )
+    return redirect(url_for("settings.index") + CR_TAB)
+
+
+@bp.route("/protheus", methods=["POST"])
+@login_required
+def save_protheus():
+    cred = _get_protheus_credential()
+
+    server = request.form.get("server", "").strip()
+    database = request.form.get("database", "").strip()
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+
+    if not server or not username:
+        flash("Informe ao menos o servidor e o usuário do Protheus.", "danger")
+        return redirect(url_for("settings.index") + PROTHEUS_TAB)
+
+    cred.server = server
+    cred.database = database
+    cred.username = username
+    if password:
+        cred.password_encrypted = encrypt_secret(password)
+
+    cred.updated_at = datetime.utcnow()
+    cred.updated_by = current_user.username
+    db.session.commit()
+
+    flash("Credenciais do Protheus salvas.", "success")
+    return redirect(url_for("settings.index") + PROTHEUS_TAB)
+
+
+PROTHEUS_TAB = "#protheus"
+PROTHEUS_VIEWS_TAB = "#protheus-views"
+PROTHEUS_API_TAB = "#protheus-api"
+
+
+@bp.route("/protheus/testar", methods=["POST"])
+@login_required
+def test_protheus():
+    try:
+        detail = test_connection()
+    except ProtheusError as exc:
+        flash(f"Falha ao conectar no Protheus: {exc}", "danger")
+    except Exception as exc:  # cifra corrompida, driver ausente etc.
+        flash(f"Erro inesperado ao testar a conexão com o Protheus: {exc}", "danger")
+    else:
+        flash(f"Conexão com o Protheus validada: {detail}.", "success")
+    return redirect(url_for("settings.index") + PROTHEUS_TAB)
+
+
+@bp.route("/protheus/api", methods=["POST"])
+@login_required
+def save_protheus_api():
+    """API REST do Protheus (envio de dados do ATLAS para o Protheus — atlas/protheus_api.py)."""
+    cfg = protheus_api.get_config()
+    form = request.form
+    base_url = form.get("api_base_url", "").strip().rstrip("/")
+    licenses_path = form.get("api_licenses_path", "").strip() or "/api/atlas/v1/softwares"
+    token_path = form.get("api_token_path", "").strip() or "/api/oauth2/v1/token"
+    auth_type = form.get("api_auth_type", ProtheusApiConfig.AUTH_BASIC)
+    username = form.get("api_username", "").strip()
+    password = form.get("api_password", "")
+    tenant_id = "".join(form.get("api_tenant_id", "").split())
+    enabled = bool(form.get("api_enabled"))
+    back = redirect(url_for("settings.index") + PROTHEUS_API_TAB)
+
+    try:
+        timeout = int(form.get("api_timeout", "30"))
+    except ValueError:
+        timeout = 0
+    error = None
+    if base_url and not base_url.lower().startswith(("http://", "https://")):
+        error = "A URL do REST deve começar com http:// ou https:// (ex.: http://srvprotheus:8181/rest)."
+    elif auth_type not in ProtheusApiConfig.AUTH_LABELS:
+        error = "Tipo de autenticação inválido."
+    elif not 5 <= timeout <= 300:
+        error = "O tempo limite deve ficar entre 5 e 300 segundos."
+    elif tenant_id and not re.match(r"^\w+,\w+$", tenant_id):
+        error = "Informe o tenantId como empresa,filial (ex.: 01,0101)."
+    elif enabled and not (base_url and username and (password or cfg.password_encrypted)):
+        error = "Para ligar o envio, informe a URL, o usuário e a senha da API."
+    if error:
+        flash(error, "danger")
+        return back
+
+    cfg.enabled = enabled
+    cfg.base_url = base_url
+    cfg.licenses_path = "/" + licenses_path.lstrip("/")
+    cfg.token_path = "/" + token_path.lstrip("/")
+    cfg.auth_type = auth_type
+    cfg.username = username
+    if password:
+        cfg.password_encrypted = encrypt_secret(password)
+    cfg.tenant_id = tenant_id
+    cfg.timeout_seconds = timeout
+    cfg.verify_tls = bool(form.get("api_verify_tls"))
+    cfg.updated_at = datetime.utcnow()
+    cfg.updated_by = current_user.username
+    db.session.commit()
+    flash("Configuração da API REST do Protheus salva.", "success")
+    return back
+
+
+@bp.route("/protheus/api/testar", methods=["POST"])
+@login_required
+def test_protheus_api():
+    cfg = protheus_api.get_config()
+    try:
+        detail = protheus_api.test_connection(cfg)
+    except protheus_api.ProtheusApiError as exc:
+        ok, message = False, str(exc)
+    except Exception as exc:
+        ok, message = False, f"erro inesperado: {exc}"
+    else:
+        ok, message = True, detail
+    cfg.last_test_at = datetime.utcnow()
+    cfg.last_test_ok = ok
+    cfg.last_test_message = message[:1000]
+    db.session.commit()
+    flash(f"API REST do Protheus: {message}.", "success" if ok else "danger")
+    return redirect(url_for("settings.index") + PROTHEUS_API_TAB)
+
+
+@bp.route("/protheus/views", methods=["POST"])
+@login_required
+def save_protheus_views():
+    """Nome da view de cada funcionalidade que lê o Protheus."""
+    views = get_views()
+    errors = []
+    for feature_id, view in views.items():
+        name = request.form.get(f"view_{feature_id}", "").strip()
+        error = view_name_error(name)
+        if error:
+            errors.append(f"{PROTHEUS_FEATURES[feature_id].label}: {error}")
+            continue
+        if name != (view.view_name or ""):
+            view.view_name = name or None
+            view.updated_at = datetime.utcnow()
+            view.updated_by = current_user.username
+    db.session.commit()
+    for error in errors:
+        flash(error, "danger")
+    if not errors:
+        flash("Views do Protheus salvas.", "success")
+    return redirect(url_for("settings.index") + PROTHEUS_VIEWS_TAB)
+
+
+@bp.route("/protheus/views/<feature>/sql", methods=["POST"])
+@login_required
+def save_protheus_sql(feature):
+    """Consulta SQL personalizada de uma funcionalidade (pop-up "Consulta e prévia")."""
+    if feature not in PROTHEUS_FEATURES:
+        abort(404)
+    view = get_views()[feature]
+    label = PROTHEUS_FEATURES[feature].label
+    name = request.form.get("view_name", "").strip()
+    sql = "" if request.form.get("action") == "clear" else request.form.get("sql", "").strip()
+    error = view_name_error(name) or sql_error(sql)
+    if error:
+        flash(f"{label}: {error}.", "danger")
+        return redirect(url_for("settings.index") + PROTHEUS_VIEWS_TAB)
+    now = datetime.utcnow()
+    if name != (view.view_name or ""):
+        view.view_name = name or None
+        view.updated_at, view.updated_by = now, current_user.username
+    view.custom_sql = sql or None
+    view.sql_updated_at, view.sql_updated_by = now, current_user.username
+    db.session.commit()
+    flash(f"{label}: " + ("consulta SQL personalizada salva." if sql else "volta a usar a consulta padrão (SELECT * FROM <view>)."), "success")
+    return redirect(url_for("settings.index") + PROTHEUS_VIEWS_TAB)
+
+
+@bp.route("/protheus/previa", methods=["POST"])
+@login_required
+def preview_protheus():
+    """Primeiras 50 linhas que o ATLAS enxerga com a view/consulta do pop-up (sem salvar)."""
+    try:
+        result = preview(request.form.get("view_name", "").strip(), request.form.get("sql", ""))
+    except ProtheusError as exc:
+        return jsonify(ok=False, error=str(exc))
+    except Exception as exc:
+        return jsonify(ok=False, error=f"erro inesperado: {exc}")
+    return jsonify(
+        ok=True,
+        query=result.query,
+        columns=result.columns,
+        rows=result.rows,
+        has_more=result.has_more,
+        elapsed_ms=result.elapsed_ms,
+    )
+
+
+@bp.route("/emc", methods=["POST"])
+@login_required
+def save_emc():
+    cred = _get_emc_credential()
+
+    cnpj = request.form.get("cnpj", "").strip()
+    api_key = request.form.get("api_key", "")
+
+    if not cnpj:
+        flash("Informe o CNPJ usado na autenticação da API da EMC.", "danger")
+        return redirect(url_for("settings.index"))
+
+    cred.cnpj = cnpj
+    # Só sobrescreve a chave se o analista digitou uma nova
+    # (o campo é sempre exibido em branco por segurança).
+    if api_key:
+        cred.api_key_encrypted = encrypt_secret(api_key)
+
+    cred.updated_at = datetime.utcnow()
+    cred.updated_by = current_user.username
+    db.session.commit()
+
+    flash("Credenciais da EMC salvas.", "success")
+    return redirect(url_for("settings.index"))
+
+
+@bp.route("/emc/testar", methods=["POST"])
+@login_required
+def test_emc():
+    cred = _get_emc_credential()
+
+    if not cred.is_configured():
+        flash("Configure e salve as credenciais da EMC antes de testar.", "warning")
+        return redirect(url_for("settings.index"))
+
+    try:
+        api_key = decrypt_secret(cred.api_key_encrypted)
+        client = EmcClient(cred.cnpj, api_key)
+        client.test_connection()
+    except EmcApiError as exc:
+        flash(f"Falha ao conectar na EMC: {exc}", "danger")
+    except Exception as exc:  # cifra corrompida, chave ausente, etc.
+        flash(f"Erro inesperado ao testar a conexão: {exc}", "danger")
+    else:
+        flash("Conexão com a EMC validada com sucesso.", "success")
+
+    return redirect(url_for("settings.index"))
+
+
+EMC_SNAPSHOTS = "#emc-snapshots"
+
+
+@bp.route("/emc/snapshots", methods=["POST"])
+@login_required
+def save_emc_snapshots():
+    """Retenção dos snapshots diários da API da EMC (1 a MAX_RETENTION_DAYS dias)."""
+    target = redirect(url_for("settings.index") + EMC_SNAPSHOTS)
+    try:
+        days = int(request.form.get("snapshot_retention_days", ""))
+    except ValueError:
+        days = 0
+    if not 1 <= days <= emc_snapshots.MAX_RETENTION_DAYS:
+        flash(f"A retenção dos snapshots deve ficar entre 1 e {emc_snapshots.MAX_RETENTION_DAYS} dias.", "danger")
+        return target
+    cred = _get_emc_credential()
+    cred.snapshot_retention_days = days
+    db.session.commit()
+    removed = emc_snapshots.prune_snapshots(days)
+    flash(f"Snapshots diários da EMC guardados por {days} dia(s)."
+          + (f" {removed} snapshot(s) mais antigo(s) apagado(s)." if removed else ""), "success")
+    return target
+
+
+@bp.route("/emc/snapshots/novo", methods=["POST"])
+@login_required
+def take_emc_snapshot():
+    try:
+        snap = emc_snapshots.capture_snapshot(current_user.username, note=request.form.get("observacao"))
+    except emc_snapshots.EmcSnapshotError as exc:
+        db.session.rollback()
+        flash(f"Snapshot da EMC não gravado: {exc}", "danger")
+        return redirect(url_for("settings.index") + EMC_SNAPSHOTS)
+    flash(f"{snap.label} da EMC gravado: {snap.items_count} item(ns) em {snap.contracts_count} contrato(s).", "success")
+    return redirect(url_for("settings.index") + "#emc-snapshots-lista")
+
+
+@bp.route("/emc/snapshots/<int:snapshot_id>/excluir", methods=["POST"])
+@login_required
+def delete_emc_snapshot(snapshot_id):
+    snap = db.session.get(EmcSnapshot, snapshot_id) or abort(404)
+    label = snap.label
+    emc_snapshots.delete_snapshot(snap)
+    flash(f"{label} da EMC excluído.", "success")
+    return redirect(url_for("settings.index") + "#emc-snapshots-lista")
+
+
+@bp.route("/emc/filiais", methods=["POST"])
+@login_required
+def add_branch_mapping():
+    numero_contrato = request.form.get("numero_contrato", "").strip()
+    filial = request.form.get("filial", "").strip()
+
+    if not numero_contrato or not filial:
+        flash("Informe o número de contrato e a filial correspondente.", "danger")
+        return redirect(url_for("settings.index"))
+
+    existing = EmcContractBranch.query.filter_by(numero_contrato=numero_contrato).first()
+    if existing:
+        existing.filial = filial
+    else:
+        db.session.add(EmcContractBranch(numero_contrato=numero_contrato, filial=filial))
+
+    db.session.commit()
+    flash("Mapeamento de filial salvo.", "success")
+    return redirect(url_for("settings.index"))
+
+
+@bp.route("/emc/filiais/<int:mapping_id>/excluir", methods=["POST"])
+@login_required
+def delete_branch_mapping(mapping_id):
+    mapping = db.session.get(EmcContractBranch, mapping_id)
+    if mapping:
+        db.session.delete(mapping)
+        db.session.commit()
+        flash("Mapeamento de filial removido.", "success")
+    return redirect(url_for("settings.index"))
+
+
+# Configurações > Microsoft (licenças do Microsoft 365 e Widget de Licenças): rotas no mesmo
+# blueprint (só administradores), em arquivo próprio.
+from atlas.blueprints.settings_m365 import settings_context as m365_settings_context  # noqa: E402

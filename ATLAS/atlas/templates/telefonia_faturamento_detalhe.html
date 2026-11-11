@@ -1,0 +1,276 @@
+{% extends "base.html" %}
+{% from "_ui.html" import info_box %}
+{% block title %}Faturamento {{ billing.operator_label }} — {{ label }}{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">
+    <a href="{{ url_for('telefonia_faturamento.index') }}"><i class="bi bi-arrow-left me-1"></i>Faturamento</a>
+    <span class="mx-1">·</span>Conta {{ billing.account }}
+    {% if billing.invoice_start %}<span class="mx-1">·</span>fatura de {{ billing.invoice_start.strftime('%d/%m/%Y') }} a {{ billing.invoice_end.strftime('%d/%m/%Y') }}{% endif %}
+    <span class="mx-1">·</span><span class="badge {{ 'text-bg-success' if billing.is_closed else 'text-bg-warning' }}">{{ billing.status_label }}</span>
+    {% if billing.is_closed %}em {{ billing.closed_at|brt('%d/%m/%Y %H:%M') }} por {{ billing.closed_by }}{% endif %}
+</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex flex-wrap gap-2">
+    {% if result.lines %}
+    <div class="dropdown">
+        <button type="button" class="btn btn-export btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+            <i class="bi bi-download me-1"></i>Exportar
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="{{ url_for('telefonia_faturamento.exportar', billing_id=billing.id) }}"
+                   title="Custos por linha, custos gerais, total da conta e rateio por centro de custo (formato da Conta_VIVO_SEDE)">
+                <i class="bi bi-file-earmark-excel me-1"></i>Planilha Detalhada</a></li>
+            <li><a class="dropdown-item" href="{{ url_for('telefonia_faturamento.exportar_pdf', billing_id=billing.id) }}"
+                   title="Rateio por centro de custo e custos por linha, em A4 paisagem">
+                <i class="bi bi-file-earmark-pdf me-1"></i>PDF Faturamento</a></li>
+        </ul>
+    </div>
+    {% endif %}
+    {% if billing.is_closed %}
+    <form method="post" action="{{ url_for('telefonia_faturamento.reabrir', billing_id=billing.id) }}">
+        <button class="btn btn-outline-secondary btn-sm"><i class="bi bi-unlock me-1"></i>Reabrir</button>
+    </form>
+    {% else %}
+    <form method="post" action="{{ url_for('telefonia_faturamento.fechar', billing_id=billing.id) }}"
+          onsubmit="return confirm('Fechar o faturamento? A conta, as linhas e os valores ficam travados.');">
+        <button class="btn btn-success btn-sm" {{ 'disabled' if not result.ok }}><i class="bi bi-lock me-1"></i>Fechar faturamento</button>
+    </form>
+    <form method="post" action="{{ url_for('telefonia_faturamento.excluir', billing_id=billing.id) }}"
+          onsubmit="return confirm('Excluir este faturamento e tudo o que foi importado nele?');">
+        <button class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% macro num(value, digits=2) %}{{ ('{:,.' ~ digits ~ 'f}').format(value).replace(',', 'X').replace('.', ',').replace('X', '.') }}{% endmacro %}
+{# Número simples (sem R$ nem separador de milhar), com até `digits` casas — zeros finais omitidos. #}
+{% macro numero(value, digits=2) %}{% set s = ('{:.' ~ digits ~ 'f}').format(value).replace('.', ',') %}{{ s.rstrip('0').rstrip(',') if ',' in s else s }}{% endmacro %}
+
+{% block content %}
+{% if result.errors %}
+<div class="callout callout-danger mb-3">
+    <h5 class="mb-1"><i class="bi bi-x-octagon me-1"></i>Pendências</h5>
+    <ul class="mb-0">{% for e in result.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% if result.warnings %}
+<div class="callout callout-warning mb-3">
+    <h5 class="mb-1"><i class="bi bi-exclamation-triangle me-1"></i>Para conferir</h5>
+    <ul class="mb-0">{% for w in result.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3 kpi-row">
+    <div class="col">{{ info_box('bi-receipt', 'primary', 'Total da conta', result.total|brl, (result.lines|length) ~ ' linha(s)') }}</div>
+    <div class="col">
+        {% set diff = result.invoice_difference %}
+        {{ info_box('bi-file-earmark-text', 'secondary' if diff is none else ('success' if diff == 0 else 'danger'), 'Fatura − importado',
+                    'sem fatura' if diff is none else diff|brl, ('fatura ' ~ (billing.invoice_total|brl)) if billing.invoice_total is not none else 'informe o total da fatura') }}
+    </div>
+    <div class="col">{{ info_box('bi-box-seam', 'info', 'Custos gerais', result.general_total|brl, 'aparelhos, multas e ajuste') }}</div>
+    <div class="col">{{ info_box('bi-diagram-3', 'info', 'Centros de custo', result.centers|length,
+                                 'período ' ~ (billing.period_start.strftime('%d/%m') if billing.period_start else '?') ~ ' a ' ~ (billing.period_end.strftime('%d/%m/%Y') if billing.period_end else '?')) }}</div>
+</div>
+
+{# Parâmetros #}
+<form method="post" action="{{ url_for('telefonia_faturamento.parametros', billing_id=billing.id) }}" class="card card-outline card-secondary mb-3">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-sliders me-1"></i>Parâmetros</h3></div>
+    <div class="card-body">
+        <fieldset {{ 'disabled' if billing.is_closed }}>
+        <div class="row g-3">
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label" for="periodo_inicio">Rateio — início</label>
+                <input type="date" class="form-control" id="periodo_inicio" name="periodo_inicio" required value="{{ billing.period_start.isoformat() if billing.period_start else '' }}">
+            </div>
+            <div class="col-sm-6 col-lg-2">
+                <label class="form-label" for="periodo_fim">Rateio — fim</label>
+                <input type="date" class="form-control" id="periodo_fim" name="periodo_fim" required value="{{ billing.period_end.isoformat() if billing.period_end else '' }}">
+            </div>
+            <div class="col-sm-4 col-lg-3">
+                <label class="form-label" for="total_fatura">Total a pagar da fatura (R$)</label>
+                <input class="form-control" id="total_fatura" name="total_fatura" inputmode="decimal" placeholder="20.501,07"
+                       value="{{ num(billing.invoice_total) if billing.invoice_total is not none else '' }}">
+            </div>
+            <div class="col-sm-4 col-lg-2">
+                <label class="form-label" for="vencimento">Vencimento</label>
+                <input type="date" class="form-control" id="vencimento" name="vencimento" value="{{ billing.due_date.isoformat() if billing.due_date else '' }}">
+            </div>
+            <div class="col-sm-4 col-lg-3">
+                <label class="form-label" for="ajuste">Ajuste (R$, custo geral)</label>
+                <input class="form-control" id="ajuste" name="ajuste" inputmode="decimal" placeholder="0,00"
+                       value="{{ num(billing.adjustment) if billing.adjustment else '' }}">
+                <div class="form-text">Positivo ou negativo; dividido como os custos gerais.</div>
+            </div>
+        </div>
+        </fieldset>
+        <div class="small text-secondary mt-2">Conta importada: {{ billing.file_name or '—' }}{% if billing.imported_at %}, em {{ billing.imported_at|brt('%d/%m/%Y %H:%M') }} por {{ billing.imported_by }}{% endif %}.
+            Para trocar o arquivo, faça <em>Novo faturamento</em> de novo com a mesma conta e competência.</div>
+    </div>
+    {% if not billing.is_closed %}
+    <div class="card-footer"><button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-save me-1"></i>Gravar e recalcular</button></div>
+    {% endif %}
+</form>
+
+{# Linhas no Protheus #}
+<div class="card card-outline card-secondary mb-3" id="linhas">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-person-lines-fill me-1"></i>Linhas no Protheus</h3></div>
+    <div class="card-body">
+        <p class="mb-2">
+            {% if billing.protheus_loaded_at %}
+                {{ assignments }} registro(s) da {{ billing.operator_label }} lidos {{ 'da view' if billing.protheus_source == 'view' else 'do arquivo ' ~ billing.protheus_source }}
+                em {{ billing.protheus_loaded_at|brt('%d/%m/%Y %H:%M') }} por {{ billing.protheus_loaded_by }}.
+            {% else %}
+                <span class="text-danger">Linhas ainda não buscadas no Protheus.</span>
+            {% endif %}
+        </p>
+        {% if result.rules %}
+        <p class="small mb-2">Linhas da conta por regra:
+            {% for rule, n in result.rules.items() %}<span class="badge text-bg-light border me-1">{{ rule }}: {{ n }}</span>{% endfor %}</p>
+        {% endif %}
+        {% if not billing.is_closed %}
+        <div class="d-flex flex-wrap gap-2 align-items-end">
+            <form method="post" action="{{ url_for('telefonia_faturamento.protheus', billing_id=billing.id) }}">
+                <button class="btn btn-outline-primary btn-sm" {{ 'disabled' if not protheus_ready }}
+                        title="{{ 'Lê a view configurada' if protheus_ready else 'Configure a view em Configurações > Conexões > Protheus (Faturamento Telefonia)' }}">
+                    <i class="bi bi-database-down me-1"></i>Buscar na view do Protheus</button>
+            </form>
+            <form method="post" action="{{ url_for('telefonia_faturamento.protheus', billing_id=billing.id) }}" enctype="multipart/form-data" class="d-flex gap-2 align-items-end">
+                <div>
+                    <label class="form-label small mb-1" for="arquivo-linhas">ou o arquivo da consulta (.xlsx/.csv)</label>
+                    <input type="file" class="form-control form-control-sm" id="arquivo-linhas" name="arquivo" accept=".xlsx,.csv" required>
+                </div>
+                <button class="btn btn-outline-primary btn-sm"><i class="bi bi-upload me-1"></i>Importar</button>
+            </form>
+        </div>
+        {% endif %}
+        {% if result.unbilled_lines %}
+        <details class="mt-3 small"><summary>{{ result.unbilled_lines|length }} linha(s) em uso no Protheus no período e fora desta conta</summary>
+            {{ result.unbilled_lines|join(', ') }}</details>
+        {% endif %}
+    </div>
+</div>
+
+{# Rateio + valores unitários #}
+{% if result.centers and result.lines %}
+<form method="post" action="{{ url_for('telefonia_faturamento.valores', billing_id=billing.id) }}" class="card card-outline card-primary mb-3" id="rateio">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-diagram-3 me-1"></i>Rateio por centro de custo</h3></div>
+    <div class="card-body p-0 table-responsive">
+        <table class="table table-hover table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr><th class="ps-3">Centro de custo</th><th class="text-end">Linhas</th><th class="text-end">Custo das linhas</th>
+                    <th class="text-end">Custos gerais</th><th class="text-end">Total</th><th class="text-end">Média por linha</th>
+                    <th class="text-end">% do total</th><th style="width: 160px;">Valor unitário</th><th class="text-end pe-3">Consumo do valor unitário</th></tr>
+            </thead>
+            <tbody>
+            {% for c in result.centers %}
+                <tr>
+                    <td class="ps-3 fw-semibold">{{ c.label }}{% if c.members|length > 1 or (c.members and c.members[0] != c.code) %}
+                        <div class="small text-secondary fw-normal">{{ c.members|sort|join(' + ') }}</div>{% endif %}</td>
+                    <td class="text-end">{{ c.lines }}</td>
+                    <td class="text-end">{{ c.lines_total|brl }}</td>
+                    <td class="text-end">{{ (c.general + c.rounding)|brl if (c.general or c.rounding) else '—' }}</td>
+                    <td class="text-end fw-semibold">{{ c.total|brl }}</td>
+                    <td class="text-end">{{ c.average|brl }}</td>
+                    <td class="text-end">{{ num(100 * c.total / result.total if result.total else 0) }}%</td>
+                    <td><input class="form-control form-control-sm text-end" name="valor_{{ c.code }}" inputmode="decimal" placeholder="—"
+                               value="{{ numero(c.budget) if c.budget is not none else '' }}" {{ 'disabled' if billing.is_closed }}></td>
+                    <td class="text-end pe-3">
+                        {% if c.consumption is not none %}
+                            {{ numero(c.consumption, 6) }}
+                        {% else %}<span class="text-secondary">—</span>{% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+            <tfoot class="table-light fw-semibold">
+                <tr><td class="ps-3">Total</td><td class="text-end">{{ result.centers|sum(attribute='lines') }}</td>
+                    <td class="text-end">{{ result.centers|sum(attribute='lines_total')|brl }}</td>
+                    <td class="text-end">{{ result.general_total|brl }}</td>
+                    <td class="text-end">{{ result.centers|sum(attribute='total')|brl }}</td><td></td><td class="text-end">100%</td>
+                    <td class="text-end">{{ numero(result.centers|selectattr('budget')|sum(attribute='budget')) }}</td><td></td></tr>
+            </tfoot>
+        </table>
+    </div>
+    <div class="card-footer d-flex flex-wrap gap-2 align-items-center">
+        {% if not billing.is_closed %}<button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-save me-1"></i>Gravar valores unitários</button>{% endif %}
+        <span class="small text-secondary">Consumo do valor unitário = total do centro de custo ÷ valor unitário (até 6 casas decimais).
+            O faturamento seguinte começa com estes valores unitários.
+            Somados à sede: {{ config.sede_group or '—' }}. Sem custos gerais: {{ config.no_general_share or '—' }}.
+            <a href="#regras">Regras</a>.</span>
+    </div>
+</form>
+{% endif %}
+
+{# Custos gerais #}
+{% if result.general %}
+<div class="card card-outline card-secondary mb-3">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-box-seam me-1"></i>Custos gerais</h3></div>
+    <div class="card-body p-0">
+        <table class="table table-sm mb-0 table-atlas">
+            <tbody>
+            {% for key, value in result.general.items() %}
+                <tr><td class="ps-3">{{ categories.get(key, 'Ajuste') }}</td><td class="text-end pe-3">{{ value|brl }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+{# Custos por linha #}
+{% if result.lines %}
+<div class="card card-outline card-secondary mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-telephone me-1"></i>Custos por linha <span class="badge text-bg-secondary ms-1">{{ result.lines|length }}</span></h3>
+        <div class="card-tools"><input type="search" class="form-control form-control-sm" placeholder="Filtrar linha, nome, centro de custo..." data-filtro-linhas style="width: 260px;"></div>
+    </div>
+    <div class="card-body p-0 table-scroll" style="max-height: 65vh;">
+        <table class="table table-hover table-sm align-middle mb-0 table-atlas" id="tabela-linhas">
+            <thead class="table-light">
+                <tr><th class="ps-3">Telefone</th><th>Responsável</th><th>C/Custo</th>
+                    <th class="text-end">Assinatura</th><th class="text-end">SMS</th><th class="text-end">Outros</th>
+                    <th class="text-end">Locais</th><th class="text-end">Interurbano</th><th class="text-end">Dados</th>
+                    <th class="text-end">Total</th><th class="text-end">Anterior</th><th class="text-end pe-3">Variação</th></tr>
+            </thead>
+            <tbody>
+            {% for l in result.lines %}
+                {% set v = l.values %}
+                <tr>
+                    <td class="ps-3 text-nowrap">{{ l.line }}</td>
+                    <td>{{ l.owner.responsible }}{% if l.owner.matricula %}<div class="small text-secondary">mat. {{ l.owner.matricula }}</div>{% endif %}</td>
+                    <td>{{ l.owner.cost_center }}</td>
+                    <td class="text-end">{{ num(v.get('assinatura', 0)) }}</td>
+                    <td class="text-end">{{ num(v.get('sms', 0)) }}</td>
+                    <td class="text-end">{{ num(v.get('outros', 0)) }}</td>
+                    <td class="text-end">{{ num(v.get('local', 0)) }}</td>
+                    <td class="text-end">{{ num(v.get('interurbano', 0)) }}{% if l.seconds_interurbano %}<div class="small text-secondary">{{ num(l.seconds_interurbano / 60, 0) }} min</div>{% endif %}</td>
+                    <td class="text-end">{{ num(v.get('dados', 0)) }}</td>
+                    <td class="text-end fw-semibold">{{ num(l.total) }}</td>
+                    <td class="text-end">{{ num(l.previous) if l.previous is not none else '—' }}</td>
+                    <td class="text-end pe-3">{% if l.variation is not none %}{{ num(100 * l.variation, 1) }}%{% else %}—{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+{% include "_telefonia_regras.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    var input = document.querySelector("[data-filtro-linhas]");
+    if (!input) return;
+    var rows = document.querySelectorAll("#tabela-linhas tbody tr");
+    input.addEventListener("input", function () {
+        var q = input.value.trim().toLowerCase();
+        rows.forEach(function (tr) { tr.style.display = !q || tr.textContent.toLowerCase().indexOf(q) >= 0 ? "" : "none"; });
+    });
+})();
+</script>
+{% endblock %}

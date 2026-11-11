@@ -1,0 +1,1800 @@
+from datetime import datetime
+
+from flask_login import UserMixin
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from atlas.extensions import db
+
+
+class User(UserMixin, db.Model):
+    __tablename__ = "users"
+
+    id = db.Column(db.Integer, primary_key=True)
+    # Login. Não é editável depois do cadastro: o log de auditoria (AuditLog.performed_by)
+    # grava o login como texto, então renomear quebraria o vínculo com o histórico.
+    username = db.Column(db.String(80), unique=True, nullable=False)
+    password_hash = db.Column(db.String(255), nullable=False)
+    first_name = db.Column(db.String(80), nullable=False, default="")
+    last_name = db.Column(db.String(120), nullable=False, default="")
+    email = db.Column(db.String(255), nullable=True, unique=True)
+    # Usuário desativado não entra no ATLAS (e perde a sessão aberta — atlas/auth.py).
+    # Não há exclusão: desativar preserva o vínculo com o log de auditoria.
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    # Só administradores acessam Usuários e Configurações (atlas/auth.py::require_admin).
+    is_admin = db.Column(db.Boolean, nullable=False, default=False)
+    # Permissão "Faturamento": Microsoft > Faturamento e as próximas telas de faturamento
+    # (atlas/auth.py::require_permission, ToolModule.permission). Administradores já têm todas.
+    can_faturamento = db.Column(db.Boolean, nullable=False, default=False)
+    # Permissão "Licenças de software": Softwares > Contratados (cadastrar, renovar, trocar
+    # colaborador, ver chaves de ativação).
+    can_licencas = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def is_active(self) -> bool:
+        # Flask-Login: login_user() recusa usuários com is_active = False.
+        return bool(self.active)
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.first_name} {self.last_name}".strip()
+
+    # Permissões por tela, além do perfil (id -> (rótulo, descrição)). Cada uma é a coluna can_<id>.
+    PERMISSIONS = {
+        "faturamento": ("Faturamento", "Microsoft > Faturamento e as próximas telas de faturamento."),
+        "licencas": (
+            "Licenças de software",
+            "Softwares > Contratados: cadastrar, renovar, trocar colaborador e ver chaves de ativação.",
+        ),
+    }
+
+    def granted(self, permission: str) -> bool:
+        """Permissão marcada no cadastro (sem contar o perfil de administrador)."""
+        return bool(getattr(self, f"can_{permission}", False))
+
+    def has_permission(self, permission: str) -> bool:
+        # Administradores têm todas as permissões.
+        return bool(self.is_admin) or self.granted(permission)
+
+    def set_password(self, password: str) -> None:
+        self.password_hash = generate_password_hash(password)
+
+    def check_password(self, password: str) -> bool:
+        return check_password_hash(self.password_hash, password)
+
+
+class UserPreference(db.Model):
+    """Preferências de tela por usuário (ex.: último estado de filtros e seções da tela
+    Softwares). Guardadas no banco, e não no navegador, para acompanharem o analista em
+    qualquer computador e não se misturarem quando duas pessoas usam o mesmo PC.
+    Acesso por `atlas/preferencias.py`."""
+
+    __tablename__ = "user_preferences"
+    __table_args__ = (db.UniqueConstraint("user_id", "key", name="uq_user_preferences_user_key"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    key = db.Column(db.String(80), nullable=False)
+    value = db.Column(db.Text, nullable=False, default="null")  # JSON
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AbsoluteCredential(db.Model):
+    """Configuração de acesso à API do Absolute (Documentação: seção 6).
+
+    Linha única (id=1). O client_secret fica sempre cifrado em repouso.
+    """
+
+    __tablename__ = "absolute_credential"
+
+    id = db.Column(db.Integer, primary_key=True)
+    region = db.Column(db.String(20), nullable=False, default="absolute")
+    token_id = db.Column(db.String(255), nullable=False, default="")
+    secret_key_encrypted = db.Column(db.Text, nullable=False, default="")
+    expires_at = db.Column(db.Date, nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.token_id and self.secret_key_encrypted)
+
+
+class ProtheusCredential(db.Model):
+    """Configuração de acesso à view SQL Server do Protheus (Documentação: seção 6)."""
+
+    __tablename__ = "protheus_credential"
+
+    id = db.Column(db.Integer, primary_key=True)
+    server = db.Column(db.String(255), nullable=False, default="")
+    database = db.Column(db.String(255), nullable=False, default="")
+    username = db.Column(db.String(255), nullable=False, default="")
+    password_encrypted = db.Column(db.Text, nullable=False, default="")
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.server and self.username)
+
+
+class ProtheusApiConfig(db.Model):
+    """API REST do Protheus para GRAVAR dados no Protheus (Configurações > Conexões > Protheus).
+
+    Primeiro uso previsto: enviar as licenças de software cadastradas no ATLAS
+    (Softwares > Contratados) para a tabela ZZY do Protheus. Separado de ProtheusCredential,
+    que é só leitura direto no SQL Server. Linha única (id=1). Senha cifrada.
+
+    Autenticação do REST do Protheus (TOTVS):
+    - "basic": Authorization: Basic <usuário:senha> em cada requisição;
+    - "oauth2": POST <base_url><token_path>?grant_type=password&username=...&password=...
+      devolve access_token, enviado como Authorization: Bearer <token>.
+    `tenant_id` vai no cabeçalho "tenantId" ("<empresa>,<filial>", ex.: "01,0101").
+    """
+
+    __tablename__ = "protheus_api_config"
+
+    AUTH_BASIC = "basic"
+    AUTH_OAUTH2 = "oauth2"
+    AUTH_LABELS = {AUTH_BASIC: "Basic (usuário e senha)", AUTH_OAUTH2: "OAuth2 (token do REST do Protheus)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)  # envio ligado
+    base_url = db.Column(db.String(500), nullable=False, default="")  # ex.: http://srvprotheus:8181/rest
+    licenses_path = db.Column(db.String(255), nullable=False, default="/api/atlas/v1/softwares")
+    auth_type = db.Column(db.String(10), nullable=False, default=AUTH_BASIC)
+    username = db.Column(db.String(255), nullable=False, default="")
+    password_encrypted = db.Column(db.Text, nullable=False, default="")
+    token_path = db.Column(db.String(255), nullable=False, default="/api/oauth2/v1/token")
+    tenant_id = db.Column(db.String(50), nullable=False, default="")
+    timeout_seconds = db.Column(db.Integer, nullable=False, default=30)
+    verify_tls = db.Column(db.Boolean, nullable=False, default=True)
+    last_test_at = db.Column(db.DateTime, nullable=True)
+    last_test_ok = db.Column(db.Boolean, nullable=True)
+    last_test_message = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.base_url and self.username and self.password_encrypted)
+
+    def url(self, path: str) -> str:
+        return self.base_url.rstrip("/") + "/" + (path or "").lstrip("/")
+
+
+class ProtheusView(db.Model):
+    """View do Protheus usada por cada funcionalidade do ATLAS (Configurações > Conexões >
+    Protheus) e, se necessário, a consulta SQL que substitui o padrão `SELECT * FROM <view>`
+    (atlas/protheus.py). Uma linha por funcionalidade (`feature` = id do módulo)."""
+
+    __tablename__ = "protheus_views"
+
+    id = db.Column(db.Integer, primary_key=True)
+    feature = db.Column(db.String(30), unique=True, nullable=False)
+    view_name = db.Column(db.String(255), nullable=True)
+    custom_sql = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+    sql_updated_at = db.Column(db.DateTime, nullable=True)
+    sql_updated_by = db.Column(db.String(80), nullable=True)
+
+
+class EmcCredential(db.Model):
+    """Configuração de acesso à API de Itens de Contrato da EMC (fornecedor do Absolute).
+
+    Usada para saber se a máquina ainda está contratada e a qual filial (via
+    número de contrato) ela pertence. Linha única (id=1).
+    """
+
+    __tablename__ = "emc_credential"
+
+    id = db.Column(db.Integer, primary_key=True)
+    cnpj = db.Column(db.String(20), nullable=False, default="")
+    api_key_encrypted = db.Column(db.Text, nullable=False, default="")
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = db.Column(db.String(80), nullable=True)
+    # Dias que os snapshots diários da API ficam guardados (1 a 180), como os do Microsoft.
+    snapshot_retention_days = db.Column(db.Integer, nullable=False, default=90)
+
+    def is_configured(self) -> bool:
+        return bool(self.cnpj and self.api_key_encrypted)
+
+
+class EmcSnapshot(db.Model):
+    """Foto do que a API de Itens de Contrato da EMC devolveu num dia (atlas/emc_snapshots.py).
+    Guardada para uso futuro (histórico do parque contratado); hoje só é listada."""
+
+    __tablename__ = "emc_snapshots"
+
+    SOURCE_MANUAL = "manual"
+    # Snapshot diário da tarefa "ATLAS - Snapshot EMC": é o único apagado pela retenção
+    # (EmcCredential.snapshot_retention_days); os tirados na tela ficam até alguém excluir.
+    SOURCE_SCHEDULED = "agendado"
+    SOURCE_LABELS = {SOURCE_MANUAL: "Tirado na tela", SOURCE_SCHEDULED: "Diário (agendado)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    taken_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
+    taken_by = db.Column(db.String(80), nullable=False)
+    source = db.Column(db.String(10), nullable=False, default=SOURCE_MANUAL)
+    collected_on = db.Column(db.Date, nullable=True)  # dia (Brasília)
+    note = db.Column(db.String(255), nullable=True)
+    items_count = db.Column(db.Integer, nullable=False, default=0)
+    contracts_count = db.Column(db.Integer, nullable=False, default=0)
+    total_value = db.Column(db.Float, nullable=True)  # soma do "valor" dos itens
+
+    @property
+    def label(self) -> str:
+        day = self.collected_on.strftime("%d/%m/%Y") if self.collected_on else "?"
+        return f"Snapshot nº {self.id} — {day}"
+
+
+class EmcSnapshotItem(db.Model):
+    """Um item de contrato no snapshot: os campos da API e o JSON completo do item."""
+
+    __tablename__ = "emc_snapshot_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("emc_snapshots.id"), nullable=False, index=True)
+    serie = db.Column(db.String(100), nullable=True)
+    serial_key = db.Column(db.String(8), nullable=True, index=True)
+    numero_contrato = db.Column(db.String(50), nullable=True)
+    imobilizado = db.Column(db.String(50), nullable=True)
+    modelo = db.Column(db.String(255), nullable=True)
+    valor = db.Column(db.Float, nullable=True)
+    data_inicio = db.Column(db.String(20), nullable=True)
+    cnpj = db.Column(db.String(20), nullable=True)
+    raw = db.Column(db.Text, nullable=True)  # item como veio da API (JSON)
+
+
+class SharePointConfig(db.Model):
+    """Acesso à lista do SharePoint com as solicitações de desbloqueio (formulário das
+    filiais) — Configurações > SharePoint. Linha única (id=1).
+
+    Login por aplicativo do Microsoft Entra ID (client credentials, Microsoft Graph), com
+    permissão de leitura só no site da lista (Sites.Selected). O client secret fica cifrado.
+    As colunas do formulário são apontadas pelo nome interno da coluna na lista.
+    """
+
+    __tablename__ = "sharepoint_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    tenant_id = db.Column(db.String(64), nullable=False, default="")
+    client_id = db.Column(db.String(64), nullable=False, default="")
+    client_secret_encrypted = db.Column(db.Text, nullable=False, default="")
+    secret_expires_at = db.Column(db.Date, nullable=True)
+    site_url = db.Column(db.String(500), nullable=False, default="")
+    site_id = db.Column(db.String(255), nullable=True)  # resolvido a partir de site_url
+    list_id = db.Column(db.String(64), nullable=True)
+    list_name = db.Column(db.String(255), nullable=True)
+    list_web_url = db.Column(db.String(1000), nullable=True)
+    col_patrimonio = db.Column(db.String(255), nullable=True)
+    col_serie = db.Column(db.String(255), nullable=True)
+    col_termo = db.Column(db.String(255), nullable=True)  # opcional: anexo fica no item
+    # Só respostas enviadas a partir desta data (UTC) são processadas — evita desbloquear
+    # testes/respostas antigas ao ligar a função.
+    process_since = db.Column(db.DateTime, nullable=True)
+    require_attachment = db.Column(db.Boolean, nullable=False, default=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    last_checked_at = db.Column(db.DateTime, nullable=True)
+    last_error = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.tenant_id and self.client_id and self.client_secret_encrypted)
+
+    def is_ready(self) -> bool:
+        """Credenciais + lista + colunas obrigatórias apontadas."""
+        return bool(self.is_configured() and self.site_id and self.list_id and self.col_patrimonio and self.col_serie)
+
+
+class UnlockRequest(db.Model):
+    """Solicitação de desbloqueio enviada pelo formulário das filiais (um item da lista
+    do SharePoint). O ATLAS confere patrimônio x número de série, desbloqueia e deixa a
+    solicitação "Aguardando aprovação" até um analista validar o termo anexado.
+
+    O termo de responsabilidade não é guardado: só o link para o item no SharePoint.
+    """
+
+    __tablename__ = "unlock_requests"
+
+    STATUS_PENDING = "aguardando_aprovacao"  # desbloqueada, termo ainda não validado
+    STATUS_APPROVED = "aprovada"  # termo validado pelo analista
+    STATUS_REBLOCKED = "rebloqueada"  # termo inválido: máquina bloqueada de novo
+    STATUS_REJECTED = "recusada"  # dados não conferem: não foi desbloqueada
+    STATUS_ERROR = "erro"  # dados ok, mas o desbloqueio falhou no Absolute (nova tentativa)
+    STATUS_LABELS = {
+        STATUS_PENDING: "Aguardando aprovação",
+        STATUS_APPROVED: "Aprovada",
+        STATUS_REBLOCKED: "Rebloqueada",
+        STATUS_REJECTED: "Recusada",
+        STATUS_ERROR: "Erro no desbloqueio",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    sp_item_id = db.Column(db.String(64), unique=True, nullable=False)  # id do item na lista
+    sp_item_url = db.Column(db.String(1000), nullable=True)  # abre o item (e o termo anexado)
+    termo_urls = db.Column(db.Text, nullable=True)  # links extraídos da coluna do termo, um por linha
+    has_attachment = db.Column(db.Boolean, nullable=False, default=False)
+    submitted_at = db.Column(db.DateTime, nullable=True, index=True)  # envio do formulário (UTC)
+    submitted_by = db.Column(db.String(255), nullable=True)  # e-mail/nome de quem enviou
+    patrimonio = db.Column(db.String(50), nullable=True)
+    serie = db.Column(db.String(100), nullable=True)
+    device_uid = db.Column(db.String(64), nullable=True, index=True)
+    device_name = db.Column(db.String(255), nullable=True)
+    serial_number = db.Column(db.String(255), nullable=True)  # da máquina no Absolute
+    status = db.Column(db.String(30), nullable=False, index=True)
+    reason = db.Column(db.Text, nullable=True)  # motivo da recusa/erro/rebloqueio
+    attempts = db.Column(db.Integer, nullable=False, default=0)  # tentativas de desbloqueio
+    processed_at = db.Column(db.DateTime, nullable=True)
+    unlocked_at = db.Column(db.DateTime, nullable=True)
+    decided_at = db.Column(db.DateTime, nullable=True)  # aprovação ou rebloqueio
+    decided_by = db.Column(db.String(80), nullable=True)
+    # E-mail "nova aprovação pendente" já enviado (atlas/notifications.py) — evita repetir.
+    notified_at = db.Column(db.DateTime, nullable=True)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def termo_links(self) -> list[str]:
+        return [url for url in (self.termo_urls or "").splitlines() if url]
+
+    @property
+    def item_link(self) -> str | None:
+        """Link que abre a resposta no SharePoint (com o termo anexado).
+
+        O `webUrl` que o Graph devolve para itens de lista é ".../Lists/<lista>/<id>_.000" —
+        um caminho interno que, aberto no navegador, baixa um arquivo vazio. Solicitações
+        gravadas assim são convertidas aqui para o formulário de exibição do item."""
+        url = self.sp_item_url
+        if url and url.endswith("_.000"):
+            base, _, last = url.rpartition("/")
+            return f"{base}/DispForm.aspx?ID={last[: -len('_.000')]}"
+        return url
+
+
+class UnlockRequestLog(db.Model):
+    """Toda movimentação das solicitações de desbloqueio (tela Registro > Solicitações).
+    Os bloqueios/desbloqueios em si também ficam no AuditLog (aba de bloqueios)."""
+
+    __tablename__ = "unlock_request_log"
+
+    EVENT_UNLOCKED = "desbloqueada"
+    EVENT_REJECTED = "recusada"
+    EVENT_ERROR = "erro"
+    EVENT_APPROVED = "aprovada"
+    EVENT_REBLOCKED = "rebloqueada"
+    EVENT_LABELS = {
+        EVENT_UNLOCKED: "Desbloqueada pelo formulário",
+        EVENT_REJECTED: "Recusada (dados não conferem)",
+        EVENT_ERROR: "Falha ao desbloquear",
+        EVENT_APPROVED: "Termo aprovado",
+        EVENT_REBLOCKED: "Rebloqueada (termo inválido)",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    request_id = db.Column(db.Integer, nullable=False, index=True)
+    event = db.Column(db.String(20), nullable=False)
+    patrimonio = db.Column(db.String(50), nullable=True)
+    serie = db.Column(db.String(100), nullable=True)
+    device_uid = db.Column(db.String(64), nullable=True)
+    device_name = db.Column(db.String(255), nullable=True)
+    submitted_by = db.Column(db.String(255), nullable=True)
+    performed_by = db.Column(db.String(255), nullable=False)
+    details = db.Column(db.Text, nullable=True)
+
+
+class EmcContractBranch(db.Model):
+    """Mapeamento entre número de contrato EMC e a filial correspondente no ATLAS.
+
+    A EMC identifica os equipamentos por número de contrato; a empresa usa sua
+    própria nomenclatura de filiais, então o analista mantém esse de-para aqui.
+    """
+
+    __tablename__ = "emc_contract_branch"
+
+    id = db.Column(db.Integer, primary_key=True)
+    numero_contrato = db.Column(db.String(50), unique=True, nullable=False)
+    filial = db.Column(db.String(120), nullable=False)
+
+
+class EmcContractItem(db.Model):
+    """Cache local dos itens de contrato retornados pela EMC (GET /v1/itenscontrato).
+
+    Mesma lógica de cache do Absolute: upsert por chave estável (`serie`, o número
+    de série completo do item) a cada sincronização.
+    """
+
+    __tablename__ = "emc_contract_items"
+
+    serie = db.Column(db.String(100), primary_key=True)
+    # Chave de conciliação com o Absolute/Protheus: últimos 8 dígitos de `serie`.
+    serial_key = db.Column(db.String(8), nullable=True, index=True)
+    numero_contrato = db.Column(db.String(50), nullable=True, index=True)
+    imobilizado = db.Column(db.String(50), nullable=True)
+    modelo = db.Column(db.String(255), nullable=True)
+    valor = db.Column(db.Float, nullable=True)
+    data_inicio = db.Column(db.String(20), nullable=True)
+    cnpj = db.Column(db.String(20), nullable=True)
+    last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class SyncState(db.Model):
+    """Data/hora da última atualização do cache local por fonte (Documentação: seção 7.1)."""
+
+    __tablename__ = "sync_state"
+
+    id = db.Column(db.Integer, primary_key=True)
+    # "absolute" | "emc" | "despachos" | "softwares" | "protheus"
+    source = db.Column(db.String(20), unique=True, nullable=False)
+    last_synced_at = db.Column(db.DateTime, nullable=True)
+    last_synced_by = db.Column(db.String(80), nullable=True)
+    device_count = db.Column(db.Integer, default=0)
+    # Liberação forçada do intervalo mínimo do "Atualizar dados" (scripts/liberar_atualizacao.py):
+    # se for posterior ao last_synced_at, o botão fica liberado até a próxima atualização.
+    unblocked_at = db.Column(db.DateTime, nullable=True)
+    unblocked_by = db.Column(db.String(80), nullable=True)
+
+
+class Device(db.Model):
+    """Cache local dos dispositivos retornados pelo Absolute (GET /v3/reporting/devices)."""
+
+    __tablename__ = "devices"
+
+    # agentStatus do Absolute: "A" = agente ativo, "D" = agente desativado
+    # (únicos dois valores observados nos dados reais).
+    AGENT_STATUS_ACTIVE = "A"
+
+    device_uid = db.Column(db.String(64), primary_key=True)
+    esn = db.Column(db.String(64), nullable=True, index=True)
+    device_name = db.Column(db.String(255), nullable=True, index=True)
+    serial_number = db.Column(db.String(255), nullable=True, index=True)
+    current_username = db.Column(db.String(255), nullable=True)
+    agent_status = db.Column(db.String(20), nullable=True)
+    device_status = db.Column(db.String(50), nullable=True)
+    # operatingSystem.name / .build (ex.: "Microsoft Windows 10 Pro" / "19045").
+    os_name = db.Column(db.String(255), nullable=True, index=True)
+    os_build = db.Column(db.String(20), nullable=True)
+    # lastConnectedDateTimeUtc — última conexão/sincronização do agente com o Absolute.
+    last_connected_at = db.Column(db.DateTime, nullable=True)
+    # Detalhes exibidos na linha expandida da tela Geral (localIp/publicIp, cpu.*,
+    # totalPhysicalRamBytes e geoData.location do Absolute).
+    local_ip = db.Column(db.String(64), nullable=True)
+    public_ip = db.Column(db.String(64), nullable=True)
+    cpu_name = db.Column(db.String(255), nullable=True)
+    cpu_cores = db.Column(db.Integer, nullable=True)  # núcleos físicos
+    cpu_threads = db.Column(db.Integer, nullable=True)  # núcleos lógicos
+    cpu_speed_mhz = db.Column(db.Integer, nullable=True)
+    ram_bytes = db.Column(db.BigInteger, nullable=True)
+    chassis_type = db.Column(db.Integer, nullable=True)  # SMBIOS chassisType (atlas/device_type.py)
+    geo_city = db.Column(db.String(120), nullable=True)
+    geo_state = db.Column(db.String(120), nullable=True)
+    geo_country = db.Column(db.String(120), nullable=True)
+    geo_latitude = db.Column(db.Float, nullable=True)
+    geo_longitude = db.Column(db.Float, nullable=True)
+    geo_accuracy_m = db.Column(db.Integer, nullable=True)
+    geo_updated_at = db.Column(db.DateTime, nullable=True)
+    last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    @property
+    def geo_label(self) -> str | None:
+        """"Cidade, Estado, País" com o que o Absolute informou."""
+        parts = [p for p in (self.geo_city, self.geo_state, self.geo_country) if p]
+        return ", ".join(parts) or None
+
+    @classmethod
+    def active_query(cls):
+        """Query base para todas as telas de listagem do ATLAS: só considera
+        máquinas com o agente ativo no Absolute (agentStatus == "A")."""
+        return cls.query.filter_by(agent_status=cls.AGENT_STATUS_ACTIVE)
+
+    @classmethod
+    def agent_status_counts(cls) -> dict[str, int]:
+        """{"active", "inactive"} do cache — contadores exibidos nas telas.
+
+        O total do painel do Absolute é o de agentes ativos; a API também devolve
+        registros com agente desativado (ex.: registro antigo de máquina reinstalada, que
+        hoje tem outro registro ativo com o mesmo número de série). Esses ficam no cache
+        (histórico), mas não são exibidos em nenhuma tela — só "active" é mostrado.
+        """
+        active = cls.active_query().count()
+        return {"active": active, "inactive": cls.query.count() - active}
+
+
+class DispatchItem(db.Model):
+    """Patrimônios despachados pela sede, lidos dos mapas de movimentação (.xls) — Módulo 5.
+
+    Uma linha por patrimônio encontrado na coluna C de cada mapa de Notebook
+    (`atlas/mapas_movimentacao.py`). Diferente dos caches do Absolute/EMC, não há chave
+    estável na fonte (um mapa pode ser editado, renumerado ou duplicado), então a tabela
+    é regerada por inteiro a cada sincronização (`data_sync.sync_despachos`).
+    """
+
+    __tablename__ = "dispatch_items"
+
+    STATUS_OK = "OK"
+    STATUS_ERRO = "Erro"  # patrimônio não existe na EMC
+
+    # De onde veio o item. Os mapas (notebooks) são regravados por inteiro a cada leitura;
+    # os desktops dos comprovantes de entrega da EMC (atlas/comprovantes_emc.py) ficam.
+    ORIGEM_MAPA = "mapa"
+    ORIGEM_COMPROVANTE = "comprovante"
+    ORIGEM_LABELS = {ORIGEM_MAPA: "Mapa de movimentação", ORIGEM_COMPROVANTE: "Comprovante de entrega EMC"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    origem = db.Column(db.String(20), nullable=False, default=ORIGEM_MAPA, index=True)
+    patrimonio = db.Column(db.String(50), nullable=False, index=True)
+    # Últimos 8 dígitos do `serie` da EMC (mesma chave de série do resto do ATLAS);
+    # vazio quando o patrimônio não existe na EMC.
+    numero_serie = db.Column(db.String(8), nullable=True, index=True)
+    numero_contrato = db.Column(db.String(50), nullable=True)
+    # Data de modificação do arquivo do mapa (hora local) = data do despacho.
+    data_modificacao = db.Column(db.DateTime, nullable=False, index=True)
+    status = db.Column(db.String(10), nullable=False)
+    multiplos_patrimonios = db.Column(db.Boolean, nullable=False, default=False)
+    celula_original = db.Column(db.String(255), nullable=True)
+    descricao = db.Column(db.String(255), nullable=True)
+    arquivo = db.Column(db.String(500), nullable=False)
+    linha = db.Column(db.Integer, nullable=False)
+    last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+    receipt_id = db.Column(db.Integer, nullable=True, index=True)  # EmcReceipt, quando origem = comprovante
+
+    @property
+    def origem_label(self) -> str:
+        return self.ORIGEM_LABELS.get(self.origem, self.origem)
+
+
+class EmcReceiptConfig(db.Model):
+    """Leitura dos comprovantes de entrega da EMC por e-mail (Configurações > Conexões >
+    Comprovantes EMC). Linha única (id=1).
+
+    A caixa é lida pelo Microsoft Graph com permissão de aplicativo Mail.Read (somente
+    leitura: nada é movido nem marcado como lido). Login: o mesmo aplicativo de
+    Configurações > SharePoint ou um próprio (segredo cifrado).
+    """
+
+    __tablename__ = "emc_receipt_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    mailbox = db.Column(db.String(255), nullable=False, default="automation@milplan.com.br")
+    sender = db.Column(db.String(255), nullable=False, default="naoresponda@emc.com.br")
+    subject_contains = db.Column(db.String(255), nullable=False, default="Comprovante de Entrega")
+    # Palavras (separadas por vírgula) procuradas na descrição do item: as linhas que contêm
+    # alguma entram no Envio à Obra. Notebooks chegam pelos mapas de movimentação.
+    keywords = db.Column(db.String(255), nullable=False, default="COMPUTADOR")
+    use_sharepoint_app = db.Column(db.Boolean, nullable=False, default=True)
+    tenant_id = db.Column(db.String(64), nullable=True)
+    client_id = db.Column(db.String(64), nullable=True)
+    client_secret_encrypted = db.Column(db.Text, nullable=True)
+    # Só e-mails recebidos a partir desta data (UTC) — evita importar o histórico inteiro ao ligar.
+    # Ligar/desligar e periodicidade: atualização automática da fonte "comprovantes" (SourceSchedule).
+    process_since = db.Column(db.DateTime, nullable=True)
+    last_checked_at = db.Column(db.DateTime, nullable=True)
+    last_error = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.mailbox and self.sender and self.updated_at)
+
+    @property
+    def keyword_list(self) -> list[str]:
+        return [k.strip() for k in (self.keywords or "").split(",") if k.strip()]
+
+
+class EmcReceipt(db.Model):
+    """Um e-mail "Comprovante de Entrega" da EMC já processado (não é lido de novo)."""
+
+    __tablename__ = "emc_receipts"
+
+    STATUS_OK = "ok"  # lido; desktops (se houver) registrados no Envio à Obra
+    STATUS_ERROR = "erro"  # anexo não pôde ser lido (nova tentativa até MAX_ATTEMPTS)
+    STATUS_NO_PDF = "sem_pdf"  # e-mail sem anexo PDF
+    STATUS_LABELS = {STATUS_OK: "Lido", STATUS_ERROR: "Erro na leitura", STATUS_NO_PDF: "Sem PDF anexado"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(db.String(512), unique=True, nullable=False)  # id da mensagem no Graph
+    received_at = db.Column(db.DateTime, nullable=True, index=True)  # UTC
+    subject = db.Column(db.String(500), nullable=True)
+    attachments = db.Column(db.String(1000), nullable=True)  # nomes dos PDFs, separados por "; "
+    os_numero = db.Column(db.String(50), nullable=True)  # O.S. da EMC
+    contrato = db.Column(db.String(50), nullable=True)
+    data_documento = db.Column(db.Date, nullable=True)  # campo "Data:" do comprovante
+    items_total = db.Column(db.Integer, nullable=False, default=0)  # itens do comprovante
+    items_registered = db.Column(db.Integer, nullable=False, default=0)  # desktops registrados
+    status = db.Column(db.String(10), nullable=False)
+    error = db.Column(db.Text, nullable=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    processed_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+
+class InstalledSoftware(db.Model):
+    """Cache local dos softwares instalados por dispositivo, retornados pelo Absolute
+    (GET /v3/reporting/applications) — Módulo 6.
+
+    Mesma lógica de cache dos dispositivos: upsert por chave estável da fonte
+    (`deviceAppId`, uma linha por dispositivo x aplicativo) + poda do que não veio mais
+    (`data_sync.sync_softwares`).
+    """
+
+    __tablename__ = "installed_software"
+
+    device_app_id = db.Column(db.String(128), primary_key=True)
+    device_uid = db.Column(db.String(64), nullable=False, index=True)
+    app_id = db.Column(db.String(128), nullable=True)
+    app_name = db.Column(db.String(500), nullable=False, index=True)
+    app_publisher = db.Column(db.String(255), nullable=True)
+    app_version = db.Column(db.String(100), nullable=True)
+    install_path = db.Column(db.String(1000), nullable=True)
+    installed_at = db.Column(db.DateTime, nullable=True)  # installDateTimeUtc
+    first_detected_at = db.Column(db.DateTime, nullable=True)  # firstDetectDateTimeUtc
+    last_scan_at = db.Column(db.DateTime, nullable=True)  # lastScanDateTimeUtc
+    last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class SoftwareFirstSeen(db.Model):
+    """Quando cada software apareceu pela primeira vez no parque — seção "Instalados
+    recentemente pela primeira vez" da tela Softwares.
+
+    Uma linha por nome de software normalizado (sem diferenciar maiúsculas/espaços, como
+    as regras), mantida pelo `data_sync.sync_softwares`: `first_seen_at` é a detecção mais
+    antiga já vista (firstDetectDateTimeUtc do Absolute, ou a data de instalação) e nunca
+    avança. Diferente do cache `installed_software`, não é podada: um software desinstalado
+    de todas as máquinas e reinstalado depois não volta a aparecer como novo.
+    """
+
+    __tablename__ = "software_first_seen"
+
+    name_key = db.Column(db.String(500), primary_key=True)  # software_rules.normalize_name(app_name)
+    name = db.Column(db.String(500), nullable=False)  # nome como o Absolute devolveu (o mais recente)
+    publisher = db.Column(db.String(255), nullable=True)
+    first_seen_at = db.Column(db.DateTime, nullable=False, index=True)
+    first_device_uid = db.Column(db.String(64), nullable=True)
+    last_seen_at = db.Column(db.DateTime, nullable=False)  # último sync em que ainda estava instalado
+
+
+class SoftwareRule(db.Model):
+    """Blacklist/whitelist de softwares (Configurações > Absolute > Softwares) — Módulo 6.
+
+    `name` é procurado dentro do nome do software instalado, sem diferenciar maiúsculas
+    (`atlas/software_rules.py`). Blacklist: não deveria estar instalado (inconformidade).
+    Whitelist: não precisa ser exibido no Módulo 6.
+    """
+
+    __tablename__ = "software_rules"
+    __table_args__ = (db.UniqueConstraint("list_type", "name", name="uq_software_rules_list_name"),)
+
+    BLACKLIST = "blacklist"
+    WHITELIST = "whitelist"
+    LIST_TYPES = (BLACKLIST, WHITELIST)
+
+    id = db.Column(db.Integer, primary_key=True)
+    list_type = db.Column(db.String(20), nullable=False, index=True)
+    name = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class SoftwareRuleLog(db.Model):
+    """Log de alterações da blacklist/whitelist de softwares (tela Registro > Listas de
+    softwares). Separado do AuditLog, que é por máquina; aqui o alvo é o nome do software.
+    Grava o nome como texto (a regra pode ser removida depois)."""
+
+    __tablename__ = "software_rule_log"
+
+    ACTION_ADD = "add"
+    ACTION_REMOVE = "remove"
+    ORIGIN_MODULO6 = "modulo6"
+    ORIGIN_SETTINGS = "configuracoes"
+    ORIGIN_REGISTRO = "registro"  # "Desfazer" na tela Registro
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    action = db.Column(db.String(10), nullable=False)  # "add" | "remove"
+    list_type = db.Column(db.String(20), nullable=False)  # SoftwareRule.BLACKLIST | WHITELIST
+    name = db.Column(db.String(255), nullable=False)
+    origin = db.Column(db.String(20), nullable=False)  # "modulo6" | "configuracoes" | "registro"
+    performed_by = db.Column(db.String(80), nullable=False)
+    # Preenchido quando esta linha desfaz outra (tela Registro > Desfazer). O registro
+    # original nunca é apagado nem alterado: o "desfeito" é derivado desta referência.
+    reverts_log_id = db.Column(db.Integer, nullable=True, index=True)
+
+
+class AuditLog(db.Model):
+    """Log de auditoria de bloqueio/desbloqueio (Documentação: seção 8)."""
+
+    __tablename__ = "audit_log"
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    module = db.Column(db.String(20), nullable=False)  # "modulo1" ... "modulo6" (ver atlas/catalog.py)
+    action = db.Column(db.String(20), nullable=False)  # "freeze" | "remove-freeze"
+    device_uid = db.Column(db.String(64), nullable=False, index=True)
+    device_name = db.Column(db.String(255), nullable=True)
+    serial_number = db.Column(db.String(255), nullable=True)
+    performed_by = db.Column(db.String(80), nullable=False)
+    status = db.Column(db.String(20), nullable=False)  # "success" | "failed"
+    absolute_request_uid = db.Column(db.String(64), nullable=True)
+    error_message = db.Column(db.Text, nullable=True)
+    # Preenchido quando esta linha desfaz outra (tela Registro > Desfazer) — ver SoftwareRuleLog.
+    reverts_log_id = db.Column(db.Integer, nullable=True, index=True)
+
+
+# ---------------------------------------------------------------------------
+# E-mails automáticos (Configurações > E-mail e Configurações > Notificações)
+# ---------------------------------------------------------------------------
+
+
+class EmailAccount(db.Model):
+    """Conta usada pelo ATLAS para enviar e-mails automáticos (atlas/mailer.py).
+
+    Dois tipos:
+    - "smtp": servidor SMTP com usuário e senha (no Microsoft 365: smtp.office365.com,
+      porta 587, STARTTLS — exige o SMTP AUTH liberado na caixa do remetente);
+    - "graph": Microsoft 365 pelo Microsoft Graph (POST /users/{remetente}/sendMail) com um
+      aplicativo do Entra ID com a permissão Mail.Send — o próprio aplicativo do SharePoint
+      ou outro. Senha e client secret ficam cifrados.
+    """
+
+    __tablename__ = "email_accounts"
+
+    PROVIDER_SMTP = "smtp"
+    PROVIDER_GRAPH = "graph"
+    PROVIDER_LABELS = {PROVIDER_SMTP: "SMTP", PROVIDER_GRAPH: "Microsoft 365 (Graph)"}
+    SECURITY_LABELS = {"starttls": "STARTTLS", "ssl": "SSL/TLS", "none": "Nenhuma"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), unique=True, nullable=False)  # identificação na tela
+    provider = db.Column(db.String(10), nullable=False, default=PROVIDER_SMTP)
+    from_address = db.Column(db.String(255), nullable=False)
+    from_name = db.Column(db.String(120), nullable=True)
+    smtp_host = db.Column(db.String(255), nullable=True)
+    smtp_port = db.Column(db.Integer, nullable=True)
+    smtp_security = db.Column(db.String(10), nullable=True)  # "starttls" | "ssl" | "none"
+    smtp_username = db.Column(db.String(255), nullable=True)
+    smtp_password_encrypted = db.Column(db.Text, nullable=True)
+    # Graph: usa o aplicativo de Configurações > SharePoint ou um próprio.
+    graph_use_sharepoint_app = db.Column(db.Boolean, nullable=False, default=True)
+    graph_tenant_id = db.Column(db.String(64), nullable=True)
+    graph_client_id = db.Column(db.String(64), nullable=True)
+    graph_client_secret_encrypted = db.Column(db.Text, nullable=True)
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    last_test_at = db.Column(db.DateTime, nullable=True)
+    last_test_ok = db.Column(db.Boolean, nullable=True)
+    last_test_error = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def provider_label(self) -> str:
+        return self.PROVIDER_LABELS.get(self.provider, self.provider)
+
+    @property
+    def display(self) -> str:
+        return f"{self.name} <{self.from_address}>"
+
+
+class ScheduleMixin:
+    """Agendamento de um envio periódico (horário de Brasília), conferido a cada poucos
+    minutos pela tarefa "ATLAS - E-mails" (atlas/notifications.py::due_occurrence)."""
+
+    FREQ_DAILY = "diaria"
+    FREQ_WEEKLY = "semanal"
+    FREQ_MONTHLY = "mensal"
+    FREQ_LABELS = {FREQ_DAILY: "Diária", FREQ_WEEKLY: "Semanal", FREQ_MONTHLY: "Mensal"}
+
+    frequency = db.Column(db.String(10), nullable=False, default=FREQ_WEEKLY)
+    # Diária: dias da semana em que envia ("0,1,2,3,4" = segunda a sexta; 0 = segunda).
+    weekdays = db.Column(db.String(20), nullable=False, default="0,1,2,3,4")
+    week_day = db.Column(db.Integer, nullable=False, default=0)  # semanal: 0 = segunda ... 6 = domingo
+    month_day = db.Column(db.Integer, nullable=False, default=1)  # mensal: 1-31 (último dia se o mês for menor)
+    send_time = db.Column(db.String(5), nullable=False, default="08:00")  # HH:MM, Brasília
+    last_run_at = db.Column(db.DateTime, nullable=True)  # UTC: última execução agendada
+
+    @property
+    def weekday_list(self) -> list[int]:
+        return [int(v) for v in (self.weekdays or "").split(",") if v.strip().isdigit()]
+
+
+class InconformityReportConfig(ScheduleMixin, db.Model):
+    """Relatório de inconformidades por filial/obra — configuração geral. Linha única (id=1)."""
+
+    __tablename__ = "inconformity_report_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)  # chave geral
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    skip_empty = db.Column(db.Boolean, nullable=False, default=True)  # filial sem inconformidade: não envia
+    # Carência: a máquina só entra no relatório (e nas contagens) depois de N dias da data em que
+    # o item foi incluído na EMC (dataInicio). 0 = desde o primeiro dia (atlas/inconformidades.py).
+    grace_days = db.Column(db.Integer, nullable=False, default=0)
+    # Modelo do e-mail (editável); vazio = modelo padrão (atlas/notifications.py).
+    subject_template = db.Column(db.String(500), nullable=True)
+    body_template = db.Column(db.Text, nullable=True)
+    template_updated_at = db.Column(db.DateTime, nullable=True)
+    template_updated_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
+
+
+class InconformityReportBranch(db.Model):
+    """Destinatários e módulos do relatório de inconformidades de uma filial/obra
+    (filiais = as do de-para Filiais x contrato da EMC)."""
+
+    __tablename__ = "inconformity_report_branches"
+
+    id = db.Column(db.Integer, primary_key=True)
+    filial = db.Column(db.String(120), unique=True, nullable=False)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    # Sem uso desde o cadastro único (BranchContact): só a origem da cópia inicial para lá.
+    recipients = db.Column(db.Text, nullable=True)
+    modules = db.Column(db.String(200), nullable=False, default="")  # ids separados por "," (atlas/inconformidades.py)
+    last_sent_at = db.Column(db.DateTime, nullable=True)
+    last_status = db.Column(db.String(10), nullable=True)  # "ok" | "erro" | "vazio"
+    last_error = db.Column(db.Text, nullable=True)
+
+    @property
+    def module_list(self) -> list[str]:
+        return [m for m in (self.modules or "").split(",") if m]
+
+
+class ApprovalNotificationConfig(ScheduleMixin, db.Model):
+    """E-mails das solicitações de desbloqueio aguardando aprovação do termo. Linha única (id=1).
+
+    - notify_on_new: e-mail a cada nova solicitação desbloqueada pelo formulário;
+    - report_enabled: relatório periódico com todas as que ainda aguardam aprovação.
+    """
+
+    __tablename__ = "approval_notification_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    notify_on_new = db.Column(db.Boolean, nullable=False, default=False)
+    # Só avisa das solicitações desbloqueadas depois de ligar o aviso (não manda as antigas).
+    notify_since = db.Column(db.DateTime, nullable=True)
+    report_enabled = db.Column(db.Boolean, nullable=False, default=False)
+    report_skip_empty = db.Column(db.Boolean, nullable=False, default=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
+
+
+class ApprovalNotificationRecipient(db.Model):
+    """Quem recebe os e-mails de aprovações pendentes."""
+
+    __tablename__ = "approval_notification_recipients"
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class SoftwareProduct(db.Model):
+    """Catálogo dos softwares contratados (Softwares > Contratados > Catálogo).
+
+    Identificação estável de cada software: `sigla` (ex.: "AEC", "ZWCAD" — vinha do ZZY_GRUPO)
+    é única e forma o código das licenças ("AEC-0021"); `nome` também é único (sem diferenciar
+    maiúsculas). As licenças guardam uma cópia do nome/sigla (descricao/grupo) para a lista e
+    os filtros — renomear aqui atualiza todas (atlas/licencas.py::save_product).
+    """
+
+    __tablename__ = "software_products"
+
+    id = db.Column(db.Integer, primary_key=True)
+    sigla = db.Column(db.String(20), unique=True, nullable=False)
+    nome = db.Column(db.String(255), unique=True, nullable=False)
+    fabricante = db.Column(db.String(120), nullable=True)
+    # Padrão sugerido ao cadastrar/renovar licenças deste software.
+    perpetua_padrao = db.Column(db.Boolean, nullable=True)
+    # Avisar por e-mail quando licenças deste software estiverem vencendo (sede e obras).
+    notify_expiry = db.Column(db.Boolean, nullable=False, default=False)
+    observacao = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+
+class SoftwareSupplier(db.Model):
+    """Fornecedores das licenças. Identificação pelo CNPJ (só dígitos, único) quando conhecido —
+    é o que vem nas notas fiscais; `nome` único sem diferenciar maiúsculas."""
+
+    __tablename__ = "software_suppliers"
+
+    id = db.Column(db.Integer, primary_key=True)
+    nome = db.Column(db.String(255), unique=True, nullable=False)
+    cnpj = db.Column(db.String(14), unique=True, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def cnpj_fmt(self) -> str:
+        c = self.cnpj or ""
+        return f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}" if len(c) == 14 else c
+
+
+class SoftwareLicense(db.Model):
+    """Licença de software contratada (Softwares > Contratados — atlas/licencas.py).
+
+    Desde nov/2026 gerida só pelo ATLAS: a VIEW_BI_TI_SOFT do Protheus (tabela ZZY) é copiada
+    uma única vez e padronizada (atlas/licencas_migracao.py). Origem "protheus" só existe em
+    bancos que tinham a sincronização antiga e ainda não fizeram essa cópia; depois dela tudo
+    é "atlas".
+
+    Identificação: `codigo` = "<SIGLA>-<NNNN>" (gerado pelo ATLAS a partir da sigla do
+    software, único — cada licença tem o seu, inclusive as que tinham código repetido na view).
+    `codigo_legado` não é mais usado (coluna antiga, mantida vazia).
+    Vencimento: `perpetua` True = sem vencimento; False = com `data_fim`; None = não definido
+    (pendência de cadastro). Valor em centavos (`valor_centavos`) do período vigente — o
+    histórico de compras/renovações fica em `software_license_renewals`.
+
+    A chave de ativação fica cifrada em repouso e só é enviada ao navegador quando alguém com
+    a permissão "Licenças de software" pede para vê-la (registrado em `license_log`).
+    """
+
+    __tablename__ = "software_licenses"
+    __table_args__ = (db.UniqueConstraint("origin", "codigo", name="uq_software_licenses_origin_codigo"),)
+
+    ORIGIN_PROTHEUS = "protheus"
+    ORIGIN_ATLAS = "atlas"
+    ORIGIN_LABELS = {ORIGIN_PROTHEUS: "Protheus", ORIGIN_ATLAS: "ATLAS"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    origin = db.Column(db.String(10), nullable=False, index=True)
+    product_id = db.Column(db.Integer, db.ForeignKey("software_products.id"), nullable=True, index=True)
+    supplier_id = db.Column(db.Integer, db.ForeignKey("software_suppliers.id"), nullable=True, index=True)
+    grupo = db.Column(db.String(50), nullable=True, index=True)  # sigla do software (cópia)
+    codigo = db.Column(db.String(50), nullable=False)  # "<SIGLA>-<NNNN>"
+    codigo_legado = db.Column(db.String(50), nullable=True, index=True)  # sem uso (antigo ZZY_CODIGO)
+    descricao = db.Column(db.String(255), nullable=True, index=True)  # nome do software (cópia)
+    license_key_encrypted = db.Column(db.Text, nullable=True)  # ZZY_LICENC, cifrada
+    locado = db.Column(db.Boolean, nullable=True)  # ZZY_LOCADO (S/N): licença alugada/assinatura
+    perpetua = db.Column(db.Boolean, nullable=True)
+    valor_centavos = db.Column(db.Integer, nullable=True)  # valor pago no período vigente
+    nota_fiscal = db.Column(db.String(50), nullable=True)  # ZZY_NF (sem zeros à esquerda)
+    fornecedor = db.Column(db.String(255), nullable=True)  # nome do fornecedor (cópia)
+    data_nf = db.Column(db.Date, nullable=True)  # ZZY_DTNF
+    data_fim = db.Column(db.Date, nullable=True, index=True)  # ZZY_DTFIM: vencimento
+    filial_compra = db.Column(db.String(50), nullable=True)  # ZZY_FILCOM
+    status = db.Column(db.String(50), nullable=True)  # ZZY_STATUS
+    # IDENT do Protheus (só referência histórica) e o colaborador que usa a licença hoje.
+    ident = db.Column(db.String(500), nullable=True)
+    centro_custo = db.Column(db.String(50), nullable=True)
+    matricula = db.Column(db.String(20), nullable=True, index=True)
+    colaborador = db.Column(db.String(255), nullable=True)
+    observacao = db.Column(db.Text, nullable=True)
+    last_synced_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    product = db.relationship("SoftwareProduct")
+    supplier = db.relationship("SoftwareSupplier")
+
+    @property
+    def has_key(self) -> bool:
+        return bool(self.license_key_encrypted)
+
+    @property
+    def editable(self) -> bool:
+        return self.origin == self.ORIGIN_ATLAS
+
+    @property
+    def valor(self) -> float | None:
+        return None if self.valor_centavos is None else self.valor_centavos / 100
+
+
+class LicenseRenewal(db.Model):
+    """Período contratado de uma licença (compra inicial e cada renovação): nota fiscal, valor,
+    fornecedor e vigência. O período mais recente é o que está copiado na própria licença."""
+
+    __tablename__ = "software_license_renewals"
+
+    SOURCE_MIGRATION = "migracao"  # cópia da view do Protheus
+    SOURCE_MANUAL = "manual"
+    SOURCE_IMPORT = "planilha"  # importação de planilha (atualização em massa)
+    SOURCE_EMAIL = "email"  # leitura automática de nota fiscal (próxima etapa)
+    SOURCE_LABELS = {SOURCE_MIGRATION: "Cópia do Protheus", SOURCE_MANUAL: "Manual", SOURCE_IMPORT: "Planilha",
+                     SOURCE_EMAIL: "Nota fiscal (e-mail)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    license_id = db.Column(db.Integer, db.ForeignKey("software_licenses.id"), nullable=False, index=True)
+    supplier_id = db.Column(db.Integer, db.ForeignKey("software_suppliers.id"), nullable=True)
+    nota_fiscal = db.Column(db.String(50), nullable=True)
+    data_nf = db.Column(db.Date, nullable=True)
+    valor_centavos = db.Column(db.Integer, nullable=True)
+    perpetua = db.Column(db.Boolean, nullable=True)
+    data_fim = db.Column(db.Date, nullable=True)
+    data_fim_anterior = db.Column(db.Date, nullable=True)
+    source = db.Column(db.String(20), nullable=False, default=SOURCE_MANUAL)
+    observacao = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+    supplier = db.relationship("SoftwareSupplier")
+
+    @property
+    def valor(self) -> float | None:
+        return None if self.valor_centavos is None else self.valor_centavos / 100
+
+
+class LicenseAssignment(db.Model):
+    """Quem usou a licença e quando (troca de colaborador). `ended_on` vazio = uso atual."""
+
+    __tablename__ = "software_license_assignments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    license_id = db.Column(db.Integer, db.ForeignKey("software_licenses.id"), nullable=False, index=True)
+    matricula = db.Column(db.String(20), nullable=True)
+    colaborador = db.Column(db.String(255), nullable=True)
+    centro_custo = db.Column(db.String(50), nullable=True)
+    started_on = db.Column(db.Date, nullable=True)
+    ended_on = db.Column(db.Date, nullable=True)
+    source = db.Column(db.String(20), nullable=False, default="manual")  # "migracao" | "manual" | "planilha"
+    observacao = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class LicenseConfig(db.Model):
+    """Estado do módulo Contratados (linha única): quando a cópia única da view do Protheus
+    foi feita, por quem e o resumo da padronização."""
+
+    __tablename__ = "license_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    migrated_at = db.Column(db.DateTime, nullable=True)
+    migrated_by = db.Column(db.String(80), nullable=True)
+    migration_summary = db.Column(db.Text, nullable=True)
+
+
+class LicenseLog(db.Model):
+    """Registro do módulo Contratados (tela Registro > Licenças): quem viu chaves de ativação
+    e quem cadastrou, alterou, excluiu ou importou licenças no ATLAS. Grava código e software
+    como texto (a licença pode deixar de existir)."""
+
+    __tablename__ = "license_log"
+
+    ACTION_VIEW_KEY = "ver_chave"
+    ACTION_CREATE = "cadastro"
+    ACTION_UPDATE = "alteracao"
+    ACTION_DELETE = "exclusao"
+    ACTION_IMPORT = "importacao"
+    ACTION_RENEW = "renovacao"
+    ACTION_ASSIGN = "troca_colaborador"
+    ACTION_MIGRATE = "migracao"
+    ACTION_CATALOG = "catalogo"
+    ACTION_LABELS = {
+        ACTION_VIEW_KEY: "Visualizou a chave",
+        ACTION_CREATE: "Cadastrou",
+        ACTION_UPDATE: "Alterou",
+        ACTION_DELETE: "Excluiu",
+        ACTION_IMPORT: "Importou planilha",
+        ACTION_RENEW: "Renovou",
+        ACTION_ASSIGN: "Trocou o colaborador",
+        ACTION_MIGRATE: "Copiou da view do Protheus",
+        ACTION_CATALOG: "Alterou o catálogo",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    action = db.Column(db.String(20), nullable=False)
+    license_id = db.Column(db.Integer, nullable=True)
+    origin = db.Column(db.String(10), nullable=True)
+    codigo = db.Column(db.String(50), nullable=True)
+    descricao = db.Column(db.String(255), nullable=True)
+    detail = db.Column(db.Text, nullable=True)
+    performed_by = db.Column(db.String(80), nullable=False)
+
+
+class LicenseNotificationConfig(ScheduleMixin, db.Model):
+    """Aviso por e-mail de licenças vencendo (Configurações > Notificações). Linha única (id=1).
+
+    Conferido uma vez por dia no horário `send_time` (o ScheduleMixin é usado como diário,
+    todos os dias). `days` = antecedências marcadas ("30,15,10,5"): cada licença recebe um
+    aviso por antecedência (ver LicenseAlertSent).
+    """
+
+    __tablename__ = "license_notification_config"
+
+    DAY_OPTIONS = (30, 15, 10, 5)
+
+    id = db.Column(db.Integer, primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    days = db.Column(db.String(30), nullable=False, default="30,15,5")
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
+
+    @property
+    def day_list(self) -> list[int]:
+        values = {int(v) for v in (self.days or "").split(",") if v.strip().isdigit()}
+        return sorted((d for d in values if d in self.DAY_OPTIONS), reverse=True)
+
+
+class LicenseNotificationRecipient(db.Model):
+    """Quem recebe os avisos de licenças vencendo."""
+
+    __tablename__ = "license_notification_recipients"
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class LicenseAlertSent(db.Model):
+    """Aviso de vencimento já enviado: uma linha por licença x data de vencimento x
+    antecedência (30/15/10/5). Renovou (outra data de vencimento) = avisos novos."""
+
+    __tablename__ = "license_alerts_sent"
+    __table_args__ = (
+        db.UniqueConstraint("license_id", "data_fim", "days", name="uq_license_alerts_sent"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    license_id = db.Column(db.Integer, nullable=False, index=True)
+    data_fim = db.Column(db.Date, nullable=False)
+    days = db.Column(db.Integer, nullable=False)
+    sent_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class EmailLog(db.Model):
+    """Todo e-mail enviado (ou que falhou) pelo ATLAS — "Últimos envios" em Notificações."""
+
+    __tablename__ = "email_log"
+
+    KIND_INCONFORMIDADES = "inconformidades"
+    KIND_APROVACAO_NOVA = "aprovacao_nova"
+    KIND_APROVACOES_RELATORIO = "aprovacoes_relatorio"
+    KIND_TESTE = "teste"
+    KIND_COLABORADORES = "colaboradores"
+    KIND_LICENCAS = "licencas"
+    KIND_LABELS = {
+        KIND_INCONFORMIDADES: "Inconformidades",
+        KIND_APROVACAO_NOVA: "Nova aprovação pendente",
+        KIND_APROVACOES_RELATORIO: "Relatório de aprovações pendentes",
+        KIND_TESTE: "Teste da conta",
+        KIND_COLABORADORES: "Novos colaboradores",
+        KIND_LICENCAS: "Licenças vencendo",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    kind = db.Column(db.String(30), nullable=False)
+    filial = db.Column(db.String(120), nullable=True)
+    account = db.Column(db.String(255), nullable=True)  # remetente (texto: a conta pode ser excluída)
+    recipients = db.Column(db.Text, nullable=True)
+    subject = db.Column(db.String(500), nullable=True)
+    status = db.Column(db.String(10), nullable=False)  # "ok" | "erro"
+    error = db.Column(db.Text, nullable=True)
+    triggered_by = db.Column(db.String(80), nullable=False)  # login de quem enviou ou "agendado"
+
+    @property
+    def kind_label(self) -> str:
+        return self.KIND_LABELS.get(self.kind, self.kind)
+
+
+class SourceSchedule(ScheduleMixin, db.Model):
+    """Atualização automática de uma fonte de dados (Configurações > Conexões): uma linha por
+    fonte ("absolute", "softwares", "emc", "protheus", "sharepoint"). Regras em
+    atlas/agendamento.py; quem executa são as tarefas agendadas com `--agendado`."""
+
+    __tablename__ = "source_schedules"
+
+    FREQ_INTERVAL = "intervalo"
+    FREQ_LABELS = {FREQ_INTERVAL: "A cada intervalo", **ScheduleMixin.FREQ_LABELS}
+
+    id = db.Column(db.Integer, primary_key=True)
+    source = db.Column(db.String(20), unique=True, nullable=False)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    interval_minutes = db.Column(db.Integer, nullable=False, default=60)  # modo "a cada intervalo"
+    # "Executar agora": a tarefa roda na próxima verificação, mesmo fora do horário/desligada.
+    run_requested_at = db.Column(db.DateTime, nullable=True)
+    run_requested_by = db.Column(db.String(80), nullable=True)
+    last_status = db.Column(db.String(10), nullable=True)  # "ok" | "erro" (última execução agendada)
+    last_message = db.Column(db.Text, nullable=True)
+    last_finished_at = db.Column(db.DateTime, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+
+# ---------------------------------------------------------------------------------------
+# Microsoft > Movimentações de Licenças (licenças do Microsoft 365 + Widget de Licenças)
+# Regras em atlas/m365.py; tela em blueprints/m365.py; API do widget em blueprints/m365_api.py.
+# ---------------------------------------------------------------------------------------
+
+
+class M365Config(db.Model):
+    """Acesso ao Microsoft 365 (Graph /subscribedSkus) e padrões do Widget de Licenças —
+    Configurações > Microsoft. Linha única (id=1).
+
+    Login de aplicativo do Entra ID (client credentials) com a permissão de aplicativo
+    Organization.Read.All: o mesmo aplicativo de Conexões > SharePoint ou um próprio (segredo
+    cifrado). Os widgets nunca falam com a Microsoft — leem do ATLAS (atlas/m365.py::ensure_fresh).
+    """
+
+    __tablename__ = "m365_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    use_sharepoint_app = db.Column(db.Boolean, nullable=False, default=False)
+    tenant_id = db.Column(db.String(64), nullable=True)
+    client_id = db.Column(db.String(64), nullable=True)
+    client_secret_encrypted = db.Column(db.Text, nullable=True)
+    secret_expires_at = db.Column(db.Date, nullable=True)
+    # Padrões do widget (cada analista ainda pode trocar a periodicidade no próprio widget).
+    widget_title = db.Column(db.String(120), nullable=False, default="Quantidade de Licenças em Uso")
+    widget_interval_minutes = db.Column(db.Integer, nullable=False, default=1)
+    alert_default = db.Column(db.Integer, nullable=False, default=0)
+    show_unmapped_negative = db.Column(db.Boolean, nullable=False, default=True)
+    # Microsoft > Faturamento: dias que os snapshots diários ficam guardados (1 a 180).
+    snapshot_retention_days = db.Column(db.Integer, nullable=False, default=90)
+    last_checked_at = db.Column(db.DateTime, nullable=True)  # UTC: última leitura (com ou sem erro)
+    last_success_at = db.Column(db.DateTime, nullable=True)  # UTC: última leitura bem-sucedida
+    last_error = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.updated_at)
+
+
+class M365Sku(db.Model):
+    """Uma licença (SKU) do tenant: quantidade atual e como aparece no widget/módulo."""
+
+    __tablename__ = "m365_skus"
+
+    SHOW_ALWAYS = "sempre"
+    SHOW_NEGATIVE = "negativo"
+    SHOW_NEVER = "nunca"
+    SHOW_LABELS = {SHOW_ALWAYS: "Sempre", SHOW_NEGATIVE: "Só com saldo negativo", SHOW_NEVER: "Nunca"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    sku = db.Column(db.String(120), unique=True, nullable=False)  # skuPartNumber do Graph
+    display_name = db.Column(db.String(120), nullable=False, default="")
+    show = db.Column(db.String(10), nullable=False, default=SHOW_NEGATIVE)
+    alert = db.Column(db.Integer, nullable=True)  # destaca quando Disp. <= alert (None = padrão)
+    total = db.Column(db.Integer, nullable=True)  # prepaidUnits.enabled (None = nunca lida)
+    consumed = db.Column(db.Integer, nullable=True)
+    last_seen_at = db.Column(db.DateTime, nullable=True)  # UTC: última vez que veio do Graph
+
+    @property
+    def name(self) -> str:
+        return self.display_name or self.sku
+
+    @property
+    def available(self) -> int | None:
+        return None if self.total is None else self.total - (self.consumed or 0)
+
+
+class M365SkuHistory(db.Model):
+    """Quantidades de uma licença ao longo do tempo: uma linha a cada mudança (contratadas ou
+    em uso) — linha do tempo e variações mês a mês do módulo."""
+
+    __tablename__ = "m365_sku_history"
+
+    id = db.Column(db.Integer, primary_key=True)
+    sku = db.Column(db.String(120), nullable=False, index=True)
+    total = db.Column(db.Integer, nullable=False)
+    consumed = db.Column(db.Integer, nullable=False)
+    captured_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    # None = leitura do Graph. "importado" = registro anterior à coleta (m365.import_history):
+    # só a quantidade contratada vale, `consumed` fica 0 e é ignorado.
+    origin = db.Column(db.String(20))
+    changed_by = db.Column(db.String(120))  # nome de quem fez a alteração (só nos importados)
+
+    ORIGIN_IMPORTED = "importado"
+
+
+class M365Participant(db.Model):
+    """Papel de um usuário do ATLAS no Widget de Licenças (Configurações > Microsoft).
+    Só quem tem algum papel entra no widget."""
+
+    __tablename__ = "m365_participants"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), unique=True, nullable=False)
+    is_requester = db.Column(db.Boolean, nullable=False, default=False)  # pede licenças
+    is_provisioner = db.Column(db.Boolean, nullable=False, default=False)  # provisiona/atende
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    user = db.relationship("User")
+
+
+class M365ApiToken(db.Model):
+    """Sessão de um widget (login com usuário e senha do ATLAS). Só o hash do token fica no banco."""
+
+    __tablename__ = "m365_api_tokens"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    machine = db.Column(db.String(120), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    last_used_at = db.Column(db.DateTime, nullable=True)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+    revoked_by = db.Column(db.String(80), nullable=True)
+
+    user = db.relationship("User")
+
+
+class M365LicenseRequest(db.Model):
+    """Solicitação de licenças feita pelo widget (solicitante -> responsável pelo provisionamento)."""
+
+    __tablename__ = "m365_license_requests"
+
+    STATUS_PENDING = "pendente"
+    STATUS_DONE = "atendida"
+    STATUS_CANCELLED = "cancelada"
+    # Excluída: some das listas e indicadores, mas o registro fica (auditoria; filtro "Excluída"
+    # do histórico, visível a administradores).
+    STATUS_DELETED = "excluida"
+    STATUS_LABELS = {STATUS_PENDING: "Pendente", STATUS_DONE: "Atendida", STATUS_CANCELLED: "Cancelada",
+                     STATUS_DELETED: "Excluída"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    sku = db.Column(db.String(120), nullable=False, index=True)
+    sku_name = db.Column(db.String(120), nullable=False)  # nome exibido no momento do pedido
+    quantity = db.Column(db.Integer, nullable=False)
+    reason = db.Column(db.Text, nullable=True)  # para quem / por quê
+    status = db.Column(db.String(10), nullable=False, default=STATUS_PENDING, index=True)
+    requested_by = db.Column(db.String(80), nullable=False)
+    requested_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    last_notified_at = db.Column(db.DateTime, nullable=True)  # criação ou último "Reenviar"
+    notify_count = db.Column(db.Integer, nullable=False, default=1)
+    # Total contratado da licença quando o pedido foi feito e quando foi atendido (conferência).
+    total_at_request = db.Column(db.Integer, nullable=True)
+    total_at_done = db.Column(db.Integer, nullable=True)
+    done_by = db.Column(db.String(80), nullable=True)
+    done_at = db.Column(db.DateTime, nullable=True)
+    done_note = db.Column(db.Text, nullable=True)
+    # Solicitante viu o "Atendida" no widget (some da lista dele).
+    acknowledged_at = db.Column(db.DateTime, nullable=True)
+    cancelled_by = db.Column(db.String(80), nullable=True)
+    cancelled_at = db.Column(db.DateTime, nullable=True)
+    deleted_by = db.Column(db.String(80), nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+
+class M365RequestEvent(db.Model):
+    """Histórico das solicitações (criada, reenviada, atendida, cancelada). Os widgets
+    acompanham pelo id: o que é novo desde a última consulta vira notificação."""
+
+    __tablename__ = "m365_request_events"
+
+    CREATED = "criada"
+    RESENT = "reenviada"
+    DONE = "atendida"
+    CANCELLED = "cancelada"
+    DELETED = "excluida"
+    LABELS = {CREATED: "Solicitada", RESENT: "Notificação reenviada", DONE: "Atendida", CANCELLED: "Cancelada",
+              DELETED: "Excluída"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    request_id = db.Column(db.Integer, db.ForeignKey("m365_license_requests.id"), nullable=False, index=True)
+    kind = db.Column(db.String(12), nullable=False)
+    performed_by = db.Column(db.String(80), nullable=False)
+    note = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    request = db.relationship("M365LicenseRequest")
+
+
+# ---------------------------------------------------------------------------------------
+# Microsoft > Faturamento (rateio da fatura da Lattine entre obras/filiais e sede)
+# Regras em atlas/faturamento.py; tela em blueprints/faturamento.py.
+# ---------------------------------------------------------------------------------------
+
+
+class M365Snapshot(db.Model):
+    """Foto do ambiente Microsoft num dia: contas e licenças atribuídas, quantidades de cada
+    licença, armazenamento de cada site do SharePoint e a view de colaboradores do Protheus.
+    O faturamento de uma competência é calculado sobre o snapshot escolhido."""
+
+    __tablename__ = "m365_snapshots"
+
+    SOURCE_GRAPH = "graph"
+    SOURCE_FILES = "arquivos"
+    # Snapshot diário da tarefa "ATLAS - Snapshot Microsoft": é o único apagado pela retenção
+    # (M365Config.snapshot_retention_days); os tirados ou importados na tela ficam até alguém excluir.
+    SOURCE_SCHEDULED = "agendado"
+    SOURCE_LABELS = {SOURCE_GRAPH: "Microsoft Graph", SOURCE_FILES: "Arquivos importados",
+                     SOURCE_SCHEDULED: "Diário (agendado)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    taken_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
+    taken_by = db.Column(db.String(80), nullable=False)
+    source = db.Column(db.String(10), nullable=False, default=SOURCE_GRAPH)
+    collected_on = db.Column(db.Date, nullable=True)  # dia dos dados de contas e licenças
+    storage_report_date = db.Column(db.Date, nullable=True)  # Report Refresh Date do Graph
+    protheus_source = db.Column(db.String(255), nullable=True)  # "view" ou nome do arquivo
+    note = db.Column(db.String(255), nullable=True)
+    accounts_count = db.Column(db.Integer, nullable=False, default=0)
+    assignments_count = db.Column(db.Integer, nullable=False, default=0)
+    sites_count = db.Column(db.Integer, nullable=False, default=0)
+    employees_count = db.Column(db.Integer, nullable=False, default=0)
+
+    @property
+    def label(self) -> str:
+        day = self.collected_on.strftime("%d/%m/%Y") if self.collected_on else "?"
+        return f"Snapshot nº {self.id} — {day}"
+
+
+class M365SnapshotSku(db.Model):
+    """Quantidade de cada licença do tenant no snapshot (/subscribedSkus)."""
+
+    __tablename__ = "m365_snapshot_skus"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=False, index=True)
+    sku = db.Column(db.String(120), nullable=False)
+    total = db.Column(db.Integer, nullable=False, default=0)  # prepaidUnits.enabled
+    consumed = db.Column(db.Integer, nullable=False, default=0)  # consumedUnits
+
+
+class M365SnapshotLicense(db.Model):
+    """Uma licença atribuída a uma conta no snapshot (conta × licença)."""
+
+    __tablename__ = "m365_snapshot_licenses"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=False, index=True)
+    user_id = db.Column(db.String(64), nullable=False)
+    display_name = db.Column(db.String(255), nullable=True)
+    mail = db.Column(db.String(255), nullable=True)
+    upn = db.Column(db.String(255), nullable=True)
+    enabled = db.Column(db.Boolean, nullable=True)
+    user_type = db.Column(db.String(20), nullable=True)
+    sku = db.Column(db.String(120), nullable=False)
+
+
+class M365SnapshotSite(db.Model):
+    """Armazenamento de um site do SharePoint no snapshot (getSharePointSiteUsageDetail)."""
+
+    __tablename__ = "m365_snapshot_sites"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=False, index=True)
+    site_id = db.Column(db.String(64), nullable=True)
+    url = db.Column(db.String(500), nullable=True)
+    name = db.Column(db.String(255), nullable=True)
+    storage_bytes = db.Column(db.BigInteger, nullable=False, default=0)
+    is_deleted = db.Column(db.Boolean, nullable=False, default=False)
+    template = db.Column(db.String(60), nullable=True)
+
+
+class M365SnapshotEmployee(db.Model):
+    """Registro da view de colaboradores do Protheus no snapshot (só as colunas do rateio;
+    CPF, função e setor não são guardados)."""
+
+    __tablename__ = "m365_snapshot_employees"
+
+    id = db.Column(db.Integer, primary_key=True)
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=False, index=True)
+    filial = db.Column(db.String(10), nullable=True)
+    matricula = db.Column(db.String(20), nullable=True)
+    nome = db.Column(db.String(120), nullable=True)
+    admissao = db.Column(db.Date, nullable=True)
+    demissao = db.Column(db.Date, nullable=True)
+    centro_custo = db.Column(db.String(30), nullable=True)
+    situacao = db.Column(db.String(30), nullable=True)
+    email = db.Column(db.String(255), nullable=True)
+
+
+class M365FixedAccount(db.Model):
+    """E-mail com centro de custo fixo no Faturamento Microsoft (Configurações > Licenças M365):
+    vale antes de qualquer outra regra (contas sem colaborador ativo no Protheus, por exemplo)."""
+
+    __tablename__ = "m365_fixed_accounts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(255), nullable=False, unique=True)  # minúsculo
+    cost_center = db.Column(db.String(10), nullable=False)  # M.002
+    note = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class LattineSkuMap(db.Model):
+    """De-para do nome da licença no pedido da Lattine para a licença do Graph (skuPartNumber),
+    o tipo de cobrança e o grupo (licenças do mesmo grupo dividem o valor entre todas as contas)."""
+
+    __tablename__ = "lattine_sku_map"
+
+    TIPO_USUARIO = "USUARIO"
+    TIPO_ARMAZENAMENTO = "ARMAZENAMENTO"
+    TIPO_CONSUMO = "CONSUMO"
+    TIPO_LABELS = {TIPO_USUARIO: "Por conta", TIPO_ARMAZENAMENTO: "Armazenamento (obras)",
+                   TIPO_CONSUMO: "Consumo (fora da NF)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    order_name = db.Column(db.String(200), unique=True, nullable=False)  # nome no pedido, maiúsculo
+    sku = db.Column(db.String(120), nullable=False, default="")
+    tipo = db.Column(db.String(15), nullable=False, default=TIPO_USUARIO)
+    grupo = db.Column(db.String(120), nullable=True)  # vazio = a própria licença
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def group_key(self) -> str:
+        return self.grupo or self.sku
+
+
+class LattineBilling(db.Model):
+    """Faturamento de uma competência: pedido da Lattine importado + snapshot usado no rateio."""
+
+    __tablename__ = "lattine_billings"
+
+    STATUS_OPEN = "aberto"
+    STATUS_CLOSED = "fechado"
+    STATUS_LABELS = {STATUS_OPEN: "Em conferência", STATUS_CLOSED: "Fechado"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    competencia = db.Column(db.String(7), unique=True, nullable=False)  # AAAA-MM
+    snapshot_id = db.Column(db.Integer, db.ForeignKey("m365_snapshots.id"), nullable=True)
+    file_name = db.Column(db.String(255), nullable=True)
+    imported_at = db.Column(db.DateTime, nullable=True)
+    imported_by = db.Column(db.String(80), nullable=True)
+    nf_numero = db.Column(db.String(30), nullable=True)
+    nf_valor = db.Column(db.Numeric(12, 2), nullable=True)
+    nf_vencimento = db.Column(db.Date, nullable=True)
+    status = db.Column(db.String(10), nullable=False, default=STATUS_OPEN)
+    closed_at = db.Column(db.DateTime, nullable=True)
+    closed_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    snapshot = db.relationship("M365Snapshot")
+    items = db.relationship("LattineBillingItem", order_by="LattineBillingItem.linha",
+                            cascade="all, delete-orphan", back_populates="billing")
+    merges = db.relationship("LattineCostMerge", order_by="LattineCostMerge.origem", cascade="all, delete-orphan")
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def is_closed(self) -> bool:
+        return self.status == self.STATUS_CLOSED
+
+
+class LattineCostMerge(db.Model):
+    """Aglomeração de custos de uma competência: a filial destino absorve o custo da filial origem."""
+
+    __tablename__ = "lattine_cost_merges"
+    __table_args__ = (db.UniqueConstraint("billing_id", "origem"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("lattine_billings.id"), nullable=False, index=True)
+    origem = db.Column(db.String(10), nullable=False)  # M.430
+    destino = db.Column(db.String(10), nullable=False)  # M.002
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class LattineBillingItem(db.Model):
+    """Linha do pedido da Lattine: seção (ANUAL, MENSAL, ADICOES, CONSUMO), licença, quantidade e valor."""
+
+    __tablename__ = "lattine_billing_items"
+
+    SECAO_LABELS = {"ANUAL": "Anual (parcela)", "MENSAL": "Mensal", "ADICOES": "Adições no período",
+                    "CONSUMO": "Consumo Azure"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("lattine_billings.id"), nullable=False, index=True)
+    linha = db.Column(db.Integer, nullable=False)  # linha na planilha da Lattine
+    secao = db.Column(db.String(10), nullable=False)
+    nome = db.Column(db.String(200), nullable=False)
+    contrato = db.Column(db.String(60), nullable=True)
+    quantidade = db.Column(db.Numeric(12, 2), nullable=True)
+    preco = db.Column(db.Numeric(14, 4), nullable=True)
+    valor = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+
+    billing = db.relationship("LattineBilling", back_populates="items")
+
+
+# ---------------------------------------------------------------------------------------
+# Telefonia > Faturamento (rateio da conta das operadoras entre obras/filiais e sede)
+# Regras em atlas/telefonia.py; tela em blueprints/telefonia.py.
+# ---------------------------------------------------------------------------------------
+
+
+class TelecomConfig(db.Model):
+    """Regras gerais do rateio de telefonia (linha única, id=1), editáveis na tela do módulo."""
+
+    __tablename__ = "telecom_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    # Centros de custo somados à sede no rateio (como "Sede - TI" da planilha: M.002 + M.017...).
+    sede_group = db.Column(db.String(255), nullable=False, default="M.017, M.018, M.019")
+    # Centros de custo que não recebem a parte dos custos gerais (aparelhos, multas, ajuste).
+    no_general_share = db.Column(db.String(255), nullable=False, default="M.002, M.902")
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+
+class TelecomReportException(db.Model):
+    """Linhas fora da lista "Linhas de colaboradores demitidos" do relatório de inconformidades
+    (Configurações > Notificações > Telefonia): ex.: linha que a sede mantém com o desligado de propósito."""
+
+    __tablename__ = "telecom_report_exceptions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    line = db.Column(db.String(20), unique=True, nullable=False)  # só dígitos, DDD + número
+    note = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
+class TelecomBilling(db.Model):
+    """Faturamento de uma conta de operadora numa competência: lançamentos importados da
+    operadora, situação das linhas no Protheus no período do rateio e os valores unitários."""
+
+    __tablename__ = "telecom_billings"
+    __table_args__ = (db.UniqueConstraint("operator", "account", "competencia", name="uq_telecom_billing"),)
+
+    OPERATORS = {"vivo": "Vivo", "claro": "Claro"}
+    STATUS_OPEN = "aberto"
+    STATUS_CLOSED = "fechado"
+    STATUS_LABELS = {STATUS_OPEN: "Em conferência", STATUS_CLOSED: "Fechado"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    operator = db.Column(db.String(10), nullable=False)
+    account = db.Column(db.String(30), nullable=False, default="")  # número da conta na operadora
+    competencia = db.Column(db.String(7), nullable=False)  # AAAA-MM (mês de referência da fatura)
+    invoice_start = db.Column(db.Date, nullable=True)  # período da fatura
+    invoice_end = db.Column(db.Date, nullable=True)
+    period_start = db.Column(db.Date, nullable=True)  # período do rateio (escolhido pelo analista)
+    period_end = db.Column(db.Date, nullable=True)
+    invoice_total = db.Column(db.Numeric(12, 2), nullable=True)  # total a pagar da fatura (conferência)
+    due_date = db.Column(db.Date, nullable=True)
+    adjustment = db.Column(db.Numeric(12, 2), nullable=False, default=0)  # ajuste manual (custo geral)
+    file_name = db.Column(db.String(255), nullable=True)
+    imported_at = db.Column(db.DateTime, nullable=True)
+    imported_by = db.Column(db.String(80), nullable=True)
+    protheus_source = db.Column(db.String(255), nullable=True)  # "view" ou nome do arquivo
+    protheus_loaded_at = db.Column(db.DateTime, nullable=True)
+    protheus_loaded_by = db.Column(db.String(80), nullable=True)
+    status = db.Column(db.String(10), nullable=False, default=STATUS_OPEN)
+    closed_at = db.Column(db.DateTime, nullable=True)
+    closed_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def operator_label(self) -> str:
+        return self.OPERATORS.get(self.operator, self.operator)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def is_closed(self) -> bool:
+        return self.status == self.STATUS_CLOSED
+
+
+class TelecomCharge(db.Model):
+    """Lançamentos da operadora somados por linha × tipo × descrição (o CSV da Vivo tem um
+    lançamento por ligação/sessão de dados; guardar a soma basta para o rateio)."""
+
+    __tablename__ = "telecom_charges"
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("telecom_billings.id"), nullable=False, index=True)
+    line = db.Column(db.String(20), nullable=False, index=True)
+    kind = db.Column(db.String(10), nullable=False)  # tipo da operadora (ASS, VC1, DDS...)
+    description = db.Column(db.String(255), nullable=False, default="")
+    count = db.Column(db.Integer, nullable=False, default=0)  # lançamentos somados
+    seconds = db.Column(db.Integer, nullable=False, default=0)  # duração das ligações
+    quantity = db.Column(db.Float, nullable=False, default=0)  # dados (KB) e afins
+    value = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+
+
+class TelecomAssignment(db.Model):
+    """Registro da view de movimentação de linhas do Protheus (só a operadora do faturamento),
+    lido para o período do rateio."""
+
+    __tablename__ = "telecom_assignments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("telecom_billings.id"), nullable=False, index=True)
+    line = db.Column(db.String(20), nullable=False, index=True)
+    filial = db.Column(db.String(10), nullable=True)
+    matricula = db.Column(db.String(20), nullable=True)
+    nome = db.Column(db.String(120), nullable=True)
+    start = db.Column(db.Date, nullable=True)  # ZZ4_DTINI
+    end = db.Column(db.Date, nullable=True)  # ZZ4_DTFIM
+    line_status = db.Column(db.String(5), nullable=True)  # ZAC_STATUS
+    device = db.Column(db.String(200), nullable=True)  # ZZ4_DESCPT
+
+
+class TelecomBudget(db.Model):
+    """Valor unitário de um centro de custo no faturamento, informado pelo analista: um número (não
+    R$) pelo qual o total do centro de custo é dividido ("consumo do valor unitário")."""
+
+    __tablename__ = "telecom_budgets"
+    __table_args__ = (db.UniqueConstraint("billing_id", "cost_center", name="uq_telecom_budget"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    billing_id = db.Column(db.Integer, db.ForeignKey("telecom_billings.id"), nullable=False, index=True)
+    cost_center = db.Column(db.String(20), nullable=False)
+    value = db.Column(db.Numeric(12, 2), nullable=False, default=0)
+
+
+class BranchContact(db.Model):
+    """Quem recebe os alertas de cada filial/obra: cadastro único, usado por todos os e-mails
+    enviados às obras (Configurações > Geral > Contatos das Filiais; notifications.branch_recipients)."""
+
+    __tablename__ = "branch_contacts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    filial = db.Column(db.String(120), unique=True, nullable=False)  # como no ATLAS (M.902)
+    recipients = db.Column(db.Text, nullable=True)  # endereços separados por "; "
+    # Obra dentro de uma filial do Protheus: colaboradores da filial `parent_filial` com centro de
+    # custo começando em `cc_prefix` pertencem a esta obra (notifications.branch_for).
+    parent_filial = db.Column(db.String(120), nullable=True)
+    cc_prefix = db.Column(db.String(20), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+
+class NewHireNotificationConfig(db.Model):
+    """Aviso de novos colaboradores às TIs de obra (atlas/colaboradores.py). Linha única (id=1);
+    a periodicidade é a da fonte "colaboradores" (`SourceSchedule`)."""
+
+    __tablename__ = "new_hire_notification_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
+
+
+class EmployeeAdmission(db.Model):
+    """Colaboradores já vistos na view do Protheus, para saber quem é novo e quem já foi avisado.
+    Só os campos do e-mail (sem CPF). `baseline` = já existia ou não conta como admissão nova."""
+
+    __tablename__ = "employee_admissions"
+    __table_args__ = (db.UniqueConstraint("empresa", "filial", "matricula", name="uq_employee_admissions_key"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    empresa = db.Column(db.String(10), nullable=False, default="")
+    filial = db.Column(db.String(120), nullable=False, index=True)
+    matricula = db.Column(db.String(20), nullable=False)
+    nome = db.Column(db.String(120), nullable=True)
+    cargo = db.Column(db.String(120), nullable=True)
+    setor = db.Column(db.String(120), nullable=True)
+    centro_custo = db.Column(db.String(30), nullable=True)  # define a obra dentro da filial
+    admitted_on = db.Column(db.Date, nullable=True, index=True)
+    first_seen_at = db.Column(db.DateTime, nullable=False)
+    notified_at = db.Column(db.DateTime, nullable=True, index=True)
+    baseline = db.Column(db.Boolean, nullable=False, default=False)
+
+    @property
+    def admissao(self):
+        return self.admitted_on

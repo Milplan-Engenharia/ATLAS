@@ -1,0 +1,312 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import info_box, filter_card, empty_state with context %}
+{% block title %}Contratados{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Licenças de software contratadas, quem usa cada uma, vencimentos e valores. Gestão feita no ATLAS.</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex flex-wrap gap-2">
+    {% if can_manage_licenses() %}
+    <a href="{{ url_for('contratados.form') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nova licença</a>
+    <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importar-modal">
+        <i class="bi bi-upload me-1"></i>Importar planilha
+    </button>
+    <a href="{{ url_for('contratados.planilha_xlsx') }}{{ ('?' ~ request.query_string.decode()) if request.query_string }}"
+       class="btn btn-outline-primary btn-sm" title="Licenças da lista (com os filtros atuais) na planilha de importação: altere e importe de volta">
+        <i class="bi bi-file-earmark-spreadsheet me-1"></i>Baixar para atualizar
+    </a>
+    {% endif %}
+    <a href="{{ url_for('contratados.catalogo') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-journal-bookmark me-1"></i>Catálogo</a>
+    <a href="{{ url_for('contratados.exportar_csv') }}{{ ('?' ~ request.query_string.decode()) if request.query_string }}"
+       class="btn btn-export btn-sm" title="Licenças com os filtros atuais (sem as chaves de ativação)">
+        <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
+    </a>
+</div>
+{% endblock %}
+
+{% macro vencimento(lic) %}
+    {% set sit = situacao(lic, today) %}
+    {% if lic.perpetua %}
+        <span class="badge text-bg-light border" title="Licença perpétua (sem vencimento)"><i class="bi bi-infinity me-1"></i>Perpétua</span>
+    {% elif lic.data_fim %}
+        {% set left = days_left(lic, today) %}
+        <span class="text-nowrap">{{ lic.data_fim.strftime('%d/%m/%Y') }}</span>
+        {% if left < 0 %}<div><span class="badge text-bg-danger">Vencida há {{ -left }} dia(s)</span></div>
+        {% elif left <= expiring_days %}<div><span class="badge text-bg-warning">{{ 'Vence hoje' if left == 0 else 'Faltam ' ~ left ~ ' dia(s)' }}</span></div>{% endif %}
+    {% else %}
+        <span class="badge text-bg-secondary" title="Defina se é perpétua ou informe o vencimento">Não informado</span>
+    {% endif %}
+{% endmacro %}
+
+{% block content %}
+{# Cópia única da view do Protheus: enquanto não foi feita, administradores veem o convite. #}
+{% if not migration.migrated_at and current_user.is_admin %}
+<div class="callout callout-info mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="flex-grow-1">
+        <h5 class="mb-1"><i class="bi bi-database-down me-1"></i>Copiar as licenças da view do Protheus (uma única vez)</h5>
+        As licenças passam a ser geridas só pelo ATLAS. A cópia lê a VIEW_BI_TI_SOFT, padroniza (cada licença com código
+        próprio, softwares, fornecedores e vencimentos) e mostra as licenças como ficarão no ATLAS antes de gravar.
+    </div>
+    <a href="{{ url_for('contratados.copia_protheus') }}" class="btn btn-info btn-sm text-nowrap"><i class="bi bi-eye me-1"></i>Ver prévia da cópia</a>
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3 kpi-row">
+    <div class="col">{{ info_box('bi-key', 'primary', 'Licenças', counts.total, counts.softwares ~ ' software(s)') }}</div>
+    <div class="col">{{ info_box('bi-person-check', 'success', 'Em uso', counts.em_uso, (counts.livres ~ ' sem colaborador') if counts.livres else '') }}</div>
+    <div class="col">
+        <a href="{{ url_for('contratados.index', f_situacao=L.SITUACAO_VENCENDO) }}" class="text-reset text-decoration-none d-block h-100">
+            {{ info_box('bi-hourglass-split', 'warning' if counts.vencendo else 'secondary', 'Vencem em até ' ~ expiring_days ~ ' dias', counts.vencendo,
+                        (counts.vencidas ~ ' vencida(s)') if counts.vencidas else '') }}
+        </a>
+    </div>
+    <div class="col">{{ info_box('bi-cash-coin', 'info', 'Valor vigente', brl(counts.valor) or 'R$ 0,00', 'licenças não vencidas') }}</div>
+    <div class="col">
+        <a href="{{ url_for('contratados.index', f_pendencia=PENDENCIA_SIM) }}" class="text-reset text-decoration-none d-block h-100"
+           title="Licenças sem vencimento definido, fornecedor ou software do catálogo">
+            {{ info_box('bi-clipboard-x', 'danger' if counts.pendencias else 'secondary', 'Pendências de cadastro', counts.pendencias) }}
+        </a>
+    </div>
+    {% if counts.desligados %}
+    <div class="col">
+        <a href="{{ url_for('contratados.index', f_uso=L.USO_DESLIGADO) }}" class="text-reset text-decoration-none d-block h-100"
+           title="Colaborador da licença consta como desligado no Protheus (último snapshot): libere ou troque a licença">
+            {{ info_box('bi-person-x', 'danger', 'Com colaborador desligado', counts.desligados) }}
+        </a>
+    </div>
+    {% endif %}
+</div>
+
+{% if total_count %}
+    {% call filter_card(url_for('contratados.index'), url_for('contratados.index'), filters) %}
+        {{ text_filter('descricao', 'Software', filters.descricao) }}
+        {{ text_filter('codigo', 'Código', filters.codigo) }}
+        {{ text_filter('colaborador', 'Colaborador', filters.colaborador) }}
+        {{ text_filter('matricula', 'Matrícula', filters.matricula) }}
+        {{ text_filter('centro_custo', 'Centro de custo', filters.centro_custo) }}
+        {{ text_filter('nota_fiscal', 'Nota fiscal', filters.nota_fiscal) }}
+        {{ choice_filter('grupo', 'Sigla', filter_options.grupo, filters.grupo) }}
+        {{ choice_filter('fornecedor', 'Fornecedor', filter_options.fornecedor, filters.fornecedor) }}
+        {{ choice_filter('situacao', 'Vencimento', filter_options.situacao, filters.situacao) }}
+        {{ choice_filter('uso', 'Uso', filter_options.uso, filters.uso) }}
+        {{ choice_filter('pendencia', 'Cadastro', filter_options.pendencia, filters.pendencia) }}
+        {{ choice_filter('locado', 'Locado', filter_options.locado, filters.locado) }}
+        {{ choice_filter('filial_compra', 'Filial da compra', filter_options.filial_compra, filters.filial_compra) }}
+        {{ choice_filter('status', 'Status', filter_options.status, filters.status) }}
+    {% endcall %}
+{% endif %}
+
+{% if licenses %}
+<div class="card card-outline card-primary mb-3 collapsed-card" id="resumo-softwares">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-bar-chart me-1"></i>Resumo por software
+            <span class="badge text-bg-primary ms-1">{{ summary|length }}</span></h3>
+        <div class="card-tools">
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar resumo">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll" style="max-height: 45vh;">
+        <table class="table table-hover table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Software</th>
+                    <th>Sigla</th>
+                    <th class="text-end">Licenças</th>
+                    <th class="text-end">Em uso</th>
+                    <th class="text-end">Sem colaborador</th>
+                    <th class="text-end">Perpétuas</th>
+                    <th class="text-end">Vencendo</th>
+                    <th class="text-end">Vencidas</th>
+                    <th class="text-end">Valor</th>
+                    <th class="pe-3">Próximo vencimento</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in summary %}
+                <tr>
+                    <td class="ps-3 fw-semibold"><a href="{{ url_for('contratados.index', f_descricao=s.software) }}" class="link-body-emphasis">{{ s.software }}</a></td>
+                    <td><code class="text-body">{{ s.sigla or '—' }}</code></td>
+                    <td class="text-end fw-semibold">{{ s.total }}</td>
+                    <td class="text-end">{{ s.em_uso }}{% if s.desligados %} <span class="badge text-bg-danger" title="Colaborador desligado">+{{ s.desligados }}</span>{% endif %}</td>
+                    <td class="text-end">{{ s.livres or '—' }}</td>
+                    <td class="text-end">{{ s.perpetuas or '—' }}</td>
+                    <td class="text-end">{% if s.vencendo %}<span class="badge text-bg-warning">{{ s.vencendo }}</span>{% else %}—{% endif %}</td>
+                    <td class="text-end">{% if s.vencidas %}<span class="badge text-bg-danger">{{ s.vencidas }}</span>{% else %}—{% endif %}</td>
+                    <td class="text-end text-nowrap" data-sort="{{ s.valor }}">{{ brl(s.valor) if s.valor else '—' }}</td>
+                    <td class="pe-3" data-sort="{{ s.proximo.isoformat() if s.proximo else '9999' }}">{{ s.proximo.strftime('%d/%m/%Y') if s.proximo else '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{# Operações em massa: as licenças marcadas vão para a tela de confirmação (nada é gravado aqui). #}
+{% if can_manage_licenses() %}<form method="post" id="lote-form"><input type="hidden" name="voltar" value="{{ request.full_path.rstrip('?') }}">{% endif %}
+<div class="card mb-0">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Licenças</h3>
+        <div class="card-tools small text-secondary">{{ licenses|length }} de {{ total_count }} licença(s) — clique no código para abrir a ficha</div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas" id="licencas-tabela">
+            <thead class="table-light">
+                <tr>
+                    {% if can_manage_licenses() %}
+                    <th class="ps-3" style="width:36px;" data-no-sort><input class="form-check-input" type="checkbox" id="select-all" aria-label="Marcar todas as licenças da lista"></th>
+                    {% endif %}
+                    <th class="{{ '' if can_manage_licenses() else 'ps-3' }}">Código</th>
+                    <th>Software</th>
+                    <th data-no-sort class="text-nowrap">
+                        Chave de ativação
+                        {% if can_manage_licenses() %}
+                        <button type="button" class="btn btn-link btn-sm p-0 ms-1 align-baseline" id="chaves-todas"
+                                aria-pressed="false" title="Mostrar todas as chaves desta lista"><i class="bi bi-eye"></i></button>
+                        {% endif %}
+                    </th>
+                    <th>Colaborador</th>
+                    <th>Centro de custo</th>
+                    <th>Vencimento</th>
+                    <th class="text-end">Valor</th>
+                    <th>Fornecedor</th>
+                    <th>NF</th>
+                    <th>Data NF</th>
+                    <th>Locado</th>
+                    <th>Filial compra</th>
+                    <th class="pe-3">Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for lic in licenses %}
+                {% set u = uso_by_id[lic.id] %}
+                {% set pend = pend_by_id[lic.id] %}
+                <tr>
+                    {% if can_manage_licenses() %}
+                    <td class="ps-3"><input class="form-check-input row-check" type="checkbox" name="ids" value="{{ lic.id }}"
+                                            data-software="{{ lic.product_id or ('d:' ~ (lic.descricao or '')) }}"
+                                            data-vencimento="{{ lic.data_fim.isoformat() if lic.data_fim and not lic.perpetua else '' }}"
+                                            aria-label="Marcar {{ lic.codigo }}"></td>
+                    {% endif %}
+                    <td class="{{ '' if can_manage_licenses() else 'ps-3' }} text-nowrap">
+                        <a href="{{ url_for('contratados.detalhe', license_id=lic.id) }}" class="fw-semibold font-monospace">{{ lic.codigo }}</a>
+                        {% if pend %}<i class="bi bi-exclamation-circle-fill text-danger ms-1" title="Pendências: {{ pend|join('; ') }}"></i>{% endif %}
+                    </td>
+                    <td class="fw-semibold">{{ lic.descricao or '—' }}</td>
+                    <td class="text-nowrap">
+                        {% if lic.has_key %}
+                            <code class="license-key text-body" data-id="{{ lic.id }}">••••••••••••</code>
+                            {% if can_manage_licenses() %}
+                            <button type="button" class="btn btn-link btn-sm p-0 ms-1 key-toggle" data-id="{{ lic.id }}"
+                                    aria-pressed="false" title="Mostrar a chave"><i class="bi bi-eye"></i></button>
+                            {% endif %}
+                        {% else %}<span class="text-secondary">—</span>{% endif %}
+                    </td>
+                    <td>
+                        {% if lic.colaborador or lic.matricula %}
+                            {{ lic.colaborador or '—' }}
+                            {% if lic.matricula %}<div class="small text-secondary">mat. {{ lic.matricula }}</div>{% endif %}
+                            {% if u == L.USO_DESLIGADO %}<span class="badge text-bg-danger">Desligado</span>{% endif %}
+                        {% else %}<span class="badge text-bg-light border">Sem colaborador</span>{% endif %}
+                    </td>
+                    <td>{{ lic.centro_custo or '—' }}</td>
+                    <td data-sort="{{ lic.data_fim.isoformat() if lic.data_fim and not lic.perpetua else ('9998' if lic.perpetua else '9999') }}">{{ vencimento(lic) }}</td>
+                    <td class="text-end text-nowrap" data-sort="{{ lic.valor_centavos if lic.valor_centavos is not none else -1 }}">{{ brl(lic.valor_centavos) or '—' }}</td>
+                    <td class="small">{{ lic.fornecedor or '—' }}</td>
+                    <td>{{ lic.nota_fiscal or '—' }}</td>
+                    <td class="text-nowrap" data-sort="{{ lic.data_nf.isoformat() if lic.data_nf else '' }}">{{ lic.data_nf.strftime('%d/%m/%Y') if lic.data_nf else '—' }}</td>
+                    <td>{{ 'Sim' if lic.locado else ('Não' if lic.locado is false else '—') }}</td>
+                    <td>{{ lic.filial_compra or '—' }}</td>
+                    <td class="pe-3">{{ lic.status or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if can_manage_licenses() %}
+    <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
+        <button type="submit" formaction="{{ url_for('contratados.lote', action='renovar') }}" class="btn btn-primary btn-sm" id="lote-renovar" disabled>
+            <i class="bi bi-arrow-repeat me-1"></i>Renovar selecionadas (<span data-selected-count>0</span>)
+        </button>
+        <button type="submit" formaction="{{ url_for('contratados.lote', action='excluir') }}" class="btn btn-outline-danger btn-sm" id="lote-excluir" disabled>
+            <i class="bi bi-trash me-1"></i>Excluir selecionadas (<span data-selected-count>0</span>)
+        </button>
+        <span class="small text-secondary" id="lote-motivo">Marque licenças para renovar (mesmo vencimento) ou excluir (mesmo software).</span>
+        <span class="small text-secondary ms-auto"><i class="bi bi-shield-lock me-1"></i>Chaves só ao clicar no olho (registrado em Registro &gt; Licenças).</span>
+    </div>
+    {% endif %}
+</div>
+{% if can_manage_licenses() %}</form>{% endif %}
+{% elif total_count %}
+    {{ empty_state('bi-search', 'Nenhuma licença encontrada com os filtros aplicados.') }}
+{% else %}
+    {{ empty_state('bi-key', 'Nenhuma licença cadastrada ainda. Faça a cópia da view do Protheus, importe uma planilha ou cadastre uma licença.') }}
+{% endif %}
+
+{% if can_manage_licenses() %}
+<div class="modal fade" id="importar-modal" tabindex="-1" aria-labelledby="importar-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="post" action="{{ url_for('contratados.importar') }}" enctype="multipart/form-data" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="importar-titulo"><i class="bi bi-upload me-1"></i>Importar planilha (incluir ou atualizar licenças)</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label for="arquivo" class="form-label">Planilha .xlsx (até 5 MB)</label>
+                <input type="file" class="form-control" id="arquivo" name="arquivo" accept=".xlsx,.csv" required>
+                <ul class="small text-secondary mt-3 mb-0">
+                    <li><strong>Atualizar em massa:</strong> use <a href="{{ url_for('contratados.planilha_xlsx') }}">Baixar para atualizar</a>
+                        (as licenças atuais na planilha), altere o que precisar e importe. Para incluir: <a href="{{ url_for('contratados.modelo_xlsx') }}">planilha modelo</a>.</li>
+                    <li>Código preenchido atualiza a licença; linha sem código vira licença nova (o código é gerado pela sigla do software).</li>
+                    <li>Célula vazia ou coluna ausente não altera nada. Nova NF sem vencimento na linha: vencimento = data da NF + 12 meses.</li>
+                    <li>Matrícula nova completa nome e centro de custo pelo cadastro de colaboradores do Protheus.</li>
+                    <li><strong>Nada é gravado ao enviar:</strong> o ATLAS mostra o relatório do que será incluído e alterado, e só grava depois da sua confirmação.</li>
+                </ul>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-file-earmark-text me-1"></i>Ver relatório</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if can_manage_licenses() %}
+{% include "_contratados_chaves_js.html" %}
+<script>
+// Operações em massa: Renovar só com o mesmo vencimento (todas com data, não perpétuas);
+// Excluir só com o mesmo software. O servidor confere as mesmas regras.
+document.addEventListener("DOMContentLoaded", function () {
+    var form = document.getElementById("lote-form");
+    if (!form) return;
+    var renovar = document.getElementById("lote-renovar"), excluir = document.getElementById("lote-excluir");
+    var motivo = document.getElementById("lote-motivo");
+    function refresh() {
+        var marked = Array.from(form.querySelectorAll(".row-check:checked"));
+        var softwares = new Set(marked.map(function (c) { return c.dataset.software; }));
+        var dues = new Set(marked.map(function (c) { return c.dataset.vencimento; }));
+        var canRenew = marked.length > 0 && dues.size === 1 && !dues.has("");
+        var canDelete = marked.length > 0 && softwares.size === 1;
+        renovar.disabled = !canRenew;
+        excluir.disabled = !canDelete;
+        var reasons = [];
+        if (!marked.length) reasons.push("Marque licenças para renovar (mesmo vencimento) ou excluir (mesmo software).");
+        else {
+            if (!canRenew) reasons.push(dues.has("") ? "Renovar: há licença sem vencimento ou perpétua." : "Renovar: vencimentos diferentes.");
+            if (!canDelete) reasons.push("Excluir: softwares diferentes.");
+        }
+        motivo.textContent = reasons.join(" ");
+    }
+    // Delegado no form: roda depois do "marcar todas" de atlas.js.
+    form.addEventListener("change", refresh);
+    refresh();
+});
+</script>
+{% endif %}
+{% endblock %}

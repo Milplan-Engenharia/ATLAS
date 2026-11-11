@@ -1,7 +1,16 @@
-# SAMI — Contexto do projeto (documento de continuidade)
+# ATLAS — Contexto do projeto (documento de continuidade)
+
+> **Renomeação (nov/2026): SAMI → ATLAS** (Auditoria de TI, Licenças, Ativos e Segurança).
+> O código atual está em [`ATLAS/`](ATLAS/README.md): pacote Python `atlas/`, banco `instance/sami.db` (nome mantido),
+> variáveis `ATLAS_*`, serviço `ATLAS` em `C:\ATLAS`, tarefas `ATLAS - *`, regra de firewall `ATLAS-HTTP`.
+> As pastas `v1.0/` e `v1.2/` são o histórico do SAMI e **não são mais alteradas** — os caminhos
+> `v1.2/...` citados abaixo existem em `ATLAS/` com `sami` trocado por `atlas`. O instalador do ATLAS
+> migra um servidor com o SAMI (ver `ATLAS/DEPLOY.md`, "Migração do SAMI para o ATLAS") e mantém
+> `C:\SAMI` como histórico. Mantidos com o nome antigo: a pasta do projeto (`SAMI`), a conta de
+> serviço `svc-sami`/`svc.sami` e o documento `Documentação/Abertura de Projeto - SAMI`.
 
 > **Para quem está pegando esta conversa pela primeira vez**: este documento existe para que
-> você (outra instância do Claude, em uma conversa nova) consiga continuar o trabalho no SAMI
+> você (outra instância do Claude, em uma conversa nova) consiga continuar o trabalho no ATLAS
 > sem precisar re-perguntar nada que já foi decidido, nem re-descobrir bugs que já foram
 > encontrados e corrigidos. Leia este arquivo inteiro antes de mexer em qualquer coisa.
 > Ele é complementar ao [`v1.2/README.md`](v1.2/README.md) (referência técnica, mais granular,
@@ -13,9 +22,9 @@
 
 ---
 
-## 1. O que é o SAMI
+## 1. O que é o ATLAS
 
-**SAMI = Sistema de Auditoria de Máquinas e Infraestrutura** (renomeado de "SAM — Sistema de
+**ATLAS = Auditoria de TI, Licenças, Ativos e Segurança** (renomeado de "SAM — Sistema de
 Auditoria de Máquinas"; ver seção 6 sobre a renomeação).
 
 Aplicativo web interno da MILPLAN ENGENHARIA para o time de TI auditar o parque de
@@ -26,11 +35,11 @@ confirmação manual explícita do analista — nunca automático.
 O documento de especificação original está em
 [`Documentação/Abertura de Projeto - SAMI.docx`](Documentação/Abertura%20de%20Projeto%20-%20SAMI.docx)
 (e o `.pdf` correspondente). **Atenção**: só os *nomes dos arquivos* foram atualizados de SAM
-para SAMI — o *conteúdo* do `.docx` ainda fala "SAM" e não reflete nada do que foi construído
+para ATLAS — o *conteúdo* do `.docx` ainda fala "SAM" e não reflete nada do que foi construído
 depois da especificação inicial (EMC, Módulo 4, Registro, etc.). Isso ficou pendente — ver
 seção 8.
 
-O SAMI cruza dados de duas fontes externas:
+O ATLAS cruza dados de duas fontes externas:
 - **Absolute** (Absolute Secure Endpoint): gestão de dispositivos via API — nome da máquina,
   número de série, usuário logado, sistema operacional, e as ações de bloquear/desbloquear.
 - **EMC**: fornecedor que loca os equipamentos para a MILPLAN. API própria ("Itens Contrato")
@@ -130,7 +139,7 @@ Esses arquivos existem para não duplicar lógica entre módulos — qualquer m�
 ## 4. O que já foi construído (funcionalidades, em ordem cronológica)
 
 ### 4.1 Base do sistema
-- Login próprio do SAMI (usuário/senha, `Flask-Login`), sem integração com AD.
+- Login próprio do ATLAS (usuário/senha, `Flask-Login`), sem integração com AD.
   - Usuário de teste atual: `admin` / `TrocarSenha123!` — **é um valor de desenvolvimento,
     deveria ser trocado antes de qualquer uso real fora do ambiente do Luis Kara.**
   - Tela de alterar senha existe (`/senha`).
@@ -213,7 +222,7 @@ nenhum item de contrato correspondente na EMC** (cruzamento por número de séri
   (esse número muda a cada sync — não é fixo, é só o estado observado).
 
 ### 4.6 Filtro "agente ativo" em todas as telas de listagem
-Pedido do usuário: "em todas as telas do SAMI, exiba apenas as máquinas que estiverem com o
+Pedido do usuário: "em todas as telas do ATLAS, exiba apenas as máquinas que estiverem com o
 agente ativo no Absolute".
 
 - `Device.active_query()` (classmethod em `sami/models.py`) — filtra
@@ -290,7 +299,7 @@ A lógica do botão (intervalo + mensagens) está em `sami/sync_ui.py`, usada pe
 e por todos os módulos (1, 4 e 5).
 
 ### 4.11 Login obrigatório ao reabrir
-Reclamação do usuário: o SAMI "logava sozinho" ao ser reaberto. Causa: cookie de sessão sem
+Reclamação do usuário: o ATLAS "logava sozinho" ao ser reaberto. Causa: cookie de sessão sem
 expiração no servidor + `SECRET_KEY` fixa + navegador que restaura sessões/roda em segundo
 plano. Correção: sessão com expiração por inatividade (30 min, renovada a cada requisição),
 amarrada a um `BOOT_ID` por início do servidor, `Cache-Control: no-store`. Consequência
@@ -304,7 +313,7 @@ texto. Armadilha corrigida junto: o link "Exportar CSV" do Registro usava
 `**request.args`, que perde parâmetros repetidos.
 
 ### 4.13 v1.2 — interface AdminLTE 4 (2026-10-03)
-Pedido: testar o template AdminLTE 4.10 (pasta `AdminLTE-4.10.0\`) sem afetar o SAMI em uso.
+Pedido: testar o template AdminLTE 4.10 (pasta `AdminLTE-4.10.0\`) sem afetar o ATLAS em uso.
 Feito primeiro como protótipo dentro da v1.0 (`v1.0\serve_prototipo.py`, porta 8081, banco de
 cópia em `v1.0\instance\prototipo\`, bloqueios desativados, templates em
 `v1.0\sami\templates_adminlte\`) e, aprovado, promovido a versão oficial na pasta `v1.2\`.
@@ -331,7 +340,7 @@ Todas as classes em `sami/models.py`. Resumo (nem todo campo está listado, só 
 
 | Tabela | Papel |
 |---|---|
-| `users` | Login do SAMI (username, password_hash) |
+| `users` | Login do ATLAS (username, password_hash) |
 | `absolute_credential` | Credenciais do Absolute (linha única, id=1) — region, token_id, secret_key_encrypted, expires_at |
 | `protheus_credential` | Credenciais do Protheus (linha única, id=1) — **configurada mas não usada** |
 | `emc_credential` | Credenciais da EMC (linha única, id=1) — cnpj, api_key_encrypted |
@@ -376,13 +385,13 @@ avaliar CNPJ/chave. A causa só ficou clara inspecionando o corpo da resposta (e
 Sucuri, não JSON de erro da EMC). Corrigido em `sami/emc_client.py` enviando sempre um
 `User-Agent`/`Accept` de navegador comum (`BROWSER_HEADERS`).
 
-### 6.4 Renomeação SAM → SAMI: pasta raiz travada pelo OneDrive/outros processos
-Ao renomear a pasta raiz de `SAM` para `SAMI` (dentro do OneDrive), o `mv`/`Rename-Item` falhou
+### 6.4 Renomeação SAM → ATLAS: pasta raiz travada pelo OneDrive/outros processos
+Ao renomear a pasta raiz de `SAM` para `ATLAS` (dentro do OneDrive), o `mv`/`Rename-Item` falhou
 com "Device or resource busy" / "item está em uso" mesmo depois de sair da pasta no terminal.
 Não era o processo Python do usuário (ele não estava rodando no momento). Causa provável:
 OneDrive Sync Service e/ou outras sessões/janelas com a pasta aberta. **Resolução**: a
 renomeação acabou acontecendo (não ficou claro exatamente como/quando — a conversa foi
-retomada em uma sessão nova já com o caminho `SAMI` funcionando). Lição para o futuro: ao
+retomada em uma sessão nova já com o caminho `ATLAS` funcionando). Lição para o futuro: ao
 renomear pastas sincronizadas pelo OneDrive, esperar sync terminar e fechar Explorer/outros
 terminais antes de tentar.
 
@@ -394,7 +403,7 @@ continuava funcionando (não depende do shebang).
 
 ### 6.5 Cache "fantasma": upsert sem poda (bug mais recente, corrigido em `83557a3`)
 **O bug que o usuário reportou com prints do console do Absolute** (mostrando que o número de
-série `651LYL3` não existe mais lá, mas aparecia no SAMI).
+série `651LYL3` não existe mais lá, mas aparecia no ATLAS).
 
 - **Causa raiz**: `sync_absolute()` e `sync_emc()` (em `data_sync.py`) só faziam *upsert* —
   inseriam ou atualizavam dispositivos/itens vindos da API, mas **nunca removiam** do cache
@@ -417,7 +426,7 @@ série `651LYL3` não existe mais lá, mas aparecia no SAMI).
 
 ### 6.6 Contador de dispositivos maior que o painel do Absolute (846 x 837)
 Reportado pelo usuário em 2026-09-29: o painel oficial do Absolute mostrava 837 máquinas e o
-SAMI, 846. **Causa**: a API `/v3/reporting/devices` devolve também registros com
+ATLAS, 846. **Causa**: a API `/v3/reporting/devices` devolve também registros com
 `agentStatus = "D"` (agente desativado), que o painel não conta. As listagens já filtravam
 só agentes ativos (4.6), mas os **contadores** (tela Início, Módulos 1/4/5, mensagem do
 "Atualizar dados", `sync_state.device_count`) usavam o total do cache. Os 9 "D" eram:

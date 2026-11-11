@@ -1,0 +1,136 @@
+{# Peças de interface compartilhadas pelas telas do protótipo AdminLTE. #}
+
+{% macro flash_messages() %}
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+            {% set icon = {'success': 'bi-check-circle-fill', 'danger': 'bi-x-octagon-fill',
+                           'warning': 'bi-exclamation-triangle-fill'}.get(category, 'bi-info-circle-fill') %}
+            <div class="alert alert-{{ category }} alert-dismissible d-flex align-items-start gap-2" role="alert">
+                <i class="bi {{ icon }}"></i>
+                <div>{{ message }}</div>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fechar"></button>
+            </div>
+        {% endfor %}
+    {% endwith %}
+{% endmacro %}
+
+{# Aviso de credenciais do Absolute ausentes (import "with context": usa current_user). #}
+{% macro absolute_hint(absolute_configured) %}
+    {% if not absolute_configured %}
+    <div class="callout callout-warning mb-3">
+        <h5 class="mb-1"><i class="bi bi-plug me-1"></i>Absolute não configurado</h5>
+        {% if current_user.is_admin %}
+            <a href="{{ url_for('settings.index') }}">Configure as credenciais</a> antes de atualizar os dados.
+        {% else %}
+            Peça a um administrador do ATLAS para configurá-las antes de atualizar os dados.
+        {% endif %}
+    </div>
+    {% endif %}
+{% endmacro %}
+
+{# Caixa de indicador (info-box do AdminLTE). #}
+{% macro info_box(icon, color, label, value, note='') %}
+    <div class="info-box h-100 mb-0">
+        <span class="info-box-icon text-bg-{{ color }} shadow-sm"><i class="bi {{ icon }}"></i></span>
+        <div class="info-box-content">
+            <span class="info-box-text text-wrap">{{ label }}</span>
+            <span class="info-box-number">{{ value }}</span>
+            {% if note %}<span class="small text-secondary text-wrap">{{ note }}</span>{% endif %}
+        </div>
+    </div>
+{% endmacro %}
+
+{# Selo da última ação de bloqueio/desbloqueio de uma máquina. #}
+{% macro last_action(audit, label) %}
+    {% if audit %}
+        <span class="badge {{ 'text-bg-success' if audit.status == 'success' else 'text-bg-danger' }}"
+              title="{{ audit.error_message or '' }}">{{ label }}</span>
+        <div class="small text-secondary">{{ audit.created_at|brt('%d/%m %H:%M') }}</div>
+    {% else %}
+        <span class="text-secondary">—</span>
+    {% endif %}
+{% endmacro %}
+
+{# Marcações de "Desfazer" na tela Registro (import "with context": usa undone_at e
+   reverts_at da rota). O registro original nunca é apagado — só ganha o selo "Desfeito". #}
+{% macro undo_notes(log) %}
+    {% if log.id in undone_at %}
+        <span class="badge text-bg-secondary ms-1" title="Desfeito em {{ undone_at[log.id]|brt('%d/%m/%Y %H:%M') }}">Desfeito</span>
+    {% endif %}
+    {% if log.id in reverts_at %}
+        <div class="small text-secondary"><i class="bi bi-arrow-counterclockwise me-1"></i>desfaz o registro
+            {%- if reverts_at[log.id] %} de {{ reverts_at[log.id]|brt('%d/%m/%Y %H:%M') }}{% endif %}</div>
+    {% endif %}
+{% endmacro %}
+
+{# Card de filtros, recolhido quando nenhum filtro está aplicado.
+   Uso: {% call filter_card(url, clear_url, filters) %} ...campos... {% endcall %}
+   collapsed: True/False força recolhido/aberto (ex.: estado lembrado da tela Softwares);
+   secao: nome em data-secao, para a tela gravar quando o analista recolhe/expande. #}
+{% macro filter_card(action, clear_url, filters, hidden={}, extra_active=0, collapsed=None, secao=None) %}
+    {% set active = filters.values()|select|list|length + extra_active %}
+    {% set is_collapsed = (not active) if collapsed is none else collapsed %}
+    <form method="get" action="{{ action }}" class="card card-outline card-secondary mb-3 {{ 'collapsed-card' if is_collapsed }}"
+          {% if secao %}data-secao="{{ secao }}"{% endif %}>
+        {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+        <div class="card-header">
+            <h3 class="card-title"><i class="bi bi-funnel me-1"></i>Filtros
+                {% if active %}<span class="badge text-bg-primary ms-1">{{ active }} ativo(s)</span>{% endif %}
+            </h3>
+            <div class="card-tools">
+                <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar filtros">
+                    <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                    <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+                </button>
+            </div>
+        </div>
+        <div class="card-body">
+            <div class="row g-3">{{ caller() }}</div>
+        </div>
+        <div class="card-footer"><div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search me-1"></i>Filtrar</button>
+            <a href="{{ clear_url }}" class="btn btn-outline-secondary btn-sm">Limpar filtros</a>
+        </div></div>
+    </form>
+{% endmacro %}
+
+{# Chave "Exibir apenas inconformidades" (Módulos 1, 4 e 6): troca de visão mantendo os
+   filtros comuns (atlas/visao.py). O clique navega pelo static/adminlte/js/atlas.js. #}
+{% macro visao_switch(visao, url_on, url_off, hint_on, hint_off) %}
+    <div class="form-check form-switch fs-6 mb-0">
+        <input class="form-check-input" type="checkbox" role="switch" id="visao-switch" data-visao-switch
+               {{ 'checked' if visao == 'inconformidades' }}
+               data-url-on="{{ url_on }}" data-url-off="{{ url_off }}">
+        <label class="form-check-label fw-semibold" for="visao-switch">Exibir apenas inconformidades</label>
+        <div class="small text-secondary">{{ hint_on if visao == 'inconformidades' else hint_off }}</div>
+    </div>
+{% endmacro %}
+
+{# Mensagem de lista vazia. #}
+{% macro empty_state(icon, text) %}
+    <div class="card"><div class="card-body text-center text-secondary py-5">
+        <i class="bi {{ icon }} fs-1 d-block mb-2"></i>{{ text }}
+    </div></div>
+{% endmacro %}
+
+{# Abas da tela Registro: bloqueios (audit_log) x listas de softwares (software_rule_log). #}
+{% macro registro_tabs(active) %}
+    <ul class="nav nav-tabs mb-3">
+        <li class="nav-item">
+            <a class="nav-link {{ 'active' if active == 'bloqueios' }}" href="{{ url_for('registro.index') }}">
+                <i class="bi bi-lock me-1"></i>Bloqueios e desbloqueios</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link {{ 'active' if active == 'softwares' }}" href="{{ url_for('registro.softwares') }}">
+                <i class="bi bi-app-indicator me-1"></i>Listas de softwares</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link {{ 'active' if active == 'solicitacoes' }}" href="{{ url_for('registro.solicitacoes') }}">
+                <i class="bi bi-ui-checks me-1"></i>Solicitações de desbloqueio</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link {{ 'active' if active == 'licencas' }}" href="{{ url_for('registro.licencas') }}">
+                <i class="bi bi-key me-1"></i>Licenças</a>
+        </li>
+    </ul>
+{% endmacro %}

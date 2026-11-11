@@ -1,0 +1,174 @@
+{# Partes comuns das listagens de máquinas dos módulos (1, 4, 5 e 6).
+   Importar "with context": usam as variáveis passadas pela view (filial_by_device etc.). #}
+{% from "_ui.html" import last_action %}
+
+{# Linha de "última atualização" do Absolute/EMC. #}
+{% macro sync_info() %}
+    <div class="small text-secondary">
+        {% if sync_state and sync_state.last_synced_at %}
+            <i class="bi bi-cloud-check me-1"></i>Absolute: {{ sync_state.last_synced_at|brt }} por {{ sync_state.last_synced_by }}
+            — {{ absolute_device_counts().active }} dispositivo(s) com agente ativo
+        {% else %}
+            <i class="bi bi-cloud-slash me-1"></i>Absolute: dados ainda não atualizados
+        {% endif %}
+        {% if emc_sync_state and emc_sync_state.last_synced_at %}
+            <span class="mx-1">·</span>EMC: {{ emc_sync_state.last_synced_at|brt }} — {{ emc_sync_state.device_count }} item(ns) de contrato
+        {% endif %}
+        {% if next_sync_at %}
+            <span class="mx-1">·</span><i class="bi bi-hourglass-split"></i> próxima atualização às {{ next_sync_at|brt }}
+            (mín. {{ min_sync_minutes }} min)
+        {% endif %}
+    </div>
+{% endmacro %}
+
+{# Detalhes de um dispositivo (linha expandida da tela Geral): o que as colunas já mostram
+   + último IP, última localização, processador e memória RAM informados pelo Absolute. #}
+{% macro device_details(d) %}
+{% macro item(label, value, note='') %}
+    <dt class="col-5 col-md-4 text-secondary fw-normal">{{ label }}</dt>
+    <dd class="col-7 col-md-8 mb-1">{{ value if value else '—' }}{% if note %} <span class="small text-secondary">{{ note }}</span>{% endif %}</dd>
+{% endmacro %}
+<div class="device-detail bg-body-tertiary px-3 py-2 small">
+    <div class="row g-3">
+        <div class="col-12 col-lg-6">
+            <dl class="row mb-0">
+                {{ item('Nome da máquina', d.device_name) }}
+                {{ item('Número de série', d.serial_number) }}
+                {{ item('Usuário logado', d.current_username) }}
+                {{ item('S.O.', d.os_name, ('build ' ~ d.os_build) if d.os_build else '') }}
+                {{ item('Filial', filial_by_device.get(d.device_uid)) }}
+                {{ item('Patrimônio', imobilizado_by_device.get(d.device_uid)) }}
+                {{ item('Última conexão', d.last_connected_at|brt) }}
+                {{ item('Última ação', last_action_by_device.get(d.device_uid)) }}
+            </dl>
+        </div>
+        <div class="col-12 col-lg-6">
+            <dl class="row mb-0">
+                {{ item('IP local', d.local_ip) }}
+                {{ item('IP público', d.public_ip) }}
+                {% set coords = (d.geo_latitude is not none and d.geo_longitude is not none) %}
+                <dt class="col-5 col-md-4 text-secondary fw-normal">Última localização</dt>
+                <dd class="col-7 col-md-8 mb-1">
+                    {% if d.geo_label or coords %}
+                        {{ d.geo_label or '' }}
+                        {% if coords %}
+                            <a href="https://www.openstreetmap.org/?mlat={{ d.geo_latitude }}&mlon={{ d.geo_longitude }}#map=15/{{ d.geo_latitude }}/{{ d.geo_longitude }}"
+                               target="_blank" rel="noopener noreferrer" class="ms-1">
+                                {{ '%.5f'|format(d.geo_latitude) }}, {{ '%.5f'|format(d.geo_longitude) }} <i class="bi bi-box-arrow-up-right"></i>
+                            </a>
+                        {% endif %}
+                        <div class="text-secondary">
+                            {% if d.geo_updated_at %}em {{ d.geo_updated_at|brt }}{% endif %}
+                            {% if d.geo_accuracy_m %} · precisão de ~{{ d.geo_accuracy_m }} m{% endif %}
+                        </div>
+                    {% else %}—{% endif %}
+                </dd>
+                {% set cpu_note = [] %}
+                {% if d.cpu_cores %}{% set _ = cpu_note.append(d.cpu_cores ~ ' núcleo(s)') %}{% endif %}
+                {% if d.cpu_threads and d.cpu_threads != d.cpu_cores %}{% set _ = cpu_note.append(d.cpu_threads ~ ' threads') %}{% endif %}
+                {% if d.cpu_speed_mhz %}{% set _ = cpu_note.append(('%.2f'|format(d.cpu_speed_mhz / 1000))|replace('.', ',') ~ ' GHz') %}{% endif %}
+                {{ item('Processador', d.cpu_name, cpu_note|join(' · ')) }}
+                {{ item('Memória RAM', (('%.1f'|format(d.ram_bytes / 1073741824))|replace('.', ',') ~ ' GB') if d.ram_bytes else None) }}
+            </dl>
+        </div>
+    </div>
+</div>
+{% endmacro %}
+
+{# Tipo do equipamento (atlas/device_type.py::DeviceType): ícone + Notebook/Computador; a dica
+   mostra o que a EMC e o Absolute informam, e o "!" marca quando as duas fontes divergem. #}
+{% macro tipo_badge(t) %}
+    {% if t and t.tipo %}
+        <span class="text-nowrap" title="{{ t.detail }}">
+            <i class="bi {{ 'bi-laptop' if t.tipo == 'Notebook' else 'bi-pc-display' }} me-1 text-secondary"></i>{{ t.tipo }}
+            {% if t.divergent %}<i class="bi bi-exclamation-triangle-fill text-warning ms-1" aria-label="Fontes divergem"></i>{% endif %}
+        </span>
+    {% else %}
+        <span class="text-secondary" title="{{ t.detail if t else '' }}">—</span>
+    {% endif %}
+{% endmacro %}
+
+{# Tabela de máquinas com seleção + barra de bloqueio/desbloqueio.
+   show_os: coluna S.O. (Módulo 4); mapa_by_device: dica "Mapa: ..." na linha (Módulo 5);
+   software_summaries: coluna "Software(s) em blacklist" (Módulo 6);
+   situacao_by_device: coluna "Situação" da visão "todos" (Módulos 1 e 4);
+   details: linha expansível com IP, localização, processador e memória (tela Geral);
+   tipo_by_device: coluna "Tipo" — Notebook/Computador, atlas/device_type.py (Envio à Obra). #}
+{% macro device_table(module, form_id, summary, show_os=False, mapa_by_device=None, software_summaries=None,
+                      situacao_by_device=None, details=False, tipo_by_device=None, hidden={}) %}
+{% set ncols = 7 + (1 if details else 0) + (1 if show_os else 0) + (1 if software_summaries else 0)
+               + (1 if situacao_by_device else 0) + (1 if tipo_by_device else 0) %}
+<form method="post" id="{{ form_id }}">
+    {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <div class="card mb-0">
+        <div class="card-header">
+            <h3 class="card-title fw-semibold">Máquinas</h3>
+            <div class="card-tools small text-secondary">{{ summary }}</div>
+        </div>
+        <div class="card-body p-0 table-scroll">
+            <table class="table table-hover {{ '' if details else 'table-striped' }} table-sm align-middle mb-0 table-atlas">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3" style="width:36px;"><input class="form-check-input" type="checkbox" id="select-all" aria-label="Selecionar todas"></th>
+                        {% if details %}<th style="width:28px;"><span class="visually-hidden">Expandir</span></th>{% endif %}
+                        <th>Nome da máquina (Absolute)</th>
+                        <th>Número de série</th>
+                        {% if tipo_by_device %}<th>Tipo</th>{% endif %}
+                        <th>Usuário logado</th>
+                        {% if show_os %}<th>S.O.</th>{% endif %}
+                        <th>Filial</th>
+                        <th>Patrimônio</th>
+                        {% if software_summaries %}<th>Software(s) em blacklist</th>{% endif %}
+                        {% if situacao_by_device %}<th>Situação</th>{% endif %}
+                        <th>Última ação</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for d in devices %}
+                    <tr {% if mapa_by_device %}title="Origem: {{ mapa_by_device.get(d.device_uid) }}"{% endif %}
+                        {% if details %}class="device-row" tabindex="0" aria-expanded="false" aria-controls="device-detail-{{ loop.index }}"{% endif %}>
+                        <td class="ps-3"><input class="form-check-input row-check" type="checkbox" name="device_uids" value="{{ d.device_uid }}"
+                                                aria-label="Selecionar {{ d.device_name }}"></td>
+                        {% if details %}<td><i class="bi bi-chevron-right device-chevron"></i></td>{% endif %}
+                        <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
+                        <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
+                        {% if tipo_by_device %}<td>{{ tipo_badge(tipo_by_device.get(d.device_uid)) }}</td>{% endif %}
+                        <td>{{ d.current_username or '—' }}</td>
+                        {% if show_os %}<td class="small">{{ d.os_name or '—' }}</td>{% endif %}
+                        <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>
+                        <td>{{ imobilizado_by_device.get(d.device_uid) or '—' }}</td>
+                        {% if software_summaries %}
+                        <td>
+                            {% for name, version, rule in software_summaries[d.device_uid].blacklisted %}
+                                <span class="badge text-bg-danger text-wrap text-start fw-normal mb-1"
+                                      title="Regra da blacklist: {{ rule }}">{{ name }}{% if version %} <span class="opacity-75">{{ version }}</span>{% endif %}</span>
+                            {% endfor %}
+                        </td>
+                        {% endif %}
+                        {% if situacao_by_device %}
+                        {% set situacao = situacao_by_device.get(d.device_uid) %}
+                        <td><span class="badge {{ 'text-bg-success' if situacao == 'Conforme' else 'text-bg-danger' }}">{{ situacao }}</span></td>
+                        {% endif %}
+                        <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
+                    </tr>
+                    {% if details %}
+                    <tr class="device-detail-row d-none" id="device-detail-{{ loop.index }}">
+                        <td colspan="{{ ncols }}" class="p-0">{{ device_details(d) }}</td>
+                    </tr>
+                    {% endif %}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
+            <button type="submit" formaction="{{ url_for(module ~ '.confirmar_bloqueio') }}" class="btn btn-danger btn-sm">
+                <i class="bi bi-lock-fill me-1"></i>Bloquear selecionadas (<span data-selected-count>0</span>)
+            </button>
+            <button type="submit" formaction="{{ url_for(module ~ '.confirmar_desbloqueio') }}" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-unlock me-1"></i>Retirar bloqueio
+            </button>
+            <span class="small text-secondary ms-auto">Bloqueio e desbloqueio sempre passam por uma tela de confirmação.</span>
+        </div>
+    </div>
+</form>
+{% endmacro %}

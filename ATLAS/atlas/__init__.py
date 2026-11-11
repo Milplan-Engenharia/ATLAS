@@ -1,0 +1,255 @@
+import os
+import secrets
+from datetime import timedelta
+
+import click
+from flask import Flask, request
+
+from atlas.catalog import visible_categories
+from atlas.config import Config, INSTANCE_DIR
+from atlas.extensions import db, login_manager
+from atlas.timezone import format_brasilia
+
+
+def create_app(config_class=Config):
+    os.makedirs(INSTANCE_DIR, exist_ok=True)
+
+    app = Flask(__name__)
+    app.config.from_object(config_class)
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(minutes=app.config["SESSION_IDLE_MINUTES"])
+    # Muda a cada início do servidor: sessões abertas antes de um reinício deixam de valer
+    # (atlas/auth.py), então reabrir o ATLAS depois de reiniciado sempre pede login.
+    app.config["BOOT_ID"] = secrets.token_hex(16)
+
+    db.init_app(app)
+    login_manager.init_app(app)
+
+    with app.app_context():
+        from atlas import models  # noqa: F401  (registra os models antes do create_all)
+        from atlas.db_migrations import run_light_migrations
+
+        # Cria só as tabelas que ainda não existem (ex.: dispatch_items do Módulo 5);
+        # colunas novas em tabelas existentes continuam em db_migrations.
+        db.create_all()
+        run_light_migrations()
+
+    from atlas import auth
+    from atlas.blueprints import (
+        contratados,
+        dashboard,
+        faturamento,
+        geral,
+        m365,
+        m365_api,
+        modulo1,
+        modulo4,
+        modulo5,
+        modulo6,
+        notificacoes,
+        registro,
+        settings,
+        telefonia,
+        usuarios,
+    )
+
+    app.register_blueprint(auth.bp)
+    app.register_blueprint(dashboard.bp)
+    app.register_blueprint(settings.bp)
+    app.register_blueprint(notificacoes.bp)
+    app.register_blueprint(geral.bp)
+    app.register_blueprint(modulo1.bp)
+    app.register_blueprint(modulo4.bp)
+    app.register_blueprint(modulo5.bp)
+    app.register_blueprint(modulo6.bp)
+    app.register_blueprint(contratados.bp)
+    app.register_blueprint(m365.bp)
+    app.register_blueprint(m365_api.bp)
+    app.register_blueprint(faturamento.bp)
+    app.register_blueprint(telefonia.bp)
+    app.register_blueprint(registro.bp)
+    app.register_blueprint(usuarios.bp)
+
+    @app.context_processor
+    def inject_catalog():
+        # atlas_test_mode: selo "Modo de teste" no topo (várias telas passam o próprio `config`).
+        from flask_login import current_user
+
+        return {"tool_categories": visible_categories(current_user), "atlas_test_mode": app.config["TEST_MODE"]}
+
+    # Datas do banco (UTC) sempre exibidas no horário de Brasília: {{ dt|brt }}.
+    app.add_template_filter(format_brasilia, "brt")
+    # Linha telefônica só com dígitos -> (31) 99999-9999.
+    from atlas.telefonia import _phone
+
+    app.add_template_filter(lambda line: _phone(line or ""), "telefone")
+    # Contadores do Absolute (ativos x agente desativado) — templates/_listagem.html (absolute_device_counts).
+    from atlas.models import Device
+
+    app.add_template_global(Device.agent_status_counts, "absolute_device_counts")
+
+    @app.after_request
+    def no_store(response):
+        # Páginas do ATLAS não ficam no cache do navegador: depois de sair (ou da sessão
+        # expirar), "Voltar"/reabrir a aba não mostra dados sem passar pelo login.
+        if request.endpoint != "static":
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    register_cli(app)
+
+    return app
+
+
+def register_cli(app: Flask):
+    @app.cli.command("init-db")
+    def init_db():
+        """Cria as tabelas do banco local (SQLite)."""
+        with app.app_context():
+            db.create_all()
+        click.echo("Banco de dados inicializado em instance/sami.db")
+
+    @app.cli.command("create-user")
+    @click.argument("username")
+    @click.password_option()
+    @click.option("--admin", is_flag=True, help="Marca o usuário como administrador (Usuários e Configurações).")
+    def create_user(username, password, admin):
+        """Cria (ou redefine a senha de) um usuário do ATLAS.
+
+        Com --admin também dá o perfil de administrador — caminho para recuperar o acesso a
+        Usuários/Configurações se nenhum administrador conseguir entrar."""
+        from atlas.models import User
+
+        with app.app_context():
+            user = User.query.filter_by(username=username).first()
+            if user is None:
+                user = User(username=username)
+                db.session.add(user)
+                click.echo(f"Criando usuário '{username}'.")
+            else:
+                click.echo(f"Usuário '{username}' já existe, redefinindo senha.")
+            user.set_password(password)
+            if admin:
+                user.is_admin = True
+                user.active = True
+                click.echo(f"'{username}' marcado como administrador.")
+            db.session.commit()
+
+    @app.cli.command("rename-user")
+    @click.argument("old_username")
+    @click.argument("new_username")
+    @click.option("--yes", is_flag=True, help="Não pede confirmação.")
+    def rename_user(old_username, new_username, yes):
+        """Renomeia o login de um usuário, inclusive no histórico.
+
+        O login é gravado como texto em todas as colunas "quem fez" (*_by: performed_by,
+        updated_by, decided_by, triggered_by...), por isso a tela Usuários não permite
+        alterá-lo. Este comando troca o login no cadastro e em todas essas colunas, numa
+        única transação. Rodar com o serviço do ATLAS parado.
+        """
+        from atlas.blueprints.usuarios import USERNAME_RE
+        from atlas.models import User
+
+        # submitted_by é o e-mail/nome de quem enviou o formulário no SharePoint, não um login do ATLAS.
+        skip_columns = {"submitted_by"}
+
+        with app.app_context():
+            user = User.query.filter_by(username=old_username).first()
+            if user is None:
+                raise click.ClickException(f"Usuário '{old_username}' não encontrado.")
+            if not USERNAME_RE.match(new_username):
+                raise click.ClickException(
+                    "Login inválido: use de 3 a 80 caracteres entre letras, números, ponto, hífen e sublinhado."
+                )
+            if User.query.filter(db.func.lower(User.username) == new_username.lower(), User.id != user.id).first():
+                raise click.ClickException(f"Já existe um usuário com o login '{new_username}'.")
+
+            columns = [
+                (table, column)
+                for table in db.metadata.sorted_tables
+                for column in table.columns
+                if column.name.endswith("_by") and column.name not in skip_columns
+            ]
+            counts = {}
+            for table, column in columns:
+                n = db.session.execute(
+                    db.select(db.func.count()).select_from(table).where(column == old_username)
+                ).scalar()
+                if n:
+                    counts[f"{table.name}.{column.name}"] = n
+
+            click.echo(f"Renomear '{old_username}' -> '{new_username}' ({user.full_name or 'sem nome'}).")
+            click.echo("Registros de histórico a atualizar:")
+            for name, n in counts.items():
+                click.echo(f"  {name}: {n}")
+            if not counts:
+                click.echo("  (nenhum)")
+            if not yes:
+                click.confirm("Confirmar?", abort=True)
+
+            try:
+                user.username = new_username
+                for table, column in columns:
+                    db.session.execute(table.update().where(column == old_username).values({column.name: new_username}))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+                raise
+            click.echo(f"Login renomeado para '{new_username}'. A senha continua a mesma.")
+
+    @app.cli.command("m365-importar-historico")
+    @click.argument("arquivo", required=False, type=click.Path(exists=True, dir_okay=False))
+    def m365_import_history(arquivo):
+        """Refaz a importação do histórico de licenças anterior à coleta (linha do tempo de
+        Microsoft > Movimentações de Licenças). Sem ARQUIVO, usa atlas/data/m365_historico_licencas.csv.
+        Normalmente não é preciso: a primeira leitura do Graph importa sozinha."""
+        from atlas import m365
+        from atlas.models import M365SkuHistory
+
+        with app.app_context():
+            if not M365SkuHistory.query.filter(M365SkuHistory.origin.is_(None)).first():
+                result = m365.refresh()
+                if result.error:
+                    raise click.ClickException(f"Sem leitura do Microsoft 365 para ancorar o histórico: {result.error}")
+            items = None
+            client = m365.client_for(m365.get_config())
+            if client is not None:
+                try:
+                    items = client.subscribed_skus()
+                except Exception as exc:
+                    click.echo(f"Graph indisponível ({exc}); licenças pela coluna sku do arquivo.")
+            click.echo(m365.import_history(arquivo or m365.HISTORY_SEED, items))
+
+    @app.cli.command("licencas-copiar-protheus")
+    @click.option("--aplicar", is_flag=True, help="Grava a cópia (sem esta opção só mostra a prévia).")
+    @click.option("--cache", "usar_cache", is_flag=True, help="Usa a cópia antiga já sincronizada em vez de ler a view.")
+    @click.option("--usuario", default="cli", show_default=True, help="Login registrado como autor da cópia.")
+    def licencas_copiar_protheus(aplicar, usar_cache, usuario):
+        """Cópia única da VIEW_BI_TI_SOFT (licenças) para o ATLAS, com padronização
+        (atlas/licencas_migracao.py). Mesma rotina do botão em Softwares > Contratados."""
+        from atlas import licencas_migracao as M
+
+        with app.app_context():
+            cfg = M.get_config()
+            if cfg.migrated_at is not None:
+                raise click.ClickException(f"a cópia já foi feita em {cfg.migrated_at:%d/%m/%Y %H:%M} (UTC) por {cfg.migrated_by}")
+            try:
+                result = M.plan(prefer_cache=usar_cache)
+            except M.MigrationError as exc:
+                raise click.ClickException(str(exc)) from exc
+            for line in M.summary_lines(result):
+                click.echo(line)
+            for p in result.licenses:
+                r = p.record
+                venc = "perpétua" if r.get("perpetua") else (f"{r['data_fim']:%d/%m/%Y}" if r.get("data_fim") else "a definir")
+                click.echo(f"  {p.codigo}  {r.get('descricao') or ''}  {venc}  {r.get('colaborador') or ''}")
+            if not aplicar:
+                db.session.rollback()
+                click.echo("Prévia apenas. Rode de novo com --aplicar para gravar.")
+                return
+            try:
+                summary = M.apply(result, usuario)
+            except M.MigrationError as exc:
+                db.session.rollback()
+                raise click.ClickException(str(exc)) from exc
+            db.session.commit()
+            click.echo(f"Cópia gravada: {summary['licencas']} licença(s).")

@@ -1,0 +1,880 @@
+# ATLAS — Auditoria de TI, Licenças, Ativos e Segurança
+
+> Até nov/2026 o sistema se chamava **SAMI**. As pastas `../v1.0` e `../v1.2` são o histórico
+> do SAMI e não são mais alteradas; o desenvolvimento segue nesta pasta (`ATLAS`). A migração de
+> um servidor com o SAMI está em `DEPLOY.md` ("Migração do SAMI para o ATLAS").
+
+Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAMI.docx`.
+
+> **v1.2** = mesma aplicação da v1.0 com a interface refeita sobre o template
+> **AdminLTE 4.10** (Bootstrap 5.3). A pasta `../v1.0` continua utilizável como versão
+> anterior (com o próprio `instance\`, congelado no momento da troca) — ver
+> "Interface (AdminLTE)" abaixo e o histórico em `../CONTEXTO_PROJETO.md`.
+
+> **Retomando este projeto numa conversa nova?** Leia primeiro
+> [`../CONTEXTO_PROJETO.md`](../CONTEXTO_PROJETO.md) — histórico completo do que foi construído,
+> decisões tomadas, bugs reais já encontrados/corrigidos (não redescobrir) e pendências
+> conhecidas. Este README aqui é a referência técnica granular; aquele é o contexto/narrativa.
+
+## Status atual
+
+- [x] Login (usuário/senha próprios do ATLAS)
+- [x] Cadastro de usuários (menu **Usuários**): nome, sobrenome, e-mail, login, senha e
+      ativo/inativo. Sem perfis de permissão por enquanto; sem exclusão (desativar preserva
+      o vínculo com o log de auditoria) e o login não é editável depois do cadastro.
+- [x] Tela de configuração de credenciais (Absolute + Protheus + EMC, cifradas em repouso)
+- [x] Mapeamento de filial x número de contrato EMC (tela de Configurações)
+- [x] Cliente da API do Absolute v3 (autenticação JWS/HS256, listagem de dispositivos, freeze/remove-freeze)
+- [x] Cliente da API "Itens Contrato" da EMC (token + listagem de itens contratados),
+      sincronizado junto com o Absolute pelo botão "Atualizar dados" e cacheado localmente
+      (`emc_contract_items`) do mesmo jeito que os dispositivos do Absolute
+- [x] **Bug corrigido**: `sync_absolute`/`sync_emc` faziam só upsert — uma máquina removida/
+      desenrolada do Absolute (ou item de contrato encerrado na EMC) nunca saía do cache
+      local, e continuava aparecendo nas telas do ATLAS indefinidamente. Agora cada sync poda
+      do cache tudo que não veio na resposta mais recente (`atlas/data_sync.py`).
+- [x] Colunas **Filial** e **Patrimônio** no Módulo 1 (helper pronto para os módulos 2/3):
+      cruzam o número de série do Absolute com o cache da EMC (últimos 8 dígitos) —
+      Filial via número de contrato → mapeamento em Configurações; Patrimônio direto do
+      campo `imobilizado` do item de contrato
+- [x] Módulo 1 — Computer Name (nomenclatura fora do padrão EMC+PATRIMONIO), com
+      atualização de dados, seleção, confirmação explícita de bloqueio/desbloqueio,
+      log de auditoria, exportação CSV e filtro de texto por coluna
+      (Nome, Série, Usuário, Filial, Patrimônio, Última ação)
+- [x] Módulo 4 — Windows 10 (fim de suporte da Microsoft): mesma estrutura do
+      Módulo 1, trocando a coluna "Status do agente" por "S.O.", cruzando
+      `operatingSystem.name` do Absolute; usa o mesmo cache/sync compartilhado
+- [x] Ação **Retirar bloqueio** (remove-freeze) em todos os módulos, com a mesma tela de
+      confirmação explícita e o mesmo log de auditoria do bloqueio — `atlas/block_actions.py`
+      centraliza freeze/remove-freeze + audit_log para não duplicar essa lógica por módulo
+- [x] Tela **Registro** — histórico consolidado de bloqueios/desbloqueios de todos os
+      módulos, com os mesmos filtros de texto por coluna + filtro por período (data de/até)
+      e exportação CSV
+- [x] Menu lateral (AdminLTE): Início · **Auditoria** (por seção: **Dispositivos** com
+      Geral, Envio à Obra, Nome do Dispositivo, Windows 10 e os planejados; **Microsoft** com
+      Faturamento e Movimentações de Licenças; **Softwares** com Geral e Contratados; **Rede**
+      e **Telefonia** "em breve", no fim) · **Histórico** (Registro, de todo o ATLAS) · Usuários ·
+      Configurações. Clicar numa seção só a expande — toda tela é um módulo. Categorias/módulos
+      definidos num lugar só: `atlas/catalog.py` (usado pelo menu, pela tela Início e pelos
+      rótulos da tela Registro), em ordem alfabética, com o "Geral" (`first=True`) primeiro em
+      cada seção e as seções sem módulo implantado no fim. A tela mostra só o nome (ex.: "Geral");
+      o id do módulo (`geral`, `modulo6`) fica só no código, nas URLs e no `audit_log.module` — no
+      Registro os dois "Geral" continuam como "Dispositivos" e "Softwares" (`log_label`)
+- [x] Tela Início: categorias de ferramentas recolhíveis (estado lembrado no navegador) e
+      botão **Atualizar dados** em "Status das integrações" (Absolute + EMC + mapas, mesmo
+      intervalo mínimo de 30 min dos módulos). Lógica do botão compartilhada em
+      `atlas/sync_ui.py` (intervalo mínimo + mensagens), usada também pelos Módulos 1, 4 e 5
+- [x] **Contadores do Absolute iguais ao painel oficial**: todas as telas e mensagens mostram
+      só agentes ativos ("837 dispositivo(s) com agente ativo"). Os registros com agente
+      desativado que a API também devolve (ex.: registro antigo de máquina reinstalada)
+      ficam no cache como histórico, mas não são exibidos nem contados em lugar nenhum
+      (pedido do usuário). `Device.agent_status_counts()` (global `absolute_device_counts`,
+      usado em `templates/_listagem.html` e na tela Início)
+- [x] Módulo 5 — Envio à Obra: calendário de despachos (mapas de movimentação da
+      logística, tabela `dispatch_items`) → máquinas do dia → bloqueio com confirmação
+- [x] Login obrigatório ao reabrir o ATLAS: sessão expira por inatividade
+      (`SESSION_IDLE_MINUTES`, padrão 30) e a cada reinício do servidor; páginas com
+      `Cache-Control: no-store`
+- [x] Filtros com valores conhecidos (filial, última ação, S.O., módulo, ação, status,
+      analista) são caixas de marcar (várias opções), não texto digitado
+- [x] Botão **Inconsistências contratuais** em Configurações → Absolute: exporta CSV com as
+      máquinas que existem no Absolute mas não têm item de contrato correspondente na EMC
+      (mesmo cruzamento por número de série dos outros relatórios)
+- [x] Todas as listagens de máquinas (Módulo 1, Módulo 4, Inconsistências contratuais) só
+      mostram dispositivos com `agentStatus == "A"` (agente ativo) — `Device.active_query()`
+      em `atlas/models.py`. A tela Registro **não** filtra por isso, de propósito: é um log
+      histórico, e um agente desativado depois da ação não deve apagar o registro dela.
+- [x] Módulo 6 — Softwares: inventário de softwares do Absolute x blacklist/whitelist
+      (Configurações → Absolute → Softwares); chave "apenas inconformidades" x todas as máquinas
+- [ ] Módulo 2 — User Login (usuário logado x colaborador, Protheus)
+- [ ] Módulo 3 — Active Register (máquina sem registro ativo, Protheus)
+- [ ] Usar "máquina ainda contratada" (presença/ausência no cache da EMC) como critério de
+      auditoria — hoje só a Filial é exibida, a informação de contrato ativo ainda não vira coluna
+- [ ] Leitura da view do Protheus (pyodbc) — necessária para os módulos 2 e 3
+- [ ] Retenção/expurgo de logs (a tela de Registro já existe, mas ainda lista tudo — sem
+      job de expurgo, `audit_log` cresce indefinidamente; hoje só há uma trava de leitura,
+      `MAX_ROWS = 5000`, em `atlas/blueprints/registro.py`)
+
+## Interface (AdminLTE)
+
+A partir da v1.2 o visual usa o **AdminLTE 4.10** (licença MIT), sem build/Node: só os
+arquivos prontos, todos servidos localmente (o ATLAS não depende de CDN/internet para a tela).
+
+- `atlas/static/adminlte/` — `css/adminlte.min.css` (já inclui o Bootstrap 5.3),
+  `js/adminlte.min.js`, `vendor/` (Bootstrap 5.3.8 bundle, Bootstrap Icons 1.13.1,
+  OverlayScrollbars 2.11, fonte Source Sans 3), `img/` (logos da Milplan: colorido para o
+  tema claro, texto branco para o escuro).
+- `atlas/static/adminlte/css/atlas.css` e `js/atlas.js` — ajustes e comportamentos do ATLAS
+  (tabelas com cabeçalho fixo, calendário do Módulo 5 e botão de recolhê-lo, botão
+  "marcar todas" + contador de selecionadas, filtros por opções, categorias recolhíveis
+  da tela Início). `js/theme-init.js` aplica o tema claro/escuro antes de desenhar a página.
+- Templates: `base.html` (cabeçalho, menu lateral, mensagens), `_ui.html` (mensagens,
+  info-box, card de filtros, lista vazia, selo de última ação), `_listagem.html` (tabela de
+  máquinas com bloqueio/desbloqueio dos Módulos 1, 4 e 5), `_filters.html` (filtros).
+- Botões "Exportar CSV"/"Reimportar mapas" usam a classe `btn-export` (branco no tema
+  escuro). Ícones: Bootstrap Icons (`bi-*`); ícones de categoria/módulo ficam em `base.html`.
+- Tela Início: card **Operações nos últimos 30 dias** = linhas do `audit_log` com
+  `created_at` nos últimos 30 dias (uma por máquina por ação) — calculado em
+  `atlas/blueprints/dashboard.py`.
+- Estado de interface lembrado só no navegador (`localStorage`): tema, categorias
+  recolhidas, calendário do Módulo 5 recolhido, aba de Configurações.
+
+## Rodando localmente
+
+```bash
+python -m venv venv
+venv\Scripts\pip install -r requirements.txt
+venv\Scripts\python -m flask --app run.py init-db
+venv\Scripts\python -m flask --app run.py create-user admin
+venv\Scripts\python run.py
+```
+
+Acesse http://localhost:5000. Isto é só para desenvolvimento — para colocar o ATLAS num
+servidor acessível pela equipe (Waitress + serviço do Windows, `.env`, backup), ver
+[`DEPLOY.md`](DEPLOY.md). O comando `create-user` pede a senha interativamente
+para criar o primeiro usuário; os demais são cadastrados pela tela **Usuários**.
+
+## Configuração de credenciais
+
+Antes de usar o Módulo 1, configure em **Configurações**:
+
+- **Absolute**: região (define a URL de API), Token ID e Secret Key de um token
+  gerado no Secure Endpoint Console com **criptografia simétrica (HS256)**. O botão
+  "Testar conexão" chama `GET /v3/reporting/devices` para validar as credenciais.
+- **Protheus**: servidor, banco, usuário e senha (usados pelos Módulos 2 e 3, ainda
+  em desenvolvimento — hoje só ficam salvos, sem uso ainda).
+- **EMC** (fornecedor do Absolute, API "Itens Contrato"): CNPJ e Chave API. Usada para
+  saber a qual filial cada máquina pertence (via `numeroContrato` → `serie`, que bate com
+  o número de série do Absolute/Protheus). O botão "Testar conexão" chama `POST /v1/token`.
+- **Filiais x número de contrato (EMC)**: a EMC identifica os equipamentos por número de
+  contrato; nesta tabela o analista mapeia cada número de contrato para o nome de filial
+  usado internamente. Sem esse mapeamento cadastrado, a coluna Filial fica em branco
+  mesmo com os dados da EMC sincronizados.
+
+As secrets (Client Secret / senha do Protheus) são cifradas com uma chave gerada
+automaticamente em `instance/secret.key` no primeiro uso. **Esse arquivo não pode
+ser perdido nem versionado** — sem ele as credenciais salvas não podem ser
+decifradas (já está no `.gitignore`).
+
+## Dispositivos > Geral
+
+Todos os dispositivos com agente ativo, sem regra de conformidade — para bloquear ou
+desbloquear qualquer máquina, com a mesma seleção, confirmação e `audit_log`
+(`module="geral"`) dos outros módulos (`atlas/blueprints/geral.py`). Cada linha expande ao
+clicar (a caixa de seleção só marca) e mostra, além das colunas, IP local e público,
+última localização (cidade/estado/país, coordenadas com link para o mapa, data e precisão),
+processador (modelo, núcleos, threads, frequência) e memória RAM. Esses dados vêm do mesmo
+`GET /v3/reporting/devices` do "Atualizar dados" (campos `localIp`, `publicIp`, `cpu`,
+`totalPhysicalRamBytes` e `geoData`, gravados em colunas novas de `devices`). Filtro extra
+por IP; CSV com todos os detalhes.
+
+### Solicitações de desbloqueio pelo formulário das filiais
+
+Os analistas das obras/filiais não acessam o ATLAS: eles preenchem um formulário (Microsoft
+Lists/Forms) que grava a resposta numa lista do SharePoint — Número de Patrimônio, Número de
+Série e o termo de responsabilidade assinado (anexo). O ATLAS lê essa lista pelo Microsoft
+Graph (`atlas/sharepoint_client.py`, somente leitura) e processa cada resposta nova
+(`atlas/unlock_requests.py`):
+
+1. **Confere os dados** — o patrimônio existe nos contratos da EMC; o número de série
+   informado é o da EMC para esse patrimônio (últimos 8 dígitos); há máquina com agente
+   ativo no Absolute com essa série; o termo foi anexado (opcional em Configurações).
+   Qualquer divergência: solicitação **Recusada**, nada é desbloqueado.
+2. **Desbloqueia** (remove-freeze, com `audit_log` `module="geral"`, analista "Formulário
+   (e-mail de quem enviou)") e a solicitação fica **Aguardando aprovação**.
+3. **Um analista valida o termo** na seção "Pendentes de aprovação" da tela Geral (atalho e
+   card "Análises pendentes" na tela Início): **Termo OK** aprova; **Bloquear novamente**
+   passa pela tela de confirmação (mensagem + motivo) e deixa a solicitação **Rebloqueada**,
+   aguardando um novo formulário. Falhas do Absolute ao desbloquear são tentadas de novo
+   até 5 vezes ("Erro no desbloqueio").
+
+O termo **não é guardado** no ATLAS: a tela mostra o link para a resposta no SharePoint (o
+anexo fica no item da lista) ou, se a coluna do termo for apontada e tiver links, para o
+arquivo. Tabelas: `unlock_requests` (uma linha por item da lista, chave `sp_item_id`) e
+`unlock_request_log` (Registro → aba **Solicitações de desbloqueio**, com CSV).
+
+A chave **Exibir desbloqueios por formulário** da tela Geral troca a lista de dispositivos
+pela lista de todas as solicitações (filtros por patrimônio, série, máquina, quem enviou e
+situação).
+
+**Leitura da lista**: tarefa agendada **"ATLAS - Solicitacoes"** (a cada 5 min, criada pelo
+instalador; `-SolicitacoesIntervalMinutes`) rodando `scripts/processar_solicitacoes.py`
+(log em `logs/processar_solicitacoes.log`, só quando algo acontece), e botão **Buscar
+solicitações agora** na tela Geral.
+
+**Configuração** — Configurações → aba **SharePoint (solicitações)**:
+1. Registrar um aplicativo no Microsoft Entra ID com a permissão de aplicativo
+   **Microsoft Graph → Sites.Selected** (consentimento do administrador) e conceder a ele
+   leitura (`read`) só no site da lista; criar um segredo (client secret).
+2. Informar tenant ID, client ID, segredo e a URL do site → **Salvar e entrar** (o ATLAS
+   resolve o site pelo Graph).
+3. Escolher a lista e apontar as colunas de patrimônio e de número de série (e, opcional, a
+   do termo); definir a data a partir da qual as respostas valem e **ativar**. Respostas
+   anteriores a essa data são ignoradas (sem data, vale a partir do momento da ativação).
+
+## Módulo 1 — Computer Name
+
+Compara `deviceName` (Absolute) contra o padrão `EMC` + dígitos, com ou sem hífen
+(`NAME_PATTERN = ^EMC-?\d+$` em `atlas/blueprints/modulo1.py` — "EMC81577" e "EMC-81577"
+são ambos conformes). Fluxo:
+
+1. **Atualizar dados**: chama `atlas/data_sync.py::sync_all`, que busca todos os dispositivos
+   no Absolute (paginado) e todos os itens de contrato na EMC, gravando cada um no seu
+   cache local (`devices` / `emc_contract_items`) com o mesmo padrão de upsert — e removendo
+   do cache tudo que não veio na resposta mais recente (máquina desenrolada, contrato
+   encerrado etc.), para não deixar dado morto aparecendo nas telas. A mensagem de sucesso
+   mostra quantos registros foram removidos, quando houver. Limitado a 1 atualização a cada
+   30 min (`Config.MIN_SYNC_INTERVAL_MINUTES`), conforme a especificação — o intervalo é
+   controlado pelo `SyncState` do Absolute e vale para os dois em conjunto.
+   Esse mesmo `sync_all` deve ser reaproveitado pelos Módulos 2 e 3.
+2. A lista mostra apenas as máquinas fora do padrão, com as colunas **Filial** e
+   **Patrimônio** calculadas em tempo de render por `atlas/emc_lookup.py::build_emc_info_by_serial`:
+   número de série do Absolute → (últimos 8 dígitos) → `serie` no cache da EMC →
+   `imobilizado` (Patrimônio, direto) e `numeroContrato` → filial mapeada em Configurações.
+3. Selecionar máquinas → **Bloquear máquinas selecionadas** ou **Retirar bloqueio** (dois
+   botões no mesmo formulário, via `formaction`) → tela de confirmação explícita
+   compartilhada (`templates/confirmar_acao.html`, obrigatória, nunca pulada, já mostra
+   Filial e Patrimônio) → chamada real a `POST /v3/actions/requests/freeze` ou
+   `POST /v3/actions/freeze/remove-freeze`, via `atlas/block_actions.py`.
+4. Cada tentativa é gravada em `audit_log` (sucesso ou falha, freeze ou remove-freeze).
+   Uma falha marca a máquina com o selo "Falha — repetir" na listagem, para nova
+   tentativa manual (nunca automática).
+5. A listagem tem filtro de texto por coluna (nome, série, usuário, filial, patrimônio,
+   última ação), via querystring (`?f_device_name=...`), usando `atlas/table_filters.py`
+   — o mesmo helper (e o mesmo `atlas/block_actions.py`) já é reaproveitado pelo Módulo 4
+   e deve seguir sendo usado pelos Módulos 2 e 3.
+
+## Módulo 4 — Windows 10
+
+Mesma estrutura do Módulo 1 (sync compartilhado, seleção, bloqueio/desbloqueio,
+confirmação, audit log, filtros, CSV), mudando apenas o critério da lista e a coluna
+"Status do agente" → "S.O.":
+
+- Lista dispositivos cujo `operatingSystem.name` (cache local `devices.os_name`) contém
+  "windows 10" — ver `atlas/blueprints/modulo4.py::_is_windows10`.
+- Windows 10 e 11 compartilham a mesma numeração de kernel (`10.0.x`); confirmado com
+  dados reais que o Absolute diferencia corretamente por nome (`operatingSystem.name`
+  vem "Microsoft Windows 10 Pro" ou "...11 Pro"), sem precisar inferir pelo build.
+- `operatingSystem` só é gravado no cache a partir da sincronização feita **depois** dessa
+  funcionalidade existir — dispositivos sincronizados antes ficam com `os_name` vazio
+  (e portanto fora da lista) até a próxima atualização de dados.
+
+## Tela Registro
+
+Histórico consolidado de todas as ações de bloqueio/desbloqueio já registradas em
+`audit_log`, de qualquer módulo (`atlas/blueprints/registro.py`):
+
+- Mesmas colunas/filtros de texto dos módulos (nome, série, usuário logado, filial,
+  patrimônio), calculados a partir do **número de série gravado no próprio log** — não
+  do cache atual do dispositivo, para refletir o estado real no momento da ação mesmo
+  que a máquina tenha sido renomeada ou trocado de contrato depois.
+- Filtros adicionais próprios da tela: módulo de origem, ação (bloqueio/desbloqueio),
+  status (sucesso/falha) e analista que confirmou — mais um filtro por período
+  (`date_from`/`date_to`).
+- Exportação CSV que respeita os filtros ativos (o link já inclui a querystring atual).
+- `MAX_ROWS = 5000`: sem rotina de retenção ainda (seção 8 da especificação prevê
+  expurgo após um período, ex. 1 ano), a tela sempre carrega os N registros mais
+  recentes para não crescer sem limite. Ajustar/remover quando a retenção existir.
+
+## Inconsistências contratuais (Configurações → Absolute)
+
+Botão que só exporta um CSV (sem tela própria) com as máquinas que existem no cache do
+Absolute mas **não têm nenhum item de contrato correspondente na EMC**
+(`atlas/blueprints/settings.py::inconsistencias_contratuais_csv`):
+
+- Cruzamento pelo número de série (últimos 8 dígitos, mesma regra — `atlas/emc_lookup.py`):
+  para cada dispositivo do Absolute, verifica se a chave de série existe entre os itens
+  de contrato da EMC já sincronizados; se não existir (ou o dispositivo não tiver número
+  de série), a máquina entra no relatório.
+- Colunas: número de série, nome da máquina, último usuário logado
+  (`currentUsername`) e data/hora do último login/sincronização do agente
+  (`lastConnectedDateTimeUtc`, novo campo `devices.last_connected_at`, adicionado
+  via `atlas/db_migrations.py` e preenchido a partir da próxima sincronização).
+- Testado com dados reais: 20 de 866 dispositivos do Absolute sem contrato correspondente
+  na EMC — bate exatamente com a diferença (861 sincronizados − 841 que batem por série)
+  observada quando a integração com a EMC foi validada.
+
+## Módulo 5 — Envio à Obra
+
+Objetivo: máquinas recém-enviadas pela sede às filiais ficam bloqueadas até a TI da sede
+liberar. Fontes: os mapas de movimentação de equipamento da logística (planilhas `.xls`) para
+os notebooks e os comprovantes de entrega da EMC (e-mail) para os desktops.
+
+- **Coluna "Tipo" (Notebook / Computador)** — `atlas/device_type.py`. Referência: a descrição do
+  item na EMC (`emc_contract_items.modelo`, "NOTEBOOK ..." / "COMPUTADOR ..."), conferida com o
+  `chassisType` do Absolute (SMBIOS: 10 = notebook, 3 = desktop; coluna `devices.chassis_type`,
+  gravada pelo "Atualizar dados"). A EMC decide quando a descrição é conclusiva; senão (ex.:
+  "WS ...", ou sem item na EMC) vale o Absolute; se as duas discordarem, fica a EMC com um "!"
+  de divergência na tela (a dica mostra as duas fontes). Patrimônio sem máquina no Absolute:
+  EMC pelo patrimônio ou a descrição do comprovante. Conferido em 13/10/2026: nas 856 máquinas
+  ativas as fontes concordam (692 notebooks, 163 computadores, 1 "WS" = Precision 3591 portátil).
+  Filtro "Tipo" e coluna `tipo` no CSV.
+- **Desktops (comprovantes da EMC)** — os desktops não passam pela TI: a EMC entrega direto na
+  obra e manda o e-mail "Comprovante de Entrega" (de `naoresponda@emc.com.br` para
+  `automation@milplan.com.br`) com um PDF dos itens. `atlas/comprovantes_emc.py` lê a Caixa de
+  Entrada pelo Microsoft Graph (permissão de aplicativo **Mail.Read**, somente leitura — nada é
+  movido nem marcado como lido), e `atlas/comprovante_pdf.py` (pdfplumber) extrai O.S., contrato,
+  data e a tabela "Nº | ITEM | MODELO" (ITEM = patrimônio, MODELO = descrição). Os itens cuja
+  descrição tem uma das palavras-chave (padrão `COMPUTADOR`) entram em `dispatch_items` com
+  `origem="comprovante"` e a data/hora de recebimento do e-mail como data do envio; série e
+  contrato vêm do cache da EMC pelo patrimônio (itens ainda fora do cache são conferidos de
+  novo a cada leitura). Cada e-mail é lido uma vez (`emc_receipts`; os com erro de leitura são
+  tentados até 5 vezes). A leitura dos mapas só regrava os itens `origem="mapa"`.
+  Configuração em **Configurações → Conexões → Comprovantes EMC** (caixa, remetente, assunto,
+  palavras-chave, data inicial e o aplicativo — o mesmo do SharePoint ou outro); roda pela
+  tarefa **"ATLAS - Comprovantes"** (`scripts/sync_fontes.py comprovantes --agendado`, na
+  periodicidade configurada) e pelo botão **Ler comprovantes da EMC** da tela.
+
+- **Dados** — tabela `dispatch_items` (`DispatchItem` em `atlas/models.py`), uma linha por
+  patrimônio encontrado nos mapas. Preenchida por `atlas/data_sync.py::sync_despachos`, que
+  usa `atlas/mapas_movimentacao.py` para ler as planilhas e o cache da EMC
+  (`emc_contract_items`) para achar série/contrato pelo `imobilizado`. Diferente dos caches
+  do Absolute/EMC, é **regerada por inteiro** a cada sincronização (a fonte não tem chave
+  estável — mapa editado, renumerado, "- Copia"...); se havia mapas mas nenhum pôde ser
+  lido, a tabela anterior é mantida. Atualizada por: botão **Atualizar dados** (Absolute +
+  EMC + mapas, com o mesmo intervalo mínimo de 30 min), botão **Reimportar mapas** (só as
+  planilhas, sem intervalo mínimo) e o script agendado (seção abaixo).
+- **Mapas considerados** — `Config.MAPAS_DIR` (padrão: `MAPA EQUIPAMENTOS SUP` sincronizado
+  em `%USERPROFILE%\MILPLAN ENGENHARIA S.A\FIN - TI - Documentos\Documentacao\Registros GAT\`;
+  env `ATLAS_MAPAS_DIR`), arquivos com "Notebook" no nome e **data de modificação** ≥
+  `Config.MAPAS_DESDE` (padrão 2026-01-01; env `ATLAS_MAPAS_DESDE`) — por isso um mapa de
+  2025 editado em 2026 também entra.
+- **Leitura da coluna C** — linhas entre o cabeçalho "Descrição" e o rodapé "FAVOR
+  DEVOLVER". Numa célula texto, cada sequência só de dígitos é um patrimônio (várias →
+  um cada, `multiplos_patrimonios`); sequências com letras são número de série escrito à
+  mão e são ignoradas (`195939 / PE0FLW90` → `195939`). Células sem dígitos (`/`, `N/A`,
+  `DOAÇÃO`) são ignoradas. Patrimônio casa com o `imobilizado` da EMC sem zeros à
+  esquerda; não encontrado → status `Erro` (mapas de devolução caem aqui naturalmente).
+- **Tela** — abre num calendário mensal com a quantidade de patrimônios despachados por
+  dia (data do despacho = data de modificação do mapa, hora local). Escolhido o dia, lista
+  as máquinas do Absolute (agente ativo) cujo número de série (últimos 8 dígitos) bate com
+  o `numero_serie` do despacho — mesmas colunas, filtros, seleção, confirmação explícita
+  (`confirmar_acao.html`) e `audit_log` (`module="modulo5"`) do Módulo 1. Abaixo, os
+  patrimônios do dia **sem máquina para bloquear**, com o motivo ("não existe na EMC" ou
+  "sem máquina com agente ativo no Absolute"). Exportação CSV do dia inclui os dois grupos.
+- **Atenção**: a data do despacho é a data de modificação do arquivo — se alguém editar um
+  mapa antigo, os itens dele "mudam de dia" no calendário.
+
+## Módulo 6 — Softwares
+
+Objetivo: acompanhar os softwares instalados em cada máquina e apontar os que não
+deveriam estar instalados.
+
+- **Dados** — tabela `installed_software` (`InstalledSoftware`), cache de
+  `GET /v3/reporting/applications` do Absolute (`AbsoluteClient.list_applications`), uma
+  linha por dispositivo x aplicativo. `atlas/data_sync.py::sync_softwares` segue o padrão
+  dos outros caches: upsert pela chave da API (`deviceAppId`) + poda do que não veio mais
+  (nunca apaga se a resposta vier vazia). Volume medido em 05/10/2026: ~60 mil instalações
+  em 837 máquinas, ~60 s só de API (páginas de 10.000 levam 7–15 s; por isso o cliente usa
+  timeout de 120 s nessa consulta). O token do Absolute precisa ter permissão de leitura de
+  softwares (Software reporting).
+- **Atualização** — só pela tarefa agendada **"ATLAS - Softwares"** (diária, 03:00, criada
+  pelo instalador; `-SoftwaresAt` muda o horário), que roda `scripts/sync_softwares.py`
+  (log em `logs/sync_softwares.log`, novas tentativas em falha passageira do Absolute). O
+  botão **Atualizar dados** das telas não atualiza mais os softwares — é a integração mais
+  pesada (~90 s de API em 07/10/2026). Para rodar fora do horário: `Start-ScheduledTask
+  "ATLAS - Softwares"` no servidor (ou `scripts\sync_softwares.bat`).
+- **Instalados recentemente pela primeira vez no parque** — seção no topo da tela (períodos
+  de 7 a 90 dias, padrão 30): softwares cuja primeira detecção em qualquer máquina caiu no
+  período, com as máquinas que os têm e os mesmos botões **Blacklist**/**Whitelist**. A data
+  vem da tabela `software_first_seen` (`SoftwareFirstSeen`), mantida pelo `sync_softwares`:
+  uma linha por nome normalizado, com a detecção mais antiga já vista
+  (`firstDetectDateTimeUtc`, ou a data de instalação). Não é podada — software desinstalado
+  de todo o parque e reinstalado depois não volta a aparecer como novo. Softwares da
+  whitelist não aparecem (só a contagem no rodapé).
+- **Regras** — tabela `software_rules` (`SoftwareRule`), editada em Configurações →
+  Absolute → Softwares (só administradores). O nome cadastrado é procurado *dentro* do nome
+  do software, sem diferenciar maiúsculas (`atlas/software_rules.py`). **Blacklist**: não
+  deveria estar instalado → inconformidade. **Whitelist**: não é exibido no módulo. Se casar
+  com as duas, a blacklist prevalece. A tela mostra, por regra, quantos nomes de software do
+  inventário ela pega (para conferir se a regra ficou ampla demais).
+- **Tela** — chave **Exibir apenas inconformidades** (padrão ligada): máquinas com software
+  em blacklist, com a mesma seleção, confirmação e `audit_log` (`module="modulo6"`) dos
+  outros módulos de bloqueio. Desligada: todas as máquinas (agente ativo), também com
+  seleção + **Bloquear/Retirar bloqueio** (a confirmação volta para esta visão), cada uma
+  expansível ao clicar — a lista de softwares é carregada sob demanda
+  (`/modulo6/dispositivo/<uid>`), blacklist primeiro e em vermelho. Exportar CSV segue a
+  visão e os filtros atuais (uma linha por máquina x software).
+- **Último estado da tela, por usuário** — tabela `user_preferences` (`atlas/preferencias.py`),
+  no banco (acompanha o analista em qualquer computador). Visão ("Exibir apenas
+  inconformidades"), filtros e período de "Instalados recentemente" ficam na URL e são
+  gravados a cada abertura; abrir `/modulo6/` sem parâmetros (menu, Início, volta de
+  bloqueio/marcação) restaura o último estado. Links da tela que levam ao estado padrão
+  usam `?padrao=1` para não restaurar o antigo. Seções Filtros e Instalados recentemente
+  abertas/recolhidas são gravadas a cada clique (`POST /modulo6/preferencias/secao`).
+- **Marcar softwares (administradores)** — na linha expandida, cada software tem os botões
+  **Blacklist**/**Whitelist**. As marcações valem pelo nome (marcado em uma máquina, aparece
+  marcado em todas) e ficam guardadas na aba do navegador (`sessionStorage`) até confirmar
+  ou limpar. **Confirmar** abre `/modulo6/softwares/confirmar`: o que vai para cada lista,
+  quantas máquinas cada regra afeta, conflitos (já está em alguma lista) e avisos (ex.:
+  whitelist que não esconde nada porque a blacklist prevalece). Só depois de confirmar é
+  gravado (`/modulo6/softwares/aplicar`, que revalida tudo).
+- **Log** — tabela `software_rule_log` (`SoftwareRuleLog`): toda inclusão/remoção nas
+  listas, pelo Módulo 6 ou por Configurações. Tela **Registro → aba "Listas de softwares"**
+  (`/registro/softwares`), com filtros e CSV próprios, separada do log de bloqueios.
+
+## Softwares > Contratados (licenças de software)
+
+Gestão das licenças de software contratadas, **feita só no ATLAS** desde nov/2026
+(`atlas/licencas.py`, `atlas/licencas_migracao.py`, `atlas/blueprints/contratados.py`,
+URL `/softwares/contratados/`).
+
+- **Cópia única da view do Protheus** — a VIEW_BI_TI_SOFT (tabela ZZY) não é mais lida
+  periodicamente: é copiada uma vez, no servidor de produção (o único que alcança o Protheus),
+  pelo botão **Ver prévia da cópia** da tela (administradores) ou por
+  `flask licencas-copiar-protheus [--aplicar] [--cache] [--usuario LOGIN]`. A prévia não grava
+  nada; ao confirmar, a cópia é gravada numa transação, a fonte agendada "View do Protheus" é
+  desligada e o instalador remove a tarefa "ATLAS - Protheus". Se o Protheus não responder, a
+  prévia usa a cópia que a sincronização antiga já tinha deixado no banco. Só pode ser feita
+  uma vez (`license_config`).
+- **Padronização na cópia** — textos sem espaços sobrando, em maiúsculas; NF sem zeros à
+  esquerda; **cada linha da view é uma licença** (linhas com o mesmo ZZY_CODIGO são licenças
+  distintas); código `SIGLA-NNNN` (a primeira linha de um código fica com ele, as demais — e
+  código vazio, fora do padrão ou de outra sigla — recebem o próximo número livre: todo código
+  é único); mesmo software em siglas diferentes vira um só; grafias do mesmo fornecedor
+  unificadas (`supplier_key`: sem acentos, pontuação e palavras genéricas como COMERCIO/LTDA);
+  sem vencimento e não locada = perpétua; locada sem vencimento = pendência de cadastro. A
+  prévia mostra só as licenças como ficarão no ATLAS; o ATLAS não guarda o código antigo nem um
+  relatório de como os dados estavam no Protheus. Licenças já sincronizadas antes são
+  reaproveitadas (mesmo id: avisos já enviados continuam valendo).
+- **Identificação** — catálogo de softwares (`software_products`: sigla única que forma os
+  códigos, nome único, licenciamento padrão) e de fornecedores (`software_suppliers`: nome
+  único, CNPJ único — a chave para reconhecer o fornecedor nas notas fiscais), com renomear
+  (propaga às licenças) e mesclar fornecedores duplicados (tela **Catálogo**).
+- **Licença** — software do catálogo, código gerado, chave cifrada, perpétua ou vencimento,
+  valor pago (`valor_centavos`), fornecedor, NF, data da NF, locado, filial, status,
+  colaborador. Pendências de cadastro (sem vencimento definido, fornecedor ou software do
+  catálogo) aparecem no indicador e no filtro "Cadastro"; valor pago é opcional.
+- **Dia a dia** (ficha da licença) — **Renovar**: NF, data, valor, fornecedor e vencimento
+  (sugerido = data da NF + 12 meses; ou perpétua); o período vira histórico em
+  `software_license_renewals`. **Trocar colaborador**: busca no cadastro de colaboradores do
+  Protheus (último snapshot do Faturamento Microsoft) ou digitação; histórico em
+  `software_license_assignments`; "Liberar" deixa a licença sem colaborador. Colaborador
+  desligado no Protheus é apontado na lista (indicador e filtro "Uso"): desligado = todos os
+  registros dele na view com DEMISSA preenchida (registro sem DEMISSA = ativo; SITUACAO não conta;
+  matrícula com registro desligado e outro ativo, ou ativo com o mesmo nome em outra matrícula = ativo).
+- **Permissão** "Licenças de software" (Usuários): cadastrar, renovar, trocar colaborador,
+  editar o catálogo, importar planilha e ver chaves. A cópia do Protheus é só de administradores.
+- **Chave de ativação** — cifrada no banco e nunca no HTML: o olho busca em
+  `POST /softwares/contratados/chaves`; cada chave exibida e cada alteração vão para
+  `license_log` (Registro → aba **Licenças**).
+- **Operações em massa na lista** (permissão "Licenças de software") — checkboxes nas licenças
+  (e "marcar todas" da lista filtrada). **Excluir selecionadas** só habilita com licenças de um
+  mesmo software; **Renovar selecionadas** só com licenças de mesmo vencimento (todas com data,
+  nenhuma perpétua). As duas abrem uma tela de confirmação com as licenças marcadas (nada é
+  gravado antes); o servidor confere as mesmas regras ao abrir e ao confirmar
+  (`contratados.bulk_error`). Renovação: um período novo igual para todas (NF, data da NF,
+  vencimento, fornecedor; valor em branco = cada licença mantém o seu), recusada se o vencimento
+  mudou desde que a tela abriu. Exclusão apaga licença, histórico de compras e de colaboradores;
+  cada licença fica em `license_log` ("exclusão em massa" / "renovação em massa").
+- **Atualização em massa por planilha** (.xlsx) — **Baixar para atualizar** gera a planilha
+  com as licenças da lista (filtros atuais, sem chaves; `/planilha.xlsx`), modelo vazio em
+  `/modelo.xlsx` (aba Instruções). Ao importar, **nada é gravado**: o ATLAS mostra o relatório
+  (licenças novas com o código que vão receber, licenças alteradas campo a campo "hoje no ATLAS
+  → passa a ser", o que entra no Catálogo, linhas com erro) e só grava depois da confirmação —
+  como no bloqueio de máquinas. Regras (`licencas.plan_import`/`apply_import`): Código
+  preenchido atualiza (precisa existir), em branco inclui; célula vazia não altera nada; nova
+  NF sem vencimento na linha = NF + 12 meses; matrícula nova completa nome e centro de custo
+  pelo cadastro do Protheus; trocar o software ou liberar a licença só pela ficha. Mudança de
+  NF/valor/vencimento vira período em `software_license_renewals` (origem "Planilha") e troca
+  de colaborador vai para `software_license_assignments`. A planilha fica em
+  `instance\importacoes_licencas` entre o relatório e a confirmação (apagada ao confirmar,
+  cancelar ou após um dia); se as licenças mudarem nesse meio-tempo, o relatório é refeito e
+  precisa ser confirmado de novo. Qualquer linha com erro impede a confirmação.
+- **Avisos** — card na tela Início e e-mails de vencimento (Configurações > Notificações);
+  perpétuas não entram. O e-mail só inclui softwares com "Notificar" ligado no Catálogo (desligado
+  por padrão). A sede recebe a lista completa e cada obra, nos Contatos das Filiais, as licenças dos
+  usuários cadastrados nela (filial do colaborador no último snapshot do Protheus).
+- **Envio ao Protheus (futuro)** — `protheus_api.license_payload`: `ZZY_CODIGO` = código do
+  ATLAS (único por licença); valor e perpétua no bloco `atlas`. IDENT não é enviado.
+- **Próximo passo de automação** — ler as notas fiscais na caixa automation@milplan.com.br
+  (Graph Mail.Read, como os comprovantes da EMC) para preencher valor, fornecedor (pelo CNPJ) e
+  vencimento (data de emissão + 12 meses) automaticamente (`LicenseRenewal.SOURCE_EMAIL`).
+
+## Microsoft > Movimentações de Licenças (licenças M365 + Widget de Licenças)
+
+Licenças do Microsoft 365 ao longo do tempo e solicitações de licenças feitas pelo **Widget de
+Licenças** (cliente Windows com instalador próprio, código em `..\WidgetLicencas\`).
+Regras em `atlas/m365.py`; tela em `atlas/blueprints/m365.py` (URL `/microsoft/licencas/`); API do
+widget em `atlas/blueprints/m365_api.py` (`/api/m365/...`); configurações em
+`atlas/blueprints/settings_m365.py`.
+
+- **Fonte** — Microsoft Graph `GET /subscribedSkus` (a mesma do widget antigo):
+  `prepaidUnits.enabled` = contratadas, `consumedUnits` = em uso. Login de aplicativo do Entra ID
+  com permissão de **aplicativo** `Organization.Read.All` (o de Conexões > SharePoint ou um próprio),
+  em Configurações > Microsoft > **Licenças M365**.
+- **Dados** — `m365_skus` (quantidade atual + nome/exibição/alerta de cada licença) e
+  `m365_sku_history` (uma linha **a cada mudança** de contratadas ou em uso — linha do tempo e
+  variação mês a mês; aumentos e reduções). Licença que some do Graph vira 0 contratadas (só se a
+  resposta não vier vazia). O histórico começa na primeira leitura do ATLAS.
+- **Histórico anterior** — `atlas/data/m365_historico_licencas.csv`: alterações do registro
+  "Alterações de Licenças" de 27/08 a 26/10/2026 (sem as que deram erro), por assinatura (de → para).
+  A primeira leitura do Graph importa sozinha (linhas com `origin = 'importado'` e `changed_by`):
+  a licença de cada assinatura vem de `subscriptionIds` do Graph (ou da coluna sku) e a soma é
+  ancorada na primeira leitura (assinaturas fora do registro entram como constantes). Só vale para
+  "contratadas" — "em uso"/"disponíveis" começam na coleta. Para refazer (com o serviço parado):
+  `venv\Scripts\python -m flask --app run.py m365-importar-historico [arquivo.csv]`.
+- **Leituras** — tarefa `ATLAS - Licencas M365` (`scripts/sync_fontes.py m365 --agendado`, padrão a
+  cada 60 min), botão **Atualizar agora** da tela e os widgets abertos (`ensure_fresh`: no máximo
+  uma leitura do Graph por minuto, por mais widgets que haja).
+- **Tela** — indicadores (variação no mês +/−, contratadas das licenças "Sempre", solicitações
+  pendentes, tempo médio de atendimento em 90 dias, licenças sem folga), pendentes com
+  **Atendida**/**Cancelar**, situação atual (Δ no mês), linha do tempo (licenças, período,
+  contratadas/em uso/disponíveis, opção "variação desde o início do período"; filtros lembrados
+  por usuário em `user_preferences`), variação mês a mês, movimentações e histórico das
+  solicitações (CSV). Indicadores e seleção padrão usam as licenças com exibição "Sempre".
+- **Solicitações** — `m365_license_requests` + eventos em `m365_request_events` (criada,
+  reenviada, atendida, cancelada). O widget acompanha os eventos pelo id (`desde`): pedido novo e
+  reenvio viram aviso nos widgets dos **responsáveis**; atendimento/cancelamento, no do
+  **solicitante**, que dá "OK" para tirar da lista. Reenvio liberado a cada 5 min.
+- **Exclusão** — pelo widget, só o próprio solicitante e só enquanto pendente
+  (`POST /api/m365/solicitacoes/<id>/excluir`; os responsáveis são avisados de que não é mais
+  preciso provisionar); no portal, só administradores, em qualquer situação (o solicitante é
+  avisado). Exclusão lógica: status `excluida` + `deleted_by`/`deleted_at` e evento `excluida`;
+  some das listas e indicadores, e só administradores a veem (filtro "Excluída" do histórico e CSV).
+- **Login do widget** — usuário e senha do ATLAS (`POST /api/m365/login`), token devolvido guardado
+  com DPAPI na máquina; no banco só o hash (`m365_api_tokens`). Token sem uso por 30 dias expira;
+  sessões podem ser encerradas em Configurações > Microsoft > Widget de Licenças. Só usuários
+  ativos marcados como **solicitante** e/ou **responsável pelo provisionamento** (mesma tela,
+  `m365_participants`) entram. 5 senhas erradas em 5 min bloqueiam o login/IP por alguns minutos.
+- **Exibição no widget** — título, intervalo padrão, alerta padrão e, por licença, nome, exibir
+  (sempre / só com saldo negativo / nunca) e alerta: substituem o antigo `config.json` do widget
+  (que agora só tem `atlasUrl`). Licenças novas do tenant entram como "Só com saldo negativo".
+
+## Microsoft > Faturamento (rateio da fatura da Lattine)
+
+Rateio da fatura mensal da Lattine entre obras/filiais e sede — mesmas regras validadas na
+planilha de `Documentação/Faturamento Lattine/gerar_rateio_lattine.py`. Regras em
+`atlas/faturamento.py`; telas em `blueprints/faturamento.py` (`/microsoft/faturamento`).
+
+- **Snapshot** (`m365_snapshots` + `m365_snapshot_skus/_licenses/_sites/_employees`) — foto do
+  ambiente no dia escolhido para fechar: contas e licenças atribuídas (Graph `/users`,
+  `/subscribedSkus`), armazenamento por site (`getSharePointSiteUsageDetail` + `getAllSites` para
+  as URLs) e a view de colaboradores do Protheus (funcionalidade **Faturamento Microsoft** em
+  Conexões > Protheus, ou o CSV da view). Também pode ser importado dos CSVs das coletas
+  (`Coletar-LicencasM365.ps1`, `Coletar-ArmazenamentoSharePoint.ps1`). Permissões do aplicativo do
+  Microsoft 365: User.Read.All (ou Directory.Read.All), Organization.Read.All, Reports.Read.All e
+  Sites.Read.All (esta pode ficar no aplicativo de Conexões > SharePoint).
+- **Snapshot diário** — tarefa `ATLAS - Snapshot Microsoft` (`scripts/sync_fontes.py snapshot
+  --agendado`), padrão todos os dias às 18:00 (agenda em Configurações > Microsoft). Lê o Graph e
+  a view do Protheus (sem CSV: a view precisa estar configurada) e grava com origem "agendado".
+  A cada execução apaga os snapshots diários mais antigos que a retenção
+  (`m365_config.snapshot_retention_days`, 1 a 180 dias, padrão 90, na mesma tela). Não apaga os
+  usados por um faturamento nem os tirados ou importados na tela. A lista dos snapshots fica em
+  Configurações > Licenças M365 (botão "Ver snapshots" no card da retenção); o "Novo snapshot"
+  continua na tela inicial do Faturamento.
+- **Pedido** (`lattine_billings`, `lattine_billing_items`) — importação da planilha
+  "PEDIDOS MILPLAN - <MÊS>_<AA>.xlsx": blocos "Nome da assinatura" e seção de cada um (anual,
+  mensal, adições, consumo); competência pelo nome do arquivo. Nome da licença no pedido ->
+  SKU, tipo e grupo pelo **Mapa de licenças** (`lattine_sku_map`, editável na tela).
+- **Aglomeração de custos** — botão na competência (`lattine_cost_merges`): a filial destino
+  absorve o custo da filial origem naquele mês (sem cadeia; M.001, M.002 e M.018 não são origem).
+- **Exportar** — Planilha Detalhada (.xlsx, com a aba "Rateio total por filial") ou PDF Faturamento
+  (rateio por filial e histórico do ano; `HISTORICO` em `atlas/faturamento.py` guarda jan–out/2026, os
+  demais meses vêm dos faturamentos fechados).
+- **Cálculo** — licenças: valor do grupo no pedido ÷ licenças contratadas no tenant na data do
+  snapshot (`prepaidUnits`; nunca menos que as atribuídas), e as contratadas sem conta vão para a
+  sede (E3 e Business Standard no Teams formam um grupo); e-mails fixos de Configurações > Licenças M365
+  (`m365_fixed_accounts`) mandam primeiro; depois o código da filial no e-mail (contas de setor
+  `suprimentos.m446@` → M.446, contas `mob0447@` → M.447); senão paga a última filial do e-mail no Protheus (sem
+  demissão, admissão mais recente; só demitidos: a da demissão mais recente — a sede não fica com
+  demitidos das obras; não encontrado ou sem centro de custo: M.002); M.001 e M.018 somam no
+  total da sede; grupo do pedido sem nenhuma conta: sede. Armazenamento: só sites de obra, preço por GB = custo ÷
+  GB das obras, centavos no site de maior GB. Centavos do total: sede. Consumo Azure fica fora.
+- **Exportação** — `.xlsx` com Rateio total, Rateio licenças (por filial e licença), Valor por
+  licença, Rateio armazenamento (por obra), Sites e Contas. **Fechar** trava o pedido e o snapshot.
+
+## Telefonia > Faturamento (rateio da conta das operadoras)
+
+Substitui as planilhas `Conta_Vivo.xlsm` / `Conta_VIVO_SEDE_<ano>.xlsx`. Regras em
+`atlas/telefonia.py`; telas em `blueprints/telefonia.py` (`/telefonia/faturamento`, permissão
+"Faturamento").
+
+- **Novo faturamento** — escolhe a operadora (um leitor por operadora em `telefonia.READERS`) e
+  importa o arquivo detalhado dela. Os lançamentos ficam somados por linha × tipo × descrição
+  (`telecom_charges`).
+  - **Vivo**: CSV `FAT_<MMAAAA>_<conta>_Detalhado.CSV`, sem cabeçalho. Conta e competência saem do
+    nome; o período da fatura, das assinaturas. O PDF da fatura não tem texto: o total a pagar é
+    digitado para conferência.
+  - **Claro**: TXT `<cliente>_<conta>_<AAAA>_<MM>_<dia>_<n>.txt` (Minha Claro Empresas). O
+    cabeçalho traz período de referência, vencimento, total a pagar ("Valor") e o nº da conta
+    (identificação do débito automático); a competência sai do nome (`AAAA_MM`). Vale o "Valor
+    Cobrado". O tipo sai da Sub-Seção/Seção: Mensalidades e Franquias → Assinatura, Ligações
+    Locais → locais, Interurbanas → Interurbano (minutos), Internet → Dados, Torpedos → SMS.
+    Lançamentos sem linha (parcelamento de aparelho) e multas vão para os custos gerais. O PDF não é
+    necessário.
+- **Linhas no Protheus** — view da funcionalidade **Faturamento Telefonia** (Conexões > Protheus)
+  ou o arquivo da consulta, só a operadora (`ZAC_OPERAD`: `V` Vivo, `C` Claro), gravados no faturamento
+  (`telecom_assignments`). Para o período do rateio: filial de quem está com a linha no fim do
+  período (`ZZ4_DTINI` até o fim e `ZZ4_DTFIM` em branco), mesmo com troca de usuário no período;
+  senão, de quem a devolveu no período (`ZZ4_DTFIM`); senão sede (M.002) como DISPONIVEL, SEM USO
+  ou não encontrada.
+- **Custos por linha** — Assinatura (ASS, SAF, INT...), SMS, Outros, Ligações locais (VC1),
+  Interurbano (VC2/VC3, com minutos), Dados. Compra de aparelho (PARC/PARD), multa (CANC) e o
+  ajuste manual são custos gerais, divididos pelo número de linhas dos centros de custo, exceto os
+  da regra (padrão M.002 e M.902). Centros somados à sede: regra editável (padrão M.017–M.019).
+- **Rateio** — total, linhas, média, % e o **valor unitário** (verba mensal, digitado por
+  centro de custo; o faturamento seguinte começa com os do anterior) com o consumo.
+- **Exportação** — aba no formato da `Conta_VIVO_SEDE` (linhas, GERAL, TOTAL DA CONTA, conferência
+  com a fatura e RATEIO com valor unitário e consumo), aba **Linhas** (quem usou cada linha e a
+  regra) e **Lançamentos**.
+
+## Notificações e contatos das filiais
+
+**Configurações > Geral > Notificações** tem o menu superior Inconformidades (relatório por
+filial/obra e solicitações aguardando aprovação), Avisos (licenças vencendo e novos colaboradores)
+Telefonia (linhas fora do relatório) e LOG (últimos envios).
+
+- **Relatório de inconformidades por filial/obra** (`atlas/inconformidades.py`): além dos módulos
+  por máquina (Nome do Dispositivo, Windows 10, Softwares), cada filial tem chave para
+  **Licenças de software vencendo** (licenças dos usuários da obra que vencem dentro da maior
+  antecedência do aviso de licenças, só softwares com o aviso ligado no Catálogo) e **Linhas de
+  colaboradores demitidos** (view "Faturamento Telefonia" de Conexões > Protheus, lida na hora do
+  envio: `RA_DEMISSA` preenchida e `ZZ4_DTFIM` em branco, filial do colaborador por `RA_FILIAL`).
+  As linhas da aba Telefonia (`telecom_report_exceptions`) nunca entram. Se o Protheus falhar, o
+  e-mail sai com o aviso de que a telefonia não foi conferida. A coluna "Atuais" da tela não conta
+  a telefonia (a tela não consulta o Protheus).
+
+- **Contatos das Filiais** (Configurações > Geral, tabela `branch_contacts`): cadastro único de
+  quem recebe os alertas de cada filial. Todo e-mail enviado às obras deve usar
+  `notifications.branch_recipients(filial)`. Uma obra dentro de uma filial do Protheus (ex.: centro
+  de custo 454A… na filial 0454) é cadastrada ali com o prefixo do centro de custo;
+  `notifications.branch_for(filial, centro_custo)` escolhe o destino. Inconformidades seguem o
+  contrato da EMC (Filiais x contrato), que pode apontar para o mesmo nome da obra.
+- **Novos colaboradores** (`atlas/colaboradores.py`): lê a view "Cadastro de colaboradores" de
+  Conexões > Protheus (colunas FILIAL, MAT, NOME, ADMISSA, DEMISSA, FUNCAO, SETOR; a filial 0902
+  vira M.902) na periodicidade do card da aba Avisos, pela tarefa "ATLAS - E-mails". A primeira
+  leitura só guarda quem já existe, sem avisar. Depois, é novo quem tem registro inédito, sem
+  demissão e admissão nos últimos 45 dias (transferência cria registro com admissão antiga).
+  Filial sem contato ou envio com falha fica pendente para a próxima leitura. O envio retroativo
+  manda os admitidos nos últimos N dias, mesmo já avisados. CPF e e-mail do colaborador não são lidos.
+
+## Relatórios em PDF
+
+Todo PDF do ATLAS usa `atlas.pdf.AtlasDocTemplate` no lugar do `SimpleDocTemplate` do reportlab: ele
+põe em todas as páginas o rodapé padrão (logo do sistema + "Sistema de Auditoria de Máquinas e
+Infraestrutura - ATLAS", discreto, à direita). A margem inferior precisa ter ao menos 12 mm.
+
+## Modo de teste (cópia local)
+
+`ATLAS_MODO_TESTE=1` no `.env`: nenhuma tarefa agendada executa (`agendamento.claim`), os e-mails
+agendados não saem, os widgets não disparam leitura do Graph, solicitações de desbloqueio não são
+processadas e bloquear/desbloquear máquinas devolve erro sem chamar o Absolute. O topo das telas
+mostra o selo "Modo de teste". Os botões de atualização manual continuam funcionando.
+
+## Script: notebooks despachados (mapas de movimentação x EMC)
+
+Execução avulsa/agendada do mesmo sincronismo do Módulo 5, que também gera a tabela para o
+Power BI: `scripts/despachos_notebooks.py` (atalho: `scripts/despachos_notebooks.bat`, que
+usa o `venv` do projeto). A cada execução: `sync_emc` (atualiza o cache da EMC) →
+`sync_despachos` (regrava `dispatch_items`) → exporta a tabela para
+`exports/despachos_notebooks.csv` (UTF-8 com BOM, separador `;`).
+
+- Colunas do CSV: `Patrimonio`, `Numero_Serie` (últimos 8 dígitos do `serie` da EMC),
+  `Numero_Contrato`, `Data_Modificacao`, `Status` (OK/Erro), `Multiplos_Patrimonios`,
+  `Celula_Original`, `Descricao`, `Arquivo`, `Linha`. Patrimônio fora da EMC → `Erro` em
+  série, contrato e status.
+- Parâmetros `--pasta`, `--desde`, `--saida` (padrões vêm de `Config`).
+- Credenciais da EMC: as mesmas de Configurações (o script roda com `create_app()` e grava
+  no `instance/sami.db` — cache da EMC, `dispatch_items` e `sync_state`, com
+  `last_synced_by = "script (<usuário>)"`).
+- `.bat` é para uso manual (sem argumentos pausa no fim, para ler o resultado).
+- **Execução agendada**: agendar o `.py` direto, com `venv\Scripts\pythonw.exe` (sem
+  janela) e caminho absoluto do script — não depende do diretório de trabalho. Rodar
+  com o usuário que sincroniza a biblioteca do SharePoint (os mapas ficam no perfil
+  dele). Acompanhamento pelo log `logs/despachos_notebooks.log` (rotativo, 5 × 1 MB).
+  Falha passageira da EMC é tentada de novo (30s/2min/5min; 401 não repete) e CSV
+  travado por Excel/Power BI também (15s/30s/1min/2min). Se nenhum mapa puder ser lido,
+  o CSV anterior é mantido em vez de virar uma tabela vazia.
+- Código de saída: 0 ok; 1 pasta/credencial/EMC indisponível; 2 algum mapa não pôde ser
+  lido (os demais são gravados mesmo assim); 3 não foi possível gravar o CSV.
+
+## Sobre a API do Absolute
+
+A documentação em PDF fornecida pela Absolute (362 páginas, não versionada no
+projeto — recebida fora da pasta `Documentação/`) é, na prática, um PDF com texto
+vetorizado sem camada de texto selecionável — não foi possível extrair via OCR
+local. A implementação em `atlas/absolute_client.py` foi construída
+a partir da documentação pública idêntica em https://api.absolute.com/api-doc/doc.html
+(mesmo conteúdo do PDF) e do OpenAPI spec oficial baixado de lá. Pontos-chave:
+
+- Toda chamada é um único `POST {api_host}/jws/validate` com o corpo sendo uma
+  string JWS (JSON Web Signature) compacta — método, uri, query-string e payload
+  reais ficam assinados dentro do JWS, não na URL/verbo HTTP real.
+- Autenticação simétrica: `alg=HS256`, `kid=token_id`, assinatura HMAC-SHA256 com
+  a secret key. Ver `atlas/absolute_client.py::_build_jws`.
+- `GET /v3/reporting/devices` — paginado via `metadata.pagination.nextPage`.
+- `POST /v3/actions/requests/freeze` — cria um pedido de bloqueio (`OnDemand`).
+- `POST /v3/actions/freeze/remove-freeze` — desbloqueia.
+
+Testado manualmente contra `api.absolute.com` com um token/secret inválidos: o
+servidor responde `401` (não `400`), confirmando que o formato da assinatura
+JWS está correto — falta apenas um token real da conta para uso em produção.
+Validado em produção com credenciais reais: 866 dispositivos sincronizados com sucesso.
+
+**Bug real já encontrado e corrigido**: a resposta de sucesso do `remove-freeze` (HTTP 202)
+normalmente não traz `data.requestUid` no corpo, diferente do `freeze`. A primeira versão
+de `atlas/block_actions.py` usava a presença de `requestUid` para decidir se a ação foi
+bem-sucedida — um desbloqueio real (confirmado no `audit_log` como `status="success"`)
+aparecia com a mensagem em vermelho (falha) na tela. Corrigido retornando um `bool` de
+sucesso explícito em vez de inferir pelo `requestUid`. Testado contra a API real: bloqueio
+e desbloqueio de uma máquina real, confirmando a cor correta da mensagem nos dois casos.
+
+## Sobre a API da EMC
+
+Documentação: PDF "API Itens Contrato" fornecido pela EMC (3 páginas, texto
+selecionável, não versionado no projeto — recebido fora da pasta `Documentação/`).
+Resumo:
+
+- `POST https://integracao.api.emc.com.br/v1/token?cnpj_cpf={cnpj}&chave_api={chave}`
+  → `{"token", "validade"}`.
+- `GET https://integracao.api.emc.com.br/v1/itenscontrato` com
+  `Authorization: Bearer <token>` → lista de itens: `imobilizado`, `numeroContrato`,
+  `serie` (chave de conciliação com o número de série do Absolute), `modelo`, `valor`,
+  `dataInicio`, `cnpj`.
+- A documentação não define explicitamente um campo de status "ativo/inativo" —
+  a suposição de trabalho é que a presença do item na resposta de `itenscontrato`
+  indica que a máquina ainda está contratada. **Validar essa suposição com a EMC ou
+  observando a resposta real antes de usar isso como critério de auditoria** (hoje o
+  cache é sobrescrito a cada sync, então um item que sai do contrato também some do
+  cache local — mas essa informação ainda não é exibida em nenhuma tela).
+- Chave de conciliação com o Absolute: **últimos 8 dígitos** do número de série,
+  sempre normalizados a partir do `serie` da EMC (`atlas/emc_lookup.py::normalize_serial_key`).
+  Se dois números de série completos diferentes tiverem os mesmos últimos 8 caracteres,
+  a busca é ambígua — não observado nos dados reais até agora, mas vale ter em mente.
+
+**Armadilha real já encontrada**: o domínio `integracao.api.emc.com.br` fica atrás de um
+WAF (Sucuri) que bloqueia com `HTTP 403` (`Block ID: BNP005`, "Bad bot access attempt")
+qualquer requisição cujo `User-Agent` identifique uma biblioteca HTTP automatizada — isso
+acontecia mesmo com credenciais válidas, antes de a EMC sequer avaliar CNPJ/chave. A causa
+só ficou clara inspecionando o corpo da resposta (era uma página HTML do Sucuri, não um JSON
+de erro da EMC). Corrigido em `atlas/emc_client.py` enviando sempre um `User-Agent`/`Accept`
+de navegador comum (`BROWSER_HEADERS`). Validado com credenciais reais após a correção:
+1.478 itens de contrato sincronizados, com 841 de 861 dispositivos do Absolute (97,7%)
+batendo pela chave de série — confirma que a regra dos últimos 8 dígitos está correta.
+
+### Snapshots da API da EMC
+
+`atlas/emc_snapshots.py`, mesmo modelo dos snapshots do Microsoft: a tarefa `ATLAS - Snapshot EMC`
+(`scripts/sync_fontes.py emc_snapshot --agendado`, padrão todos os dias às 18:00, agenda em
+Configurações > Conexões > EMC) grava em `emc_snapshots`/`emc_snapshot_items` tudo o que
+`/v1/itenscontrato` devolveu (campos conhecidos + JSON completo do item em `raw`) e apaga os
+diários mais antigos que a retenção (`emc_credential.snapshot_retention_days`, 1 a 180, padrão 90).
+"Tirar snapshot agora" grava um manual, que só sai quando alguém exclui. Ainda sem uso além da
+lista: guardados para o histórico do parque contratado.
+
+## Fuso horário (horário de Brasília)
+
+Todo horário **exibido ou exportado** pelo ATLAS está no horário de Brasília
+(`America/Sao_Paulo`, `atlas/timezone.py`); o banco continua gravando em **UTC**
+(`datetime.utcnow()`), como sempre — os dados antigos seguem válidos e contas de intervalo
+(ex.: 30 min entre sincronizações) não dependem de fuso.
+
+- Templates: sempre `{{ dt|brt }}` (ou `{{ dt|brt('%d/%m %H:%M') }}`), nunca
+  `dt.strftime(...)` direto num campo do banco.
+- Python (CSV, mensagens): `timezone.format_brasilia(dt, fmt)` / `to_brasilia(dt)`.
+- Filtro por data (Registro): os dias escolhidos são dias de Brasília, convertidos para UTC
+  com `brasilia_day_start_utc` antes de comparar com `created_at`.
+- Exceção: `dispatch_items.data_modificacao` (Módulo 5) já é gravada em horário de Brasília
+  (`file_mtime_brasilia`), porque é data de arquivo comparada com o calendário local.
+- Também em Brasília: título do pedido de bloqueio enviado ao Absolute, log do script
+  agendado, coluna `data_hora_brasilia` do CSV do Registro e a data de último login do CSV
+  de Inconsistências contratuais.
+- Windows não traz a base de fusos: depende do pacote `tzdata` (requirements.txt).
+
+## Perfis: administrador x usuário
+
+Cada usuário tem o checkbox **Administrador** no cadastro (Usuários → Editar/Novo;
+`users.is_admin`). Só administradores veem e acessam **Usuários** e **Configurações**
+(inclui salvar credenciais, filiais e o CSV de Inconsistências contratuais); os demais
+usam normalmente Início, Ferramentas e Registro.
+
+- A trava é por blueprint (`bp.before_request(require_admin)` em `usuarios.py` e
+  `settings.py`, função em `atlas/auth.py`), então rotas novas nesses blueprints já nascem
+  protegidas. Esconder o link no menu (`base.html`) é só conveniência.
+- Sempre sobra ao menos um administrador ativo: ninguém tira o próprio perfil de
+  administrador nem desativa/rebaixa o último administrador ativo.
+- Ao criar a coluna num banco existente (`atlas/db_migrations.py`), o usuário ativo mais
+  antigo vira administrador — antes do perfil, todos acessavam tudo.
+- Recuperação (nenhum administrador consegue entrar):
+  `venv\Scripts\python -m flask --app run.py create-user <login> --admin`
+  (cria ou redefine a senha e marca como administrador ativo).
+- Trocar o login (a tela não permite, porque o login fica gravado como texto em todas as
+  colunas "quem fez" — `*_by`): com o serviço parado,
+  `venv\Scripts\python -m flask --app run.py rename-user <login-atual> <login-novo>`.
+  Mostra quantos registros de cada tabela serão atualizados, pede confirmação e troca o
+  login no cadastro e no histórico numa única transação (a senha não muda).
+
+### Permissões por tela
+
+Além do perfil, o cadastro tem **Permissões** (`User.PERMISSIONS`, uma coluna `can_<id>` cada).
+Hoje só **Faturamento** (`users.can_faturamento`): Microsoft > Faturamento e as próximas telas
+de faturamento. Administradores têm todas as permissões (`User.has_permission`); a marcação vale
+para os demais usuários.
+
+- A trava é por blueprint: `bp.before_request(require_permission("faturamento"))` (`atlas/auth.py`).
+- Módulo do catálogo com `permission="faturamento"` (`atlas/catalog.py`) some do menu e da tela
+  Início para quem não tem a permissão (`visible_categories`).
+- Tela nova de faturamento: as duas linhas acima. Permissão nova: entrada em
+  `User.PERMISSIONS`, coluna `can_<id>` no model e em `atlas/db_migrations.py`.
+
+## Login e sessão
+
+Login é exigido sempre que o ATLAS é reaberto — antes, navegadores que restauram a sessão
+(ou continuam rodando em segundo plano) entravam direto com o login antigo:
+
+- A sessão é "permanente" com validade curta renovada a cada requisição
+  (`PERMANENT_SESSION_LIFETIME = SESSION_IDLE_MINUTES`, padrão 30 min; env
+  `ATLAS_SESSION_IDLE_MINUTES`) — ou seja, expira por inatividade.
+- A sessão é amarrada a um `BOOT_ID` gerado a cada início do servidor
+  (`atlas/auth.py::enforce_fresh_session`): reiniciar o servidor derruba todas as sessões.
+  Efeito colateral em desenvolvimento: com `debug=True`, o auto-reload a cada arquivo
+  salvo também pede login de novo.
+- Sem "lembrar de mim" (`remember=False`); `Cache-Control: no-store` em todas as páginas
+  (voltar/reabrir a aba depois de sair não mostra dados); formulário de login com
+  `autocomplete="off"` e `next` aceitando só caminho relativo do próprio ATLAS.
+
+## Filtros das listagens
+
+`atlas/table_filters.py` + macros em `templates/_filters.html`:
+
+- **Texto** ("contém") para valores livres: nome da máquina, série, usuário, patrimônio.
+- **Opções** (caixas de marcar, várias ao mesmo tempo; nenhuma = sem filtro) para colunas
+  com valores conhecidos — cada blueprint declara em `CHOICE_COLUMNS` e monta as opções com
+  `choice_options()`: Filial (filiais cadastradas + as que aparecem; "Sem filial mapeada"),
+  Última ação (Bloqueio/Desbloqueio solicitado, Falha — repetir, "Nenhuma ação"), S.O.
+  (Módulo 4), e no Registro Módulo (do catálogo), Ação, Status e Analista (usuários do ATLAS
+  + quem já aparece no log). A querystring repete o parâmetro por opção
+  (`?f_status=success&f_status=failed`); o valor comparado é o bruto (ex. `modulo1`), não o
+  rótulo. "Sem valor" = `NONE_CHOICE` (`__none__`).
+- Links de exportação que carregam filtros devem repassar a querystring inteira
+  (`request.query_string`), não `**request.args` — este último perde as opções repetidas.
+
+## Migrações de banco
+
+Sem Alembic por ora — `db.create_all()` (rodado a cada `create_app()`) cria tabelas novas
+(ex.: `dispatch_items`) mas não altera as existentes.
+Colunas novas em models já existentes (ex.: `devices.os_name`/`os_build` para o Módulo 4)
+entram em `atlas/db_migrations.py::_COLUMNS` e são adicionadas via `ALTER TABLE` idempotente,
+rodado automaticamente a cada `create_app()`. Se a lista de migrações crescer muito, vale
+migrar para Alembic de verdade.
+
+## Próximos passos sugeridos
+
+1. Cadastrar em Configurações a filial correspondente a cada número de contrato
+   observado no cache real da EMC — sem isso a coluna Filial fica em branco mesmo
+   com os dados sincronizados (Patrimônio não depende desse mapeamento, vem direto
+   do `imobilizado` da EMC).
+2. Rodar uma atualização de dados após o deploy do Módulo 4 — dispositivos sincronizados
+   antes dele não têm `os_name` preenchido e não aparecerão na lista de Windows 10 até
+   a próxima sincronização.
+3. Implementar a leitura da view do Protheus (`pyodbc`) e o cache/CSV combinado
+   Absolute+Protheus (seção 7.1 da especificação) — pré-requisito dos Módulos 2 e 3.
+4. Módulo 2 (usuário logado x colaborador) e Módulo 3 (máquina sem registro) — reaproveitando
+   `atlas/data_sync.py::sync_all`, `atlas/emc_lookup.py` (`build_emc_columns_by_device`),
+   `atlas/table_filters.py`, `atlas/block_actions.py` (`latest_audit_by_device`,
+   `last_action_label`) e `Device.active_query()`; ligar o módulo em `atlas/catalog.py`
+   (preencher `endpoint`) e registrar o blueprint em `atlas/__init__.py`.
+5. Decidir se/como "máquina ainda contratada" (ausência no cache da EMC) vira critério
+   de auditoria ou coluna nas listagens.
+6. Job/rotina de retenção de logs (seção 8: ex. 1 ano) — a tela Registro existe, mas
+   ainda não há expurgo automático do `audit_log`.

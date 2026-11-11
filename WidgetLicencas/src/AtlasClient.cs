@@ -13,27 +13,27 @@ namespace WidgetLicencas
         public LoginNecessarioException(string mensagem) : base(mensagem) { }
     }
 
-    class SamiException : Exception
+    class AtlasException : Exception
     {
-        public SamiException(string mensagem) : base(mensagem) { }
-        public SamiException(string mensagem, Exception interna) : base(mensagem, interna) { }
+        public AtlasException(string mensagem) : base(mensagem) { }
+        public AtlasException(string mensagem, Exception interna) : base(mensagem, interna) { }
     }
 
-    // Cliente da API do Widget de Licenças no SAMI (sami/blueprints/m365_api.py).
-    // O login é com o usuário e a senha do SAMI; a senha não fica guardada — só o token de
-    // sessão devolvido pelo SAMI, cifrado com DPAPI (só o usuário Windows atual consegue ler).
-    class SamiClient
+    // Cliente da API do Widget de Licenças no ATLAS (atlas/blueprints/m365_api.py).
+    // O login é com o usuário e a senha do ATLAS; a senha não fica guardada — só o token de
+    // sessão devolvido pelo ATLAS, cifrado com DPAPI (só o usuário Windows atual consegue ler).
+    class AtlasClient
     {
-        static readonly byte[] Entropia = Encoding.UTF8.GetBytes("WidgetLicencasM365-SAMI");
+        static readonly byte[] Entropia = Encoding.UTF8.GetBytes("WidgetLicencasM365-ATLAS");
 
         readonly string baseUrl;
         readonly string arquivoSessao;
         string token;
 
-        public SamiClient(string baseUrl)
+        public AtlasClient(string baseUrl)
         {
             this.baseUrl = baseUrl.TrimEnd('/');
-            arquivoSessao = Path.Combine(Armazenamento.Pasta, "sessao-sami.dat");
+            arquivoSessao = Path.Combine(Armazenamento.Pasta, "sessao-atlas.dat");
             token = LerSessao();
         }
 
@@ -48,7 +48,7 @@ namespace WidgetLicencas
             corpo["maquina"] = Environment.MachineName;
             var r = Requisitar("POST", "/api/m365/login", corpo, false);
             token = Json.Texto(r, "token");
-            if (string.IsNullOrEmpty(token)) throw new SamiException("O SAMI não devolveu a sessão.");
+            if (string.IsNullOrEmpty(token)) throw new AtlasException("O ATLAS não devolveu a sessão.");
             SalvarSessao(token);
             return r;
         }
@@ -68,8 +68,8 @@ namespace WidgetLicencas
             try { File.Delete(arquivoSessao); } catch (IOException) { }
         }
 
-        // atualizar = pede ao SAMI para reler as licenças na Microsoft (se a última leitura tiver mais de 1 min).
-        // desde = id do último evento já visto (null na primeira consulta: o SAMI só devolve o id atual).
+        // atualizar = pede ao ATLAS para reler as licenças na Microsoft (se a última leitura tiver mais de 1 min).
+        // desde = id do último evento já visto (null na primeira consulta: o ATLAS só devolve o id atual).
         public Dictionary<string, object> Estado(bool atualizar, long? desde)
         {
             string q = "/api/m365/estado?atualizar=" + (atualizar ? "1" : "0");
@@ -125,7 +125,7 @@ namespace WidgetLicencas
             {
                 var resp = ex.Response as HttpWebResponse;
                 if (resp == null)
-                    throw new SamiException("Sem conexão com o SAMI (" + baseUrl + "): " + ex.Message, ex);
+                    throw new AtlasException("Sem conexão com o ATLAS (" + baseUrl + "): " + ex.Message, ex);
 
                 Dictionary<string, object> o = null;
                 try { o = Json.Ler(LerCorpo(resp)) as Dictionary<string, object>; } catch (Exception) { }
@@ -137,15 +137,15 @@ namespace WidgetLicencas
                     Esquecer();
                     throw new LoginNecessarioException(erro ?? "Sessão encerrada. Entre novamente.");
                 }
-                throw new SamiException(erro ?? ("O SAMI respondeu " + (int)resp.StatusCode + " " + resp.StatusDescription + "."));
+                throw new AtlasException(erro ?? ("O ATLAS respondeu " + (int)resp.StatusCode + " " + resp.StatusDescription + "."));
             }
             catch (FormatException)
             {
-                throw new SamiException("Resposta inválida do SAMI. Confira o endereço em config.json (" + baseUrl + ").");
+                throw new AtlasException("Resposta inválida do ATLAS. Confira o endereço em config.json (" + baseUrl + ").");
             }
             catch (ArgumentException)
             {
-                throw new SamiException("Resposta inválida do SAMI. Confira o endereço em config.json (" + baseUrl + ").");
+                throw new AtlasException("Resposta inválida do ATLAS. Confira o endereço em config.json (" + baseUrl + ").");
             }
         }
 

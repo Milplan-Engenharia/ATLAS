@@ -1,0 +1,113 @@
+{# Peças das solicitações de desbloqueio pelo formulário (telas Geral e Início).
+   Importar "with context" (usa current_user). #}
+
+{% macro status_badge(r) %}
+    {% set colors = {'aguardando_aprovacao': 'text-bg-warning', 'aprovada': 'text-bg-success', 'rebloqueada': 'text-bg-danger',
+                     'recusada': 'text-bg-secondary', 'erro': 'text-bg-danger'} %}
+    <span class="badge {{ colors.get(r.status, 'text-bg-secondary') }}">{{ r.status_label }}</span>
+{% endmacro %}
+
+{# Link para o termo: o arquivo fica no SharePoint (no item da lista ou no link da coluna do termo). #}
+{% macro termo_link(r) %}
+    {% for url in r.termo_links %}
+        <a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-sm py-0 text-nowrap mb-1">
+            <i class="bi bi-file-earmark-text me-1"></i>Termo{{ (' ' ~ loop.index) if r.termo_links|length > 1 }}
+        </a>
+    {% endfor %}
+    {% if r.item_link %}
+        <a href="{{ r.item_link }}" target="_blank" rel="noopener noreferrer"
+           class="btn {{ 'btn-outline-secondary' if r.termo_links else 'btn-outline-primary' }} btn-sm py-0 text-nowrap mb-1"
+           title="Abre a resposta do formulário no SharePoint, com o termo anexado">
+            <i class="bi bi-box-arrow-up-right me-1"></i>{{ 'Resposta' if r.termo_links else 'Ver termo' }}
+        </a>
+    {% endif %}
+    {% if not r.has_attachment %}<div class="small text-danger">sem anexo</div>{% endif %}
+{% endmacro %}
+
+{# Pendentes de aprovação. actions=False: só leitura (tela Início), com link para a Geral. #}
+{% macro pending_table(pending, actions=True, limit=None, visao='') %}
+<table class="table table-hover table-sm align-middle mb-0 table-atlas">
+    <thead class="table-light">
+        <tr>
+            <th class="ps-3">Desbloqueada em</th>
+            <th>Patrimônio</th>
+            <th>Número de série</th>
+            <th>Máquina (Absolute)</th>
+            <th>Enviada por</th>
+            <th data-no-sort>Termo</th>
+            {% if actions %}<th class="text-end pe-3" data-no-sort>Validação do termo</th>{% else %}<th>Situação</th>{% endif %}
+        </tr>
+    </thead>
+    <tbody>
+        {% for r in (pending[:limit] if limit else pending) %}
+        <tr>
+            <td class="ps-3 small text-nowrap">{{ (r.unlocked_at or r.processed_at)|brt('%d/%m/%Y %H:%M') }}</td>
+            <td class="fw-semibold">{{ r.patrimonio }}</td>
+            <td><code class="text-body">{{ r.serie }}</code></td>
+            <td>{{ r.device_name or '—' }}</td>
+            <td class="small">{{ r.submitted_by or '—' }}<div class="text-secondary">{{ r.submitted_at|brt('%d/%m %H:%M') }}</div></td>
+            <td>{{ termo_link(r) }}</td>
+            {% if actions %}
+            <td class="text-end pe-3 text-nowrap">
+                {% if r.status == 'aguardando_aprovacao' %}
+                <form method="post" action="{{ url_for('geral.aprovar_solicitacao', request_id=r.id) }}" class="d-inline"
+                      onsubmit="return confirm('Confirmar que o termo de responsabilidade está correto e assinado?');">
+                    <input type="hidden" name="visao" value="{{ visao }}">
+                    <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-check2-circle me-1"></i>Termo OK</button>
+                </form>
+                <form method="post" action="{{ url_for('geral.confirmar_rebloqueio', request_id=r.id) }}" class="d-inline">
+                    <input type="hidden" name="visao" value="{{ visao }}">
+                    <button type="submit" class="btn btn-outline-danger btn-sm" title="Termo inválido ou divergente: bloquear a máquina de novo">
+                        <i class="bi bi-lock-fill me-1"></i>Bloquear novamente
+                    </button>
+                </form>
+                {% else %}
+                    {{ status_badge(r) }}
+                    <div class="small text-danger text-wrap">{{ r.reason }}</div>
+                {% endif %}
+            </td>
+            {% else %}
+            <td>{{ status_badge(r) }}</td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endmacro %}
+
+{# Todas as solicitações (visão "solicitações via formulário" da tela Geral). #}
+{% macro requests_table(rows) %}
+<table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas">
+    <thead class="table-light">
+        <tr>
+            <th class="ps-3">Enviada em</th>
+            <th>Enviada por</th>
+            <th>Patrimônio</th>
+            <th>Número de série</th>
+            <th>Máquina (Absolute)</th>
+            <th>Situação</th>
+            <th data-no-sort>Termo</th>
+            <th>Analista</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for r in rows %}
+        <tr>
+            <td class="ps-3 small text-nowrap">{{ r.submitted_at|brt('%d/%m/%Y %H:%M') }}</td>
+            <td class="small">{{ r.submitted_by or '—' }}</td>
+            <td class="fw-semibold">{{ r.patrimonio or '—' }}</td>
+            <td><code class="text-body">{{ r.serie or '—' }}</code></td>
+            <td>{{ r.device_name or '—' }}</td>
+            <td>
+                {{ status_badge(r) }}
+                {% if r.reason %}<div class="small text-secondary text-wrap" style="max-width: 22rem;">{{ r.reason }}</div>{% endif %}
+            </td>
+            <td>{{ termo_link(r) }}</td>
+            <td class="small">
+                {% if r.decided_by %}{{ r.decided_by }}<div class="text-secondary">{{ r.decided_at|brt('%d/%m %H:%M') }}</div>{% else %}—{% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endmacro %}

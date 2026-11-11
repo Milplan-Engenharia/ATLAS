@@ -1,0 +1,341 @@
+{% extends "base.html" %}
+{% block title %}Licença {{ lic.codigo }}{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">{{ lic.descricao or 'Software não informado' }}</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex flex-wrap gap-2">
+    <a href="{{ url_for('contratados.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Licenças</a>
+    {% if can_manage_licenses() %}
+    <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#renovar-modal"><i class="bi bi-arrow-repeat me-1"></i>Renovar</button>
+    <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#colaborador-modal"><i class="bi bi-person-gear me-1"></i>Trocar colaborador</button>
+    <a href="{{ url_for('contratados.form', license_id=lic.id) }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-pencil me-1"></i>Editar</a>
+    <form method="post" action="{{ url_for('contratados.excluir', license_id=lic.id) }}" class="d-inline"
+          onsubmit="return confirm({{ ('Excluir a licença ' ~ lic.codigo ~ ' e todo o histórico dela?')|tojson|forceescape }});">
+        <button type="submit" class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% macro row(label, value) %}
+    <dt class="col-5 text-secondary fw-normal">{{ label }}</dt>
+    <dd class="col-7 mb-2">{{ value if value else '—' }}</dd>
+{% endmacro %}
+
+{% block content %}
+{% if pendencias %}
+<div class="callout callout-danger mb-3">
+    <h5 class="mb-1"><i class="bi bi-clipboard-x me-1"></i>Pendências de cadastro</h5>
+    {{ pendencias|join('; ')|capitalize }}.
+</div>
+{% endif %}
+{% if uso == 'Colaborador desligado' %}
+<div class="callout callout-warning mb-3">
+    <h5 class="mb-1"><i class="bi bi-person-x me-1"></i>Colaborador desligado</h5>
+    {{ lic.colaborador }} consta como desligado no Protheus{% if employee and employee.demissao %} desde {{ employee.demissao.strftime('%d/%m/%Y') }}{% endif %}.
+    Libere a licença ou passe para outro colaborador em "Trocar colaborador".
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3">
+    <div class="col-12 col-xl-4">
+        <div class="card h-100 mb-0">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-key me-1"></i>Licença</h3></div>
+            <div class="card-body">
+                <dl class="row mb-0">
+                    {{ row('Código', lic.codigo) }}
+                    {{ row('Software', lic.descricao) }}
+                    {{ row('Sigla', lic.grupo) }}
+                    <dt class="col-5 text-secondary fw-normal">Chave de ativação</dt>
+                    <dd class="col-7 mb-2 text-break">
+                        {% if lic.has_key %}
+                            <code class="license-key text-body" data-id="{{ lic.id }}">••••••••••••</code>
+                            {% if can_manage_licenses() %}<button type="button" class="btn btn-link btn-sm p-0 ms-1 key-toggle" data-id="{{ lic.id }}" aria-pressed="false" title="Mostrar a chave"><i class="bi bi-eye"></i></button>{% endif %}
+                        {% else %}—{% endif %}
+                    </dd>
+                    {{ row('Locado', 'Sim' if lic.locado else ('Não' if lic.locado is false else '')) }}
+                    {{ row('Filial da compra', lic.filial_compra) }}
+                    {{ row('Status', lic.status) }}
+                </dl>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-4">
+        <div class="card h-100 mb-0">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-calendar-check me-1"></i>Período vigente</h3></div>
+            <div class="card-body">
+                <dl class="row mb-0">
+                    <dt class="col-5 text-secondary fw-normal">Vencimento</dt>
+                    <dd class="col-7 mb-2">
+                        {% if lic.perpetua %}<span class="badge text-bg-light border"><i class="bi bi-infinity me-1"></i>Perpétua</span>
+                        {% elif lic.data_fim %}{{ lic.data_fim.strftime('%d/%m/%Y') }}
+                            {% if left is not none and left < 0 %}<span class="badge text-bg-danger ms-1">vencida há {{ -left }} dia(s)</span>
+                            {% elif left is not none and left <= 30 %}<span class="badge text-bg-warning ms-1">faltam {{ left }} dia(s)</span>{% endif %}
+                        {% else %}<span class="badge text-bg-secondary">Não informado</span>{% endif %}
+                    </dd>
+                    {{ row('Valor pago', brl(lic.valor_centavos)) }}
+                    {{ row('Fornecedor', (lic.fornecedor ~ ((' — CNPJ ' ~ lic.supplier.cnpj_fmt) if lic.supplier and lic.supplier.cnpj else '')) if lic.fornecedor else '') }}
+                    {{ row('Nota fiscal', lic.nota_fiscal) }}
+                    {{ row('Data da NF', lic.data_nf.strftime('%d/%m/%Y') if lic.data_nf else '') }}
+                </dl>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-md-6 col-xl-4">
+        <div class="card h-100 mb-0">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-person me-1"></i>Colaborador</h3></div>
+            <div class="card-body">
+                {% if lic.colaborador or lic.matricula %}
+                <dl class="row mb-0">
+                    {{ row('Nome', lic.colaborador) }}
+                    {{ row('Matrícula', lic.matricula) }}
+                    {{ row('Centro de custo', lic.centro_custo) }}
+                    {% if employee %}{{ row('No Protheus', ('Desligado' if employee.demitido else 'Ativo') ~ (' · filial ' ~ employee.filial if employee.filial else '')) }}{% endif %}
+                </dl>
+                {% else %}
+                    <p class="text-secondary mb-0">Licença sem colaborador (disponível).</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+
+{% if lic.observacao %}
+<div class="card mb-3"><div class="card-body small" style="white-space: pre-line;"><i class="bi bi-chat-left-text me-1"></i>{{ lic.observacao }}</div></div>
+{% endif %}
+
+<div class="row g-3">
+    <div class="col-12 col-xl-7">
+        <div class="card mb-3">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-receipt me-1"></i>Compras e renovações</h3></div>
+            <div class="card-body p-0 table-scroll" style="max-height: 40vh;">
+                {% if renewals %}
+                <table class="table table-sm align-middle mb-0">
+                    <thead class="table-light"><tr><th class="ps-3">Registrado</th><th>NF</th><th>Data NF</th><th class="text-end">Valor</th><th>Vencimento</th><th>Fornecedor</th><th class="pe-3">Origem</th></tr></thead>
+                    <tbody>
+                        {% for r in renewals %}
+                        <tr>
+                            <td class="ps-3 small text-nowrap">{{ r.created_at|brt('%d/%m/%Y') }}<div class="text-secondary">{{ r.created_by or '' }}</div></td>
+                            <td>{{ r.nota_fiscal or '—' }}</td>
+                            <td class="text-nowrap">{{ r.data_nf.strftime('%d/%m/%Y') if r.data_nf else '—' }}</td>
+                            <td class="text-end text-nowrap">{{ brl(r.valor_centavos) or '—' }}</td>
+                            <td class="text-nowrap">{{ 'Perpétua' if r.perpetua else (r.data_fim.strftime('%d/%m/%Y') if r.data_fim else '—') }}
+                                {% if r.data_fim_anterior %}<div class="small text-secondary">antes: {{ r.data_fim_anterior.strftime('%d/%m/%Y') }}</div>{% endif %}</td>
+                            <td class="small">{{ r.supplier.nome if r.supplier else '—' }}</td>
+                            <td class="pe-3 small">{{ source_labels.get(r.source, r.source) }}{% if r.observacao %}<div class="text-secondary">{{ r.observacao }}</div>{% endif %}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}<p class="text-secondary small p-3 mb-0">Nenhuma compra ou renovação registrada.</p>{% endif %}
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-xl-5">
+        <div class="card mb-3">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-people me-1"></i>Colaboradores</h3></div>
+            <div class="card-body p-0 table-scroll" style="max-height: 40vh;">
+                {% if assignments %}
+                <table class="table table-sm align-middle mb-0">
+                    <thead class="table-light"><tr><th class="ps-3">Colaborador</th><th>De</th><th class="pe-3">Até</th></tr></thead>
+                    <tbody>
+                        {% for a in assignments %}
+                        <tr>
+                            <td class="ps-3">{{ a.colaborador or '—' }}{% if a.matricula %} <span class="small text-secondary">mat. {{ a.matricula }}</span>{% endif %}
+                                {% if a.observacao %}<div class="small text-secondary">{{ a.observacao }}</div>{% endif %}</td>
+                            <td class="small text-nowrap">{{ a.started_on.strftime('%d/%m/%Y') if a.started_on else ('cópia do Protheus' if a.source == 'migracao' else '—') }}</td>
+                            <td class="pe-3 small text-nowrap">{{ a.ended_on.strftime('%d/%m/%Y') if a.ended_on else 'atual' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}<p class="text-secondary small p-3 mb-0">Sem histórico de colaboradores.</p>{% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card card-outline card-secondary collapsed-card">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-clock-history me-1"></i>Registro de alterações <span class="badge text-bg-secondary ms-1">{{ logs|length }}</span></h3>
+        <div class="card-tools"><button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar">
+            <i data-lte-icon="expand" class="bi bi-plus-lg"></i><i data-lte-icon="collapse" class="bi bi-dash-lg"></i></button></div>
+    </div>
+    <div class="card-body p-0">
+        <table class="table table-sm mb-0">
+            <tbody>
+                {% for log in logs %}
+                <tr><td class="ps-3 small text-nowrap">{{ log.created_at|brt }}</td><td class="small">{{ action_labels.get(log.action, log.action) }}</td>
+                    <td class="small">{{ log.detail or '' }}</td><td class="pe-3 small">{{ log.performed_by }}</td></tr>
+                {% else %}
+                <tr><td class="ps-3 small text-secondary">Nada registrado.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% if can_manage_licenses() %}
+{# ---------- Renovar ---------- #}
+<div class="modal fade" id="renovar-modal" tabindex="-1" aria-labelledby="renovar-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="post" action="{{ url_for('contratados.renovar', license_id=lic.id) }}" class="modal-content" autocomplete="off">
+            <div class="modal-header">
+                <h5 class="modal-title" id="renovar-titulo"><i class="bi bi-arrow-repeat me-1"></i>Renovar {{ lic.codigo }}</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label for="r_nota_fiscal" class="form-label">Nota fiscal</label>
+                        <input type="text" class="form-control" id="r_nota_fiscal" name="nota_fiscal" maxlength="50">
+                    </div>
+                    <div class="col-md-4">
+                        <label for="r_data_nf" class="form-label">Data da NF</label>
+                        <input type="date" class="form-control" id="r_data_nf" name="data_nf" value="{{ today.isoformat() }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label for="r_valor" class="form-label">Valor pago (R$)</label>
+                        <input type="text" class="form-control" id="r_valor" name="valor" inputmode="decimal" placeholder="1.234,56"
+                               value="{{ ('%.2f'|format(lic.valor))|replace('.', ',') if lic.valor is not none else '' }}">
+                    </div>
+                    <div class="col-md-4 d-flex align-items-end">
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" role="switch" id="r_perpetua" name="perpetua" value="1" {{ 'checked' if lic.perpetua }}>
+                            <label class="form-check-label" for="r_perpetua">Licença perpétua</label>
+                        </div>
+                    </div>
+                    <div class="col-md-4" data-vencimento>
+                        <label for="r_data_fim" class="form-label">Novo vencimento</label>
+                        <input type="date" class="form-control" id="r_data_fim" name="data_fim" value="{{ suggested_due.isoformat() if suggested_due }}">
+                        <div class="form-text">Sugerido: data da NF + {{ renewal_months }} meses.</div>
+                    </div>
+                    <div class="col-md-4">
+                        <label for="r_supplier" class="form-label">Fornecedor</label>
+                        <select class="form-select" id="r_supplier" name="supplier_id">
+                            <option value="">— manter: {{ lic.fornecedor or 'nenhum' }} —</option>
+                            {% for s in suppliers %}<option value="{{ s.id }}">{{ s.nome }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <label for="r_obs" class="form-label">Observação</label>
+                        <input type="text" class="form-control" id="r_obs" name="observacao" maxlength="500">
+                    </div>
+                </div>
+                <p class="small text-secondary mt-3 mb-0">O período atual vai para o histórico de compras e renovações; o novo passa a ser o vigente.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-check2 me-1"></i>Registrar renovação</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{# ---------- Trocar colaborador ---------- #}
+<div class="modal fade" id="colaborador-modal" tabindex="-1" aria-labelledby="colab-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="post" action="{{ url_for('contratados.trocar_colaborador', license_id=lic.id) }}" class="modal-content" autocomplete="off">
+            <div class="modal-header">
+                <h5 class="modal-title" id="colab-titulo"><i class="bi bi-person-gear me-1"></i>Trocar colaborador — {{ lic.codigo }}</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-secondary">Atual: <strong>{{ lic.colaborador or 'sem colaborador' }}</strong>{% if lic.matricula %} (mat. {{ lic.matricula }}){% endif %}</p>
+                <div class="mb-3 position-relative" data-colab-busca>
+                    <label for="c_busca" class="form-label">Buscar colaborador (nome ou matrícula)</label>
+                    <input type="text" class="form-control" id="c_busca" placeholder="Digite ao menos 2 letras">
+                    <div class="list-group position-absolute w-100 shadow d-none" style="z-index: 1060; max-height: 260px; overflow-y: auto;" data-resultados></div>
+                    <div class="form-text">Cadastro de colaboradores do Protheus (último snapshot do Faturamento Microsoft). Também dá para digitar direto nos campos abaixo.</div>
+                </div>
+                <div class="row g-3" data-campos-colab>
+                    <div class="col-md-3"><label for="c_matricula" class="form-label">Matrícula</label>
+                        <input type="text" class="form-control" id="c_matricula" name="matricula" maxlength="20"></div>
+                    <div class="col-md-6"><label for="c_nome" class="form-label">Nome</label>
+                        <input type="text" class="form-control" id="c_nome" name="colaborador" maxlength="255"></div>
+                    <div class="col-md-3"><label for="c_cc" class="form-label">Centro de custo</label>
+                        <input type="text" class="form-control" id="c_cc" name="centro_custo" maxlength="50"></div>
+                    <div class="col-md-4"><label for="c_desde" class="form-label">A partir de</label>
+                        <input type="date" class="form-control" id="c_desde" name="desde" value="{{ today.isoformat() }}"></div>
+                    <div class="col-md-8"><label for="c_obs" class="form-label">Observação</label>
+                        <input type="text" class="form-control" id="c_obs" name="observacao" maxlength="500"></div>
+                </div>
+                <div class="form-check mt-3">
+                    <input class="form-check-input" type="checkbox" id="c_liberar" name="liberar" value="1">
+                    <label class="form-check-label" for="c_liberar">Liberar a licença (fica sem colaborador)</label>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-check2 me-1"></i>Salvar</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if can_manage_licenses() %}
+{% include "_contratados_chaves_js.html" %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    // Renovar: perpétua esconde o vencimento; vencimento acompanha a data da NF (+12 meses)
+    // até o analista mexer nele.
+    var perp = document.getElementById("r_perpetua"), venc = document.querySelector("[data-vencimento]");
+    var dataNf = document.getElementById("r_data_nf"), dataFim = document.getElementById("r_data_fim");
+    var fimManual = false;
+    function syncPerp() { venc.classList.toggle("d-none", perp.checked); }
+    perp.addEventListener("change", syncPerp); syncPerp();
+    dataFim.addEventListener("input", function () { fimManual = true; });
+    dataNf.addEventListener("change", function () {
+        if (fimManual || !dataNf.value) return;
+        var d = new Date(dataNf.value + "T12:00:00");
+        var day = d.getDate();
+        d.setMonth(d.getMonth() + {{ renewal_months }});
+        if (d.getDate() !== day) d.setDate(0);  // 31/01 + 1 mês = último dia do mês
+        dataFim.value = d.toISOString().slice(0, 10);
+    });
+
+    // Trocar colaborador: busca no cadastro do Protheus.
+    var busca = document.getElementById("c_busca"), box = document.querySelector("[data-resultados]");
+    var liberar = document.getElementById("c_liberar"), campos = document.querySelector("[data-campos-colab]");
+    var timer = null;
+    liberar.addEventListener("change", function () {
+        campos.querySelectorAll("input").forEach(function (i) { if (i.id !== "c_desde" && i.id !== "c_obs") i.disabled = liberar.checked; });
+        busca.disabled = liberar.checked;
+    });
+    busca.addEventListener("input", function () {
+        clearTimeout(timer);
+        var q = busca.value.trim();
+        if (q.length < 2) { box.classList.add("d-none"); return; }
+        timer = setTimeout(function () {
+            fetch("{{ url_for('contratados.colaboradores') }}?q=" + encodeURIComponent(q), { credentials: "same-origin" })
+                .then(function (r) { return r.json(); })
+                .then(function (data) {
+                    box.innerHTML = "";
+                    (data.items || []).forEach(function (e) {
+                        var a = document.createElement("button");
+                        a.type = "button";
+                        a.className = "list-group-item list-group-item-action small";
+                        a.textContent = e.matricula + " — " + e.nome + (e.centro_custo ? " · CC " + e.centro_custo : "") + (e.filial ? " · filial " + e.filial : "") + (e.demitido ? " (desligado)" : "");
+                        if (e.demitido) a.classList.add("text-danger");
+                        a.addEventListener("click", function () {
+                            document.getElementById("c_matricula").value = e.matricula;
+                            document.getElementById("c_nome").value = e.nome;
+                            document.getElementById("c_cc").value = e.centro_custo;
+                            box.classList.add("d-none");
+                            busca.value = "";
+                        });
+                        box.appendChild(a);
+                    });
+                    if (!box.children.length) box.innerHTML = '<span class="list-group-item small text-secondary">Nenhum colaborador encontrado (o cadastro vem do snapshot diário do Faturamento Microsoft).</span>';
+                    box.classList.remove("d-none");
+                });
+        }, 250);
+    });
+});
+</script>
+{% endif %}
+{% endblock %}

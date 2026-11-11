@@ -1,0 +1,71 @@
+<script>
+// Chaves de ativação: ocultas por padrão; o olho busca a chave no servidor (registrado em
+// Registro > Licenças) e alterna entre mostrar e ocultar. Nada fica guardado no navegador.
+document.addEventListener("DOMContentLoaded", function () {
+    var url = "{{ url_for('contratados.chaves') }}";
+    var MASK = "••••••••••••";
+    var cache = {};
+
+    function cells(id) { return document.querySelectorAll('.license-key[data-id="' + id + '"]'); }
+    function buttons(id) { return document.querySelectorAll('.key-toggle[data-id="' + id + '"]'); }
+
+    function show(id, visible) {
+        cells(id).forEach(function (el) {
+            el.textContent = visible ? (cache[id] || "(chave ilegível)") : MASK;
+            el.classList.toggle("user-select-all", visible);
+        });
+        buttons(id).forEach(function (btn) {
+            btn.setAttribute("aria-pressed", visible ? "true" : "false");
+            btn.title = visible ? "Ocultar a chave" : "Mostrar a chave";
+            btn.querySelector("i").className = visible ? "bi bi-eye-slash" : "bi bi-eye";
+        });
+    }
+
+    function fetchKeys(ids) {
+        var missing = ids.filter(function (id) { return !(id in cache); });
+        if (!missing.length) return Promise.resolve();
+        return fetch(url, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids: missing.map(Number) }),
+        })
+            .then(function (r) {
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.json();
+            })
+            .then(function (data) {
+                Object.keys(data.keys || {}).forEach(function (id) { cache[id] = data.keys[id]; });
+            });
+    }
+
+    function fail() {
+        alert("Não foi possível buscar a chave. Recarregue a página (a sessão pode ter expirado).");
+    }
+
+    document.querySelectorAll(".key-toggle").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var id = btn.dataset.id;
+            if (btn.getAttribute("aria-pressed") === "true") return show(id, false);
+            fetchKeys([id]).then(function () { show(id, true); }).catch(fail);
+        });
+    });
+
+    var all = document.getElementById("chaves-todas");
+    if (all) {
+        all.addEventListener("click", function () {
+            var ids = Array.from(document.querySelectorAll(".key-toggle")).map(function (b) { return b.dataset.id; });
+            var visible = all.getAttribute("aria-pressed") !== "true";
+            var done = function () {
+                ids.forEach(function (id) { show(id, visible); });
+                all.setAttribute("aria-pressed", visible ? "true" : "false");
+                all.title = visible ? "Ocultar todas as chaves" : "Mostrar todas as chaves desta lista";
+                all.querySelector("i").className = visible ? "bi bi-eye-slash" : "bi bi-eye";
+            };
+            if (!visible) return done();
+            if (ids.length > 20 && !confirm("Mostrar as " + ids.length + " chaves desta lista? Cada chave exibida fica registrada no Registro.")) return;
+            fetchKeys(ids).then(done).catch(fail);
+        });
+    }
+});
+</script>

@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Modelo do e-mail de inconformidades{% endblock %}
+{% block page_subtitle %}<p class="text-secondary mb-0 small">E-mail enviado aos responsáveis de cada filial/obra (Configurações &gt; Notificações).</p>{% endblock %}
+{% block page_actions %}
+    <a href="{{ url_for('settings.index') }}#notificacoes" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
+{% endblock %}
+{% block content %}
+<div class="row g-3">
+    <div class="col-xl-6">
+        <form method="post" class="card card-primary card-outline" id="template-form">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-pencil-square me-1"></i>Modelo</h3>
+                <div class="card-tools small text-secondary">
+                    {% if is_default %}Modelo padrão do ATLAS{% endif %}
+                    {% if cfg.template_updated_at %}{{ ' · ' if is_default }}Alterado por {{ cfg.template_updated_by or '—' }} em {{ cfg.template_updated_at|brt }}{% endif %}
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <label for="subject" class="form-label">Assunto</label>
+                    <input type="text" class="form-control" id="subject" name="subject" maxlength="500" value="{{ subject }}" required data-preview>
+                </div>
+                <div class="mb-2">
+                    <label for="body" class="form-label">Corpo do e-mail (HTML)</label>
+                    <textarea class="form-control font-monospace" id="body" name="body" rows="18" spellcheck="false" required data-preview
+                              style="font-size:.85rem;">{{ body }}</textarea>
+                </div>
+                <div class="small text-secondary mb-1">Marcadores (clique para inserir onde está o cursor):</div>
+                <div class="d-flex flex-wrap gap-1">
+                    {% for name, description in placeholders.items() %}
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-insert="{{ '{{ ' ~ name ~ ' }}' }}" title="{{ description }}">
+                            <code class="text-body">{{ '{{ ' ~ name ~ ' }}' }}</code>
+                        </button>
+                    {% endfor %}
+                </div>
+                <ul class="small text-secondary mt-2 mb-0 ps-3">
+                    {% for name, description in placeholders.items() %}
+                        <li><code>{{ '{{ ' ~ name ~ ' }}' }}</code> — {{ description }}</li>
+                    {% endfor %}
+                </ul>
+                <p class="small text-secondary mt-2 mb-0">
+                    Use tags HTML simples (&lt;p&gt;, &lt;strong&gt;, &lt;br&gt;, &lt;a href&gt;) — o Outlook ignora estilos em
+                    &lt;style&gt;, então formatação vai no atributo style da própria tag.
+                </p>
+            </div>
+            <div class="card-footer d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar modelo</button>
+                {% if not is_default %}
+                <button type="submit" name="action" value="restore" class="btn btn-outline-danger" formnovalidate
+                        onclick="return confirm('Descartar o modelo atual e voltar ao modelo padrão do ATLAS?');">
+                    <i class="bi bi-arrow-counterclockwise me-1"></i>Restaurar padrão
+                </button>
+                {% endif %}
+                <a href="{{ url_for('settings.index') }}#notificacoes" class="btn btn-outline-secondary ms-auto">Cancelar</a>
+            </div>
+        </form>
+    </div>
+
+    <div class="col-xl-6">
+        <div class="card card-outline card-secondary">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-eye me-1"></i>Pré-visualização</h3>
+                <div class="card-tools">
+                    <select class="form-select form-select-sm" id="preview-filial" aria-label="Filial da pré-visualização">
+                        {% for b in branches %}
+                            <option value="{{ b.filial }}" {{ 'selected' if b.filial == preview_filial }}>{{ b.filial }}</option>
+                        {% endfor %}
+                        {% if not branches %}<option value="">Filial de exemplo</option>{% endif %}
+                    </select>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="small text-secondary">Assunto</div>
+                <div class="fw-semibold mb-2" id="preview-subject">…</div>
+                <div class="small text-secondary mb-1" id="preview-note">Dados atuais da filial escolhida (módulos marcados para ela).</div>
+                <iframe id="preview-frame" title="Pré-visualização do e-mail" sandbox
+                        style="width:100%;height:640px;border:1px solid var(--bs-border-color);border-radius:.375rem;background:#fff;"></iframe>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    var form = document.getElementById("template-form");
+    var body = document.getElementById("body");
+    var filial = document.getElementById("preview-filial");
+    var timer = null;
+
+    function refresh() {
+        var data = new FormData();
+        data.append("subject", document.getElementById("subject").value);
+        data.append("body", body.value);
+        data.append("filial", filial.value);
+        fetch("{{ url_for('notificacoes.preview_template') }}", { method: "POST", body: data, credentials: "same-origin" })
+            .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+            .then(function (res) {
+                document.getElementById("preview-subject").textContent = res.subject;
+                document.getElementById("preview-frame").srcdoc = res.html;
+                document.getElementById("preview-note").textContent =
+                    "Dados atuais da filial escolhida: " + res.total + " inconformidade(s) nos módulos marcados para ela.";
+            })
+            .catch(function (e) {
+                document.getElementById("preview-note").textContent = "Não foi possível gerar a pré-visualização (" + e.message + ").";
+            });
+    }
+    function schedule() { clearTimeout(timer); timer = setTimeout(refresh, 500); }
+
+    form.querySelectorAll("[data-preview]").forEach(function (el) { el.addEventListener("input", schedule); });
+    filial.addEventListener("change", refresh);
+    document.querySelectorAll("[data-insert]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var text = btn.dataset.insert;
+            var start = body.selectionStart, end = body.selectionEnd;
+            body.setRangeText(text, start, end, "end");
+            body.focus();
+            schedule();
+        });
+    });
+    refresh();
+});
+</script>
+{% endblock %}

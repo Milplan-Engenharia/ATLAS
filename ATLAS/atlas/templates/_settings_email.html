@@ -1,0 +1,55 @@
+{# Aba Configurações > Contas de e-mail (rotas em atlas/blueprints/notificacoes.py). #}
+<p class="small text-secondary" id="email">
+    Contas usadas pelo ATLAS para os envios automáticos (relatórios de inconformidades e avisos de aprovações pendentes,
+    na aba Notificações). Senhas e segredos ficam cifrados.
+</p>
+<div class="card card-primary card-outline">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Contas de envio</h3>
+        <div class="card-tools">
+            <a href="{{ url_for('notificacoes.account_form') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nova conta</a>
+        </div>
+    </div>
+    <div class="card-body p-0">
+        {% if email_accounts %}
+        <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr><th class="ps-3">Conta</th><th>Remetente</th><th>Tipo</th><th>Situação</th><th>Último teste</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for a in email_accounts %}
+                <tr>
+                    <td class="ps-3 fw-semibold">{{ a.name }}</td>
+                    <td>{% if a.from_name %}{{ a.from_name }} {% endif %}<span class="text-secondary">&lt;{{ a.from_address }}&gt;</span></td>
+                    <td>{{ a.provider_label }}{% if a.provider == 'smtp' and a.smtp_host %}<div class="small text-secondary">{{ a.smtp_host }}:{{ a.smtp_port }}</div>{% endif %}</td>
+                    <td>
+                        {% if a.active %}<span class="badge text-bg-success">Ativa</span>
+                        {% else %}<span class="badge text-bg-secondary">Desativada</span>{% endif %}
+                        {% if inconf_cfg.account_id == a.id %}<span class="badge text-bg-light border" title="Envia o relatório de inconformidades">Inconformidades</span>{% endif %}
+                        {% if approval_cfg.account_id == a.id %}<span class="badge text-bg-light border" title="Envia os e-mails de aprovações pendentes">Aprovações</span>{% endif %}
+                    </td>
+                    <td class="small">
+                        {% if a.last_test_at %}
+                            {% if a.last_test_ok %}<i class="bi bi-check-circle-fill text-success me-1"></i>ok
+                            {% else %}<i class="bi bi-x-circle-fill text-danger me-1" title="{{ a.last_test_error }}"></i>falhou{% endif %}
+                            <span class="text-secondary">em {{ a.last_test_at|brt }}</span>
+                        {% else %}<span class="text-secondary">nunca testada</span>{% endif %}
+                    </td>
+                    <td class="text-end pe-3 text-nowrap">
+                        <a href="{{ url_for('notificacoes.account_form', account_id=a.id) }}" class="btn btn-outline-primary btn-sm" title="Editar e testar"><i class="bi bi-pencil"></i></a>
+                        <form method="post" action="{{ url_for('notificacoes.delete_account', account_id=a.id) }}" class="d-inline"
+                              onsubmit="return confirm('Excluir esta conta de e-mail?');">
+                            <button type="submit" class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+        {% else %}
+            <p class="text-secondary p-3 mb-0">Nenhuma conta cadastrada. Use "Nova conta" para cadastrar a primeira.</p>
+        {% endif %}
+    </div>
+</div>

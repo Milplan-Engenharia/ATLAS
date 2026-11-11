@@ -1,0 +1,448 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state, visao_switch, last_action with context %}
+{% from "_listagem.html" import sync_info, device_table with context %}
+{% block title %}Softwares{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Softwares instalados nas máquinas (Absolute), conferidos contra a blacklist e a whitelist definidas pela TI.</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex gap-2">
+    <form method="post" action="{{ url_for('modulo6.sincronizar') }}">
+        <input type="hidden" name="visao" value="{{ visao }}">
+        <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if not can_sync or not absolute_configured }}
+                title="Absolute (dispositivos) + EMC. O inventário de softwares é atualizado automaticamente toda madrugada.">
+            <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
+        </button>
+    </form>
+    <a href="{{ url_for('modulo6.exportar_csv') }}{{ ('?' ~ request.query_string.decode()) if request.query_string }}"
+       class="btn btn-export btn-sm"
+       title="{{ 'Máquinas x softwares em blacklist' if visao == 'inconformidades' else 'Máquinas x softwares (fora da whitelist)' }}, com os filtros atuais">
+        <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
+    </a>
+</div>
+{% endblock %}
+
+{% block content %}
+{{ absolute_hint(absolute_configured) }}
+{% set software_synced = software_sync_state and software_sync_state.last_synced_at %}
+
+<div class="row g-3 mb-3">
+    <div class="col-12 col-sm-6 col-xl-3">{{ info_box('bi-shield-exclamation', 'danger', 'Máquinas com software em blacklist',
+                                                      inconformes_count if software_synced else '—',
+                                                      (blacklisted_installs ~ ' instalação(ões) em blacklist') if software_synced and blacklisted_installs else '') }}</div>
+    <div class="col-12 col-sm-6 col-xl-3">{{ info_box('bi-list-check', 'secondary', 'Regras cadastradas',
+                                                      blacklist_count ~ ' blacklist · ' ~ whitelist_count ~ ' whitelist') }}</div>
+    <div class="col-12 col-sm-6 col-xl-3">{{ info_box('bi-funnel', 'info', 'Exibidas com os filtros atuais', devices|length) }}</div>
+    <div class="col-12 col-sm-6 col-xl-3">{{ info_box('bi-laptop', 'primary', 'Agentes ativos no Absolute',
+                                                      absolute_device_counts().active if sync_state and sync_state.last_synced_at else '—') }}</div>
+</div>
+
+<div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
+    <div>
+        {{ sync_info() }}
+        <div class="small text-secondary">
+            {% if software_synced %}
+                <i class="bi bi-app-indicator me-1"></i>Softwares: {{ software_sync_state.last_synced_at|brt }} por {{ software_sync_state.last_synced_by }}
+                — {{ software_sync_state.device_count }} instalação(ões)
+            {% else %}
+                <i class="bi bi-cloud-slash me-1"></i>Softwares: dados ainda não atualizados
+            {% endif %}
+            <span class="mx-1">·</span><span title="Tarefa agendada no servidor (scripts/sync_softwares.py)">atualização automática de madrugada</span>
+            {% if current_user.is_admin %}
+                <span class="mx-1">·</span><a href="{{ url_for('settings.index') }}#softwares">Editar blacklist/whitelist</a>
+            {% endif %}
+        </div>
+    </div>
+    {# Chave de visão: só inconformidades (padrão) x todos os softwares. #}
+    {{ visao_switch(visao, switch_url_inconformidades, switch_url_todos,
+                    'Máquinas com software em blacklist.', 'Todas as máquinas — clique em uma para ver os softwares.') }}
+</div>
+
+{% if software_synced %}
+{# Softwares que apareceram pela primeira vez no parque no período (software_first_seen). #}
+{# Aberto/recolhido: o último estado escolhido pelo usuário; sem preferência salva,
+   recolhido só quando não há novos softwares. #}
+{% set novos_recolhido = (secoes.novos == 'recolhida') if secoes.novos else not recent_items %}
+<div class="card card-outline card-warning mb-3 {{ 'collapsed-card' if novos_recolhido }}" id="novos-softwares" data-secao="novos">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-stars me-1"></i>Instalados recentemente pela primeira vez no parque
+            <span class="badge {{ 'text-bg-warning' if recent_items else 'text-bg-secondary' }} ms-1">{{ recent_items|length }}</span>
+        </h3>
+        <div class="card-tools d-flex align-items-center gap-2">
+            <div class="btn-group btn-group-sm" role="group" aria-label="Período">
+                {% for days, url in recent_period_urls.items() %}
+                    <a href="{{ url }}" class="btn {{ 'btn-warning' if days == recent_days else 'btn-outline-secondary' }}"
+                       {{ 'aria-current=true' if days == recent_days }}>{{ days }} dias</a>
+                {% endfor %}
+            </div>
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Recolher">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        {% if recent_items %}
+        <table class="table table-hover table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3" style="width:36px;"><span class="visually-hidden">Expandir</span></th>
+                    <th>Software</th>
+                    <th>Editor</th>
+                    <th>Primeira vez no parque</th>
+                    <th class="text-end">Máquinas</th>
+                    <th>Situação</th>
+                    {% if current_user.is_admin %}<th class="text-end pe-3" data-no-sort>Marcar para</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in recent_items %}
+                <tr class="m5-day-row {{ 'table-danger' if item.status == 'blacklist' }}" tabindex="0"
+                    aria-expanded="false" aria-controls="novo-sw-{{ loop.index }}">
+                    <td class="ps-3"><i class="bi bi-chevron-right m5-chevron"></i></td>
+                    <td class="fw-semibold">{{ item.first_seen.name }}
+                        {% if item.versions %}<div class="small text-secondary fw-normal">{{ item.versions|sort|join(', ')|truncate(80) }}</div>{% endif %}
+                    </td>
+                    <td>{{ item.first_seen.publisher or '—' }}</td>
+                    <td class="small">{{ item.first_seen.first_seen_at|brt('%d/%m/%Y %H:%M') }}</td>
+                    <td class="text-end">{{ item.devices|length }}</td>
+                    <td>
+                        {% if item.status == 'blacklist' %}
+                            <span class="badge text-bg-danger" title="Regra da blacklist: {{ item.rule }}"><i class="bi bi-shield-exclamation me-1"></i>Blacklist</span>
+                        {% elif not item.devices %}
+                            <span class="badge text-bg-secondary" title="Já foi desinstalado de todas as máquinas com agente ativo">Não instalado mais</span>
+                        {% else %}
+                            <span class="text-secondary">—</span>
+                        {% endif %}
+                    </td>
+                    {% if current_user.is_admin %}
+                    <td class="text-end text-nowrap pe-3">
+                        {% if item.status != 'blacklist' %}
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Marcar {{ item.first_seen.name }}">
+                            <button type="button" class="btn btn-outline-danger m6-mark" data-list="blacklist"
+                                    data-software="{{ item.first_seen.name }}" aria-pressed="false"
+                                    title="Marcar para a blacklist (não deveria estar instalado)">
+                                <i class="bi bi-slash-circle me-1"></i>Blacklist
+                            </button>
+                            <button type="button" class="btn btn-outline-success m6-mark" data-list="whitelist"
+                                    data-software="{{ item.first_seen.name }}" aria-pressed="false"
+                                    title="Marcar para a whitelist (não precisa ser exibido)">
+                                <i class="bi bi-check-circle me-1"></i>Whitelist
+                            </button>
+                        </div>
+                        {% else %}
+                        <span class="small text-secondary">já na blacklist</span>
+                        {% endif %}
+                    </td>
+                    {% endif %}
+                </tr>
+                <tr class="d-none" id="novo-sw-{{ loop.index }}">
+                    <td colspan="{{ 7 if current_user.is_admin else 6 }}" class="p-0">
+                        <div class="m6-detail bg-body-tertiary px-3 py-2">
+                            {% if item.devices %}
+                            <table class="table table-sm table-borderless align-middle mb-0 m6-software-table">
+                                <thead><tr class="small text-secondary"><th>Máquina</th><th>Número de série</th><th>Usuário logado</th><th>Filial</th></tr></thead>
+                                <tbody>
+                                    {% for d in item.devices %}
+                                    <tr>
+                                        <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
+                                        <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
+                                        <td>{{ d.current_username or '—' }}</td>
+                                        <td>{{ recent_filial_by_device.get(d.device_uid) or '—' }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                            {% else %}
+                            <span class="small text-secondary">Nenhuma máquina com agente ativo tem este software instalado hoje.</span>
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+            <p class="small text-secondary px-3 py-3 mb-0">Nenhum software novo no parque nos últimos {{ recent_days }} dias.</p>
+        {% endif %}
+    </div>
+    <div class="card-footer small text-secondary">
+        Data da primeira detecção do software em qualquer máquina do parque (Absolute). Clique em um software para ver as máquinas.
+        {% if recent_hidden %} {{ recent_hidden }} novo(s) escondido(s) pela whitelist.{% endif %}
+    </div>
+</div>
+{% endif %}
+
+{% if total_count %}
+    {% call filter_card(url_for('modulo6.index'), clear_filters_url, filters,
+                        hidden=filter_hidden,
+                        collapsed=(secoes.filtros == 'recolhida') if secoes.filtros else None, secao='filtros') %}
+        {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
+        {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
+        {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
+        {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
+        {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+        {{ text_filter('software', 'Software em blacklist' if visao == 'inconformidades' else 'Software instalado', filters.software,
+                       'parte do nome') }}
+        {% if visao == 'todos' %}
+            {{ choice_filter('situacao', 'Situação', filter_options.situacao, filters.situacao) }}
+        {% endif %}
+        {{ choice_filter('last_action', 'Última ação', filter_options.last_action, filters.last_action) }}
+    {% endcall %}
+{% endif %}
+
+{% if not sync_state or not sync_state.last_synced_at %}
+    {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar a lista de máquinas do Absolute.') }}
+
+{% elif not software_synced %}
+    {{ empty_state('bi-moon-stars', 'O inventário de softwares ainda não foi carregado. Ele é atualizado automaticamente toda madrugada pela tarefa agendada "ATLAS - Softwares" do servidor.') }}
+
+{% elif visao == 'inconformidades' %}
+    {% if devices %}
+        {{ device_table('modulo6', 'modulo6-form',
+                        devices|length ~ ' de ' ~ total_count ~ ' máquina(s) com software em blacklist',
+                        software_summaries=summaries) }}
+    {% elif total_count %}
+        {{ empty_state('bi-search', 'Nenhuma máquina encontrada com os filtros aplicados.') }}
+    {% elif not blacklist_count %}
+        {{ empty_state('bi-list-check', 'Nenhum software cadastrado na blacklist ainda (Configurações > Absolute > Softwares).') }}
+    {% else %}
+        {{ empty_state('bi-check2-circle', 'Nenhuma máquina com software em blacklist no momento.') }}
+    {% endif %}
+
+{% elif devices %}
+    {# Todas as máquinas: seleção + bloqueio/desbloqueio confirmado (como nos outros módulos)
+       e linha expansível com os softwares da máquina. #}
+    <form method="post" id="modulo6-form">
+    <input type="hidden" name="visao" value="todos">
+    <div class="card mb-0">
+        <div class="card-header">
+            <h3 class="card-title fw-semibold">Máquinas</h3>
+            <div class="card-tools small text-secondary">{{ devices|length }} de {{ total_count }} máquina(s)</div>
+        </div>
+        <div class="card-body p-0 table-scroll">
+            <table class="table table-hover table-sm align-middle mb-0 table-atlas m6-devices">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3" style="width:36px;" data-no-sort><input class="form-check-input" type="checkbox" id="select-all" aria-label="Selecionar todas"></th>
+                        <th style="width:28px;" data-no-sort><span class="visually-hidden">Expandir</span></th>
+                        <th>Nome da máquina (Absolute)</th>
+                        <th>Número de série</th>
+                        <th>Usuário logado</th>
+                        <th>Filial</th>
+                        <th>Patrimônio</th>
+                        <th class="text-end">Softwares</th>
+                        <th>Situação</th>
+                        <th>Última verificação</th>
+                        <th>Última ação</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for d in devices %}
+                    {% set s = summaries[d.device_uid] %}
+                    <tr class="m6-device-row" tabindex="0" aria-expanded="false" aria-controls="m6-detail-{{ loop.index }}"
+                        data-detail-url="{{ url_for('modulo6.dispositivo', device_uid=d.device_uid) }}">
+                        <td class="ps-3 m6-select"><input class="form-check-input row-check" type="checkbox" name="device_uids" value="{{ d.device_uid }}"
+                                                          aria-label="Selecionar {{ d.device_name }}"></td>
+                        <td><i class="bi bi-chevron-right m6-chevron"></i></td>
+                        <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
+                        <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
+                        <td>{{ d.current_username or '—' }}</td>
+                        <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>
+                        <td>{{ imobilizado_by_device.get(d.device_uid) or '—' }}</td>
+                        <td class="text-end">
+                            {{ s.visible }}
+                            {% if s.hidden %}<div class="small text-secondary" title="Softwares escondidos pela whitelist">+{{ s.hidden }} na whitelist</div>{% endif %}
+                        </td>
+                        <td>
+                            {% if s.blacklisted %}
+                                <span class="badge text-bg-danger"><i class="bi bi-shield-exclamation me-1"></i>{{ s.blacklisted|length }} em blacklist</span>
+                            {% elif s.total %}
+                                <span class="badge text-bg-success"><i class="bi bi-check-lg me-1"></i>Conforme</span>
+                            {% else %}
+                                <span class="badge text-bg-secondary" title="O Absolute ainda não reportou softwares desta máquina">Sem inventário</span>
+                            {% endif %}
+                        </td>
+                        <td class="small">{{ s.last_scan_at|brt or '—' }}</td>
+                        <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
+                    </tr>
+                    <tr class="m6-detail-row d-none" id="m6-detail-{{ loop.index }}">
+                        <td colspan="11" class="p-0">
+                            <div class="m6-detail bg-body-tertiary px-3 py-2" data-loaded="0">
+                                <span class="small text-secondary"><span class="spinner-border spinner-border-sm me-2"></span>Carregando softwares…</span>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
+            <button type="submit" formaction="{{ url_for('modulo6.confirmar_bloqueio') }}" class="btn btn-danger btn-sm">
+                <i class="bi bi-lock-fill me-1"></i>Bloquear selecionadas (<span data-selected-count>0</span>)
+            </button>
+            <button type="submit" formaction="{{ url_for('modulo6.confirmar_desbloqueio') }}" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-unlock me-1"></i>Retirar bloqueio
+            </button>
+            <span class="small text-secondary ms-auto">Bloqueio e desbloqueio sempre passam por uma tela de confirmação.</span>
+        </div>
+    </div>
+    </form>
+{% elif total_count %}
+    {{ empty_state('bi-search', 'Nenhuma máquina encontrada com os filtros aplicados.') }}
+{% else %}
+    {{ empty_state('bi-laptop', 'Nenhuma máquina com agente ativo no Absolute.') }}
+{% endif %}
+
+{% if current_user.is_admin %}
+{# Softwares marcados para blacklist/whitelist (botões .m6-mark das linhas expandidas e da
+   seção de novos softwares).
+   Nada é gravado aqui: "Confirmar" abre a tela de confirmação com as alterações. #}
+<form method="post" action="{{ url_for('modulo6.confirmar_softwares') }}" id="m6-marcas-form"
+      class="card shadow position-fixed bottom-0 end-0 m-3 mb-5 d-none m6-marcas-bar" aria-live="polite">
+    <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2">
+        <span class="small">
+            <i class="bi bi-bookmark-check me-1"></i>Marcados:
+            <span class="badge text-bg-danger" data-count="blacklist">0</span> blacklist
+            <span class="badge text-bg-success ms-1" data-count="whitelist">0</span> whitelist
+        </span>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="m6-marcas-limpar">Limpar</button>
+        <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-check2-square me-1"></i>Confirmar</button>
+        <div data-inputs class="d-none"></div>
+    </div>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Seções recolhíveis (Filtros, Instalados recentemente): grava no ATLAS, por usuário, se
+// ficaram abertas ou recolhidas, para a tela abrir igual na próxima vez.
+document.addEventListener("DOMContentLoaded", function () {
+    var url = "{{ url_for('modulo6.salvar_secao') }}";
+    document.querySelectorAll("[data-secao]").forEach(function (card) {
+        var last = card.classList.contains("collapsed-card");
+        new MutationObserver(function () {
+            var collapsed = card.classList.contains("collapsed-card");
+            if (collapsed === last) return;
+            last = collapsed;
+            fetch(url, {
+                method: "POST",
+                credentials: "same-origin",
+                keepalive: true,
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ secao: card.dataset.secao, aberta: !collapsed }),
+            }).catch(function () {}); // só não lembra o estado
+        }).observe(card, { attributes: true, attributeFilter: ["class"] });
+    });
+});
+
+document.addEventListener("DOMContentLoaded", function () {
+    // Marcações de blacklist/whitelist (só administradores). Valem por nome de software
+    // (o mesmo software marcado em uma máquina aparece marcado em todas) e ficam guardadas
+    // nesta aba até confirmar ou limpar — sobrevivem a filtros e recarregamentos.
+    var KEY = "atlas.m6Marcas";
+    var marks = {};
+    try { marks = JSON.parse(sessionStorage.getItem(KEY) || "{}") || {}; } catch (e) { marks = {}; }
+    var bar = document.getElementById("m6-marcas-form");
+
+    function save() {
+        try { sessionStorage.setItem(KEY, JSON.stringify(marks)); } catch (e) {}
+    }
+
+    function applyMarks(root) {
+        (root || document).querySelectorAll(".m6-mark").forEach(function (btn) {
+            var on = marks[btn.dataset.software] === btn.dataset.list;
+            var color = btn.dataset.list === "blacklist" ? "danger" : "success";
+            btn.classList.toggle("btn-" + color, on);
+            btn.classList.toggle("btn-outline-" + color, !on);
+            btn.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+    }
+
+    function refreshBar() {
+        if (!bar) return;
+        var names = Object.keys(marks);
+        var counts = { blacklist: 0, whitelist: 0 };
+        var inputs = bar.querySelector("[data-inputs]");
+        inputs.innerHTML = "";
+        names.forEach(function (name) {
+            counts[marks[name]] += 1;
+            var input = document.createElement("input");
+            input.type = "hidden";
+            input.name = marks[name];
+            input.value = name;
+            inputs.appendChild(input);
+        });
+        bar.querySelector('[data-count="blacklist"]').textContent = counts.blacklist;
+        bar.querySelector('[data-count="whitelist"]').textContent = counts.whitelist;
+        bar.classList.toggle("d-none", names.length === 0);
+    }
+
+    document.addEventListener("click", function (e) {
+        var btn = e.target.closest(".m6-mark");
+        if (!btn) return;
+        var name = btn.dataset.software;
+        // Clicar de novo desmarca; clicar na outra lista troca a marcação.
+        if (marks[name] === btn.dataset.list) delete marks[name];
+        else marks[name] = btn.dataset.list;
+        save();
+        applyMarks();
+        refreshBar();
+    });
+    var clearBtn = document.getElementById("m6-marcas-limpar");
+    if (clearBtn) {
+        clearBtn.addEventListener("click", function () {
+            marks = {};
+            save();
+            applyMarks();
+            refreshBar();
+        });
+    }
+    applyMarks();
+    refreshBar();
+
+    // Visão "todos": clicar na máquina expande a lista de softwares (carregada uma vez).
+    function toggle(row) {
+        var detail = document.getElementById(row.getAttribute("aria-controls"));
+        var open = row.getAttribute("aria-expanded") !== "true";
+        row.setAttribute("aria-expanded", open ? "true" : "false");
+        // Destaque da linha aberta vem do CSS (aria-expanded): "table-active" é da seleção.
+        detail.classList.toggle("d-none", !open);
+
+        var box = detail.querySelector(".m6-detail");
+        if (!open || box.dataset.loaded === "1") return;
+        box.dataset.loaded = "1";
+        fetch(row.dataset.detailUrl, { credentials: "same-origin" })
+            .then(function (r) {
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.text();
+            })
+            .then(function (html) {
+                box.innerHTML = html;
+                applyMarks(box);
+            })
+            .catch(function () {
+                box.dataset.loaded = "0";
+                box.innerHTML = '<span class="small text-danger">Não foi possível carregar os softwares. Clique novamente para tentar de novo (a sessão pode ter expirado).</span>';
+            });
+    }
+
+    document.querySelectorAll(".m6-device-row").forEach(function (row) {
+        row.addEventListener("click", function (e) {
+            // Caixa de seleção (bloqueio) não expande a linha.
+            if (e.target.closest(".m6-select")) return;
+            toggle(row);
+        });
+        row.addEventListener("keydown", function (e) {
+            if (e.target.closest(".m6-select")) return;
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggle(row);
+            }
+        });
+    });
+});
+</script>
+{% endblock %}

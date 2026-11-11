@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state with context %}
+{% from "_listagem.html" import sync_info, device_table with context %}
+{% from "_solicitacoes.html" import pending_table, requests_table with context %}
+{% block title %}Dispositivos{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Todos os dispositivos com agente ativo no Absolute, para bloqueio e desbloqueio, e as solicitações de desbloqueio enviadas pelo formulário das filiais.</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex gap-2">
+    <form method="post" action="{{ url_for('geral.sincronizar') }}">
+        <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if not can_sync or not absolute_configured }}>
+            <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
+        </button>
+    </form>
+    {% if visao == 'dispositivos' %}
+    <a href="{{ url_for('geral.exportar_csv') }}" class="btn btn-export btn-sm"><i class="bi bi-filetype-csv me-1"></i>Exportar CSV</a>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block content %}
+{{ absolute_hint(absolute_configured) }}
+
+<div class="row g-3 mb-3 kpi-row">
+    <div class="col">{{ info_box('bi-laptop', 'primary', 'Agentes ativos no Absolute',
+                                 absolute_device_counts().active if sync_state and sync_state.last_synced_at else '—') }}</div>
+    <div class="col">
+        <a href="#pendentes" class="text-reset text-decoration-none d-block h-100">
+            {{ info_box('bi-hourglass-split', 'warning', 'Análises de termo pendentes',
+                        pending|selectattr('status', 'equalto', 'aguardando_aprovacao')|list|length) }}
+        </a>
+    </div>
+    <div class="col">{{ info_box('bi-funnel', 'secondary', 'Exibidas com os filtros atuais',
+                                 (requests_shown|length) if visao == 'solicitacoes' else devices|length) }}</div>
+</div>
+
+{# ---------- Solicitações pendentes de aprovação (formulário das filiais) ---------- #}
+<div class="card card-outline card-warning mb-3 {{ '' if pending else 'collapsed-card' }}" id="pendentes">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-hourglass-split me-1"></i>Solicitações de desbloqueio pendentes de aprovação
+            <span class="badge {{ 'text-bg-warning' if pending else 'text-bg-secondary' }} ms-1">{{ pending|length }}</span>
+        </h3>
+        <div class="card-tools d-flex align-items-center gap-2">
+            {% if sp_config.enabled %}
+            <form method="post" action="{{ url_for('geral.buscar_solicitacoes') }}" class="d-inline">
+                <input type="hidden" name="visao" value="{{ visao }}">
+                <button type="submit" class="btn btn-outline-secondary btn-sm" title="Lê agora a lista do SharePoint (a tarefa agendada faz isso a cada poucos minutos)">
+                    <i class="bi bi-cloud-download me-1"></i>Buscar solicitações agora
+                </button>
+            </form>
+            {% endif %}
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Recolher">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        {% if pending %}
+            {{ pending_table(pending, visao=visao) }}
+        {% else %}
+            <p class="small text-secondary px-3 py-3 mb-0">Nenhuma solicitação aguardando a validação do termo.</p>
+        {% endif %}
+    </div>
+    <div class="card-footer small text-secondary">
+        {% if not sp_config.enabled %}
+            <i class="bi bi-pause-circle me-1"></i>Leitura do formulário desativada
+            {% if current_user.is_admin %}— <a href="{{ url_for('settings.index') }}#sharepoint">configurar em Configurações &gt; SharePoint</a>{% endif %}.
+        {% else %}
+            Máquinas desbloqueadas automaticamente porque patrimônio e número de série conferem. Abra o termo, confira se bate com o formulário e
+            clique em <strong>Termo OK</strong> ou <strong>Bloquear novamente</strong>.
+            {% if sp_config.last_checked_at %} Última leitura do formulário: {{ sp_config.last_checked_at|brt }}.{% endif %}
+            {% if sp_config.last_error %}<span class="text-danger"> Erro na última leitura: {{ sp_config.last_error }}</span>{% endif %}
+        {% endif %}
+    </div>
+</div>
+
+<div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
+    {{ sync_info() }}
+    <div class="form-check form-switch fs-6 mb-0">
+        <input class="form-check-input" type="checkbox" role="switch" id="visao-switch" data-visao-switch
+               {{ 'checked' if visao == 'solicitacoes' }} data-url-on="{{ switch_url_on }}" data-url-off="{{ switch_url_off }}">
+        <label class="form-check-label fw-semibold" for="visao-switch">Exibir desbloqueios por formulário</label>
+        <div class="small text-secondary">
+            {{ 'Todas as solicitações recebidas pelo formulário (pendentes, aprovadas, recusadas e rebloqueadas).' if visao == 'solicitacoes'
+               else 'Todos os dispositivos com agente ativo.' }}
+        </div>
+    </div>
+</div>
+
+{% if visao == 'solicitacoes' %}
+    {% if requests_all %}
+        {% call filter_card(url_for('geral.index'), url_for('geral.index', visao='solicitacoes'), filters, hidden={'visao': 'solicitacoes'}) %}
+            {{ text_filter('patrimonio', 'Patrimônio', filters.patrimonio) }}
+            {{ text_filter('serie', 'Número de série', filters.serie) }}
+            {{ text_filter('device_name', 'Máquina', filters.device_name) }}
+            {{ text_filter('submitted_by', 'Enviada por', filters.submitted_by) }}
+            {{ choice_filter('status', 'Situação', filter_options.status, filters.status) }}
+        {% endcall %}
+    {% endif %}
+    {% if requests_shown %}
+        <div class="card mb-0">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Desbloqueios por formulário</h3>
+                <div class="card-tools small text-secondary">{{ requests_shown|length }} de {{ requests_all|length }} solicitação(ões)</div>
+            </div>
+            <div class="card-body p-0 table-scroll">{{ requests_table(requests_shown) }}</div>
+        </div>
+    {% elif requests_all %}
+        {{ empty_state('bi-search', 'Nenhuma solicitação encontrada com os filtros aplicados.') }}
+    {% else %}
+        {{ empty_state('bi-ui-checks', 'Nenhuma solicitação recebida pelo formulário ainda.') }}
+    {% endif %}
+
+{% else %}
+    {% if total_count %}
+        {% call filter_card(url_for('geral.index'), url_for('geral.index'), filters) %}
+            {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
+            {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
+            {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
+            {{ choice_filter('os_name', 'S.O.', filter_options.os_name, filters.os_name) }}
+            {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
+            {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+            {{ text_filter('ip', 'IP (local ou público)', filters.ip) }}
+            {{ choice_filter('last_action', 'Última ação', filter_options.last_action, filters.last_action) }}
+        {% endcall %}
+    {% endif %}
+
+    {% if devices %}
+        {{ device_table('geral', 'geral-form', devices|length ~ ' de ' ~ total_count ~ ' máquina(s)',
+                        show_os=True, details=True) }}
+    {% elif not sync_state or not sync_state.last_synced_at %}
+        {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar a lista de máquinas do Absolute.') }}
+    {% elif total_count %}
+        {{ empty_state('bi-search', 'Nenhuma máquina encontrada com os filtros aplicados.') }}
+    {% else %}
+        {{ empty_state('bi-laptop', 'Nenhuma máquina com agente ativo no Absolute.') }}
+    {% endif %}
+{% endif %}
+{% endblock %}

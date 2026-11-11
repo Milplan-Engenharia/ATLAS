@@ -1,0 +1,58 @@
+data,usuario,licenca,sku,assinatura,de,para
+27/08/2026 13:50,Elinaldo Santana,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,226,227
+27/08/2026 13:53,Elinaldo Santana,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,250,251
+28/08/2026 10:13,Luis Kara,Exchange Online (Plan 1),EXCHANGESTANDARD,657aac35-fa39-4cfb-c354-d303df4d9fa4,19,20
+28/08/2026 14:43,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,227,229
+31/08/2026 07:20,Luis Kara,Exchange Online (Plan 1),EXCHANGESTANDARD,b146debb-184c-457c-c489-44563f1cb4dd,10,13
+01/09/2026 08:06,Elinaldo Santana,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,229,233
+01/09/2026 08:22,Elinaldo Santana,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,233,231
+01/09/2026 13:45,Luis Kara,Exchange Online Kiosk,EXCHANGEDESKLESS,315534b0-34fe-4f0f-da3f-854c7f900617,89,104
+02/09/2026 07:51,Luis Kara,Exchange Online Kiosk,EXCHANGEDESKLESS,315534b0-34fe-4f0f-da3f-854c7f900617,104,110
+09/09/2026 08:48,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,231,236
+09/09/2026 10:51,Luis Kara,Microsoft 365 Copilot Business,MICROSOFT_365_COPILOT_FOR_BUSINESS,069befdd-c205-4cb4-de88-896f9bca7e1d,53,58
+15/09/2026 07:53,Luis Kara,Exchange Online Kiosk,EXCHANGEDESKLESS,315534b0-34fe-4f0f-da3f-854c7f900617,110,122
+17/09/2026 14:08,Luis Kara,Exchange Online Kiosk,EXCHANGEDESKLESS,315534b0-34fe-4f0f-da3f-854c7f900617,122,124
+17/09/2026 15:42,Luis Kara,Exchange Online Kiosk,EXCHANGEDESKLESS,315534b0-34fe-4f0f-da3f-854c7f900617,124,129
+18/09/2026 14:33,Luis Kara,Exchange Online Kiosk,EXCHANGEDESKLESS,315534b0-34fe-4f0f-da3f-854c7f900617,129,139
+25/09/2026 08:43,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,251,255
+25/09/2026 14:08,Elinaldo Santana,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,236,240
+25/09/2026 14:26,Luis Kara,Microsoft 365 Copilot Business,MICROSOFT_365_COPILOT_FOR_BUSINESS,069befdd-c205-4cb4-de88-896f9bca7e1d,58,61
+25/09/2026 14:32,Elinaldo Santana,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,255,258
+25/09/2026 16:12,Elinaldo Santana,Exchange Online (Plan 1),EXCHANGESTANDARD,657aac35-fa39-4cfb-c354-d303df4d9fa4,20,25
+01/10/2026 07:58,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,240,241
+01/10/2026 08:53,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,258,259
+01/10/2026 09:04,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,258,260
+01/10/2026 09:25,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,241,243
+01/10/2026 09:53,Elinaldo Santana,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,260,261
+02/10/2026 14:44,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,261,264
+02/10/2026 14:45,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,243,246
+05/10/2026 13:17,Luis Kara,Exchange Online Kiosk,EXCHANGEDESKLESS,315534b0-34fe-4f0f-da3f-854c7f900617,139,140
+05/10/2026 13:58,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,246,248
+05/10/2026 13:59,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,264,266
+05/10/2026 15:04,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,248,249
+06/10/2026 15:01,Luis Kara,Planner and Project Plan 3,PROJECTPROFESSIONAL,a2f7ac81-79c9-4441-d722-e4ee1ea4d1b2,11,12
+07/10/2026 10:02,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,266,267
+07/10/2026 13:39,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,267,268
+09/10/2026 09:47,Elinaldo Santana,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,268,269
+09/10/2026 16:09,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,269,271
+13/10/2026 16:33,Luis Kara,Planner and Project Plan 3,PROJECTPROFESSIONAL,a2f7ac81-79c9-4441-d722-e4ee1ea4d1b2,12,13
+14/10/2026 08:04,Luis Kara,Planner and Project Plan 3,PROJECTPROFESSIONAL,a2f7ac81-79c9-4441-d722-e4ee1ea4d1b2,13,14
+15/10/2026 09:51,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,271,273
+15/10/2026 17:07,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,249,252
+15/10/2026 17:08,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),fd7b652d-1a0a-48a5-dbdc-03bc17e06f24,350,354
+16/10/2026 08:53,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,252,253
+16/10/2026 08:55,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,273,274
+19/10/2026 08:01,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,274,275
+19/10/2026 14:04,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,275,279
+19/10/2026 14:05,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,253,257
+21/10/2026 13:21,Elinaldo Santana,Planner and Project Plan 3,PROJECTPROFESSIONAL,a2f7ac81-79c9-4441-d722-e4ee1ea4d1b2,14,15
+22/10/2026 14:25,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,257,260
+22/10/2026 14:26,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,279,283
+22/10/2026 14:30,Luis Kara,Planner and Project Plan 3,PROJECTPROFESSIONAL,a2f7ac81-79c9-4441-d722-e4ee1ea4d1b2,15,16
+23/10/2026 07:56,Luis Kara,Microsoft 365 Copilot Business,MICROSOFT_365_COPILOT_FOR_BUSINESS,069befdd-c205-4cb4-de88-896f9bca7e1d,61,62
+23/10/2026 14:54,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,283,285
+23/10/2026 14:55,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,260,262
+26/10/2026 16:21,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,285,287
+26/10/2026 16:22,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,262,264
+26/10/2026 16:43,Luis Kara,Microsoft 365 F1,M365_F1_COMM,25f8ac15-f4ea-459c-c47e-256012b8f133,264,267
+26/10/2026 16:44,Luis Kara,"Office 365 E3 (no Teams)",Office_365_E3_(no_Teams),56205761-cce6-4e4e-dba6-ddfc9d9e54ab,287,292

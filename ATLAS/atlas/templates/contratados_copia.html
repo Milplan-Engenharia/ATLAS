@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "_ui.html" import info_box %}
+{% block title %}Copiar licenças do Protheus{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Cópia única da VIEW_BI_TI_SOFT: as licenças como ficarão no ATLAS. Nada foi gravado ainda.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('contratados.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Licenças</a>
+{% endblock %}
+
+{% block content %}
+<div class="callout callout-danger mb-3">
+    <h5 class="mb-1"><i class="bi bi-shield-exclamation me-1"></i>Confirmação obrigatória</h5>
+    Confira as licenças abaixo. Elas só são gravadas no ATLAS depois que você confirmar no fim da página.
+    <div class="small text-secondary mt-1">Fonte: {{ result.source_detail }}.{% for n in result.notes %} {{ n }}{% endfor %}</div>
+</div>
+
+<div class="row g-3 mb-3 kpi-row">
+    <div class="col">{{ info_box('bi-key', 'primary', 'Licenças', result.licenses|length) }}</div>
+    <div class="col">{{ info_box('bi-app', 'info', 'Softwares no catálogo', result.products|length) }}</div>
+    <div class="col">{{ info_box('bi-truck', 'info', 'Fornecedores no catálogo', result.suppliers|length) }}</div>
+    <div class="col">{{ info_box('bi-clipboard-x', 'danger' if result.pending else 'secondary', 'Vencimento a definir', result.pending,
+                                 'ficam como pendência de cadastro' if result.pending else '') }}</div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-key me-1"></i>Licenças que serão gravadas</h3>
+        <div class="card-tools small text-secondary">chaves de ativação não são exibidas</div>
+    </div>
+    <div class="card-body p-0 table-scroll" style="max-height: 65vh;">
+        <table class="table table-sm table-hover align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Código</th><th>Software</th><th>Chave</th><th>Vencimento</th>
+                    <th>Fornecedor</th><th>NF</th><th>Locado</th><th class="pe-3">Colaborador</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for p in result.licenses %}
+                {% set r = p.record %}
+                <tr>
+                    <td class="ps-3 font-monospace fw-semibold text-nowrap">{{ p.codigo }}</td>
+                    <td>{{ r.descricao or '—' }}</td>
+                    <td>{{ 'sim' if r.license_key else '—' }}</td>
+                    <td class="text-nowrap">
+                        {% if r.perpetua %}<span class="badge text-bg-light border"><i class="bi bi-infinity me-1"></i>Perpétua</span>
+                        {% elif r.data_fim %}{{ r.data_fim.strftime('%d/%m/%Y') }}
+                        {% else %}<span class="badge text-bg-secondary">A definir</span>{% endif %}
+                    </td>
+                    <td class="small">{{ r.fornecedor or '—' }}</td>
+                    <td>{{ r.nota_fiscal or '—' }}</td>
+                    <td>{{ '—' if r.locado is none else ('Sim' if r.locado else 'Não') }}</td>
+                    <td class="pe-3 small">{{ r.colaborador or '—' }}{% if r.matricula %} <span class="text-secondary">({{ r.matricula }})</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<form method="post" class="card card-outline card-danger">
+    <input type="hidden" name="plano" value="{{ fingerprint }}">
+    <div class="card-body small">
+        Ao confirmar: as licenças acima são gravadas no ATLAS, o catálogo de softwares e fornecedores é criado e a leitura
+        da view do Protheus é desligada — <strong>a partir daí o ATLAS é a fonte das licenças</strong>. A cópia só pode ser
+        feita uma vez.
+    </div>
+    <div class="card-footer d-flex gap-2">
+        <button type="submit" class="btn btn-danger" data-once><i class="bi bi-database-check me-1"></i>Confirmar a cópia de {{ result.licenses|length }} licença(s)</button>
+        <a href="{{ url_for('contratados.index') }}" class="btn btn-outline-secondary">Cancelar</a>
+    </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll("form").forEach(function (form) {
+    form.addEventListener("submit", function () {
+        form.querySelectorAll("[data-once]").forEach(function (b) { b.disabled = true; });
+    });
+});
+</script>
+{% endblock %}

@@ -1,0 +1,925 @@
+{% extends "base.html" %}
+{% block title %}Configurações{% endblock %}
+{% block page_title %}Configurações{% endblock %}
+{% block page_subtitle %}<p class="text-secondary mb-0 small">As credenciais ficam salvas de forma permanente (cifradas) e não precisam ser reconfiguradas a cada abertura do ATLAS.</p>{% endblock %}
+
+
+
+{% block content %}
+{% macro configured_note(cred, extra='') %}
+    {% if cred.is_configured() %}
+        <span class="badge text-bg-success"><i class="bi bi-check-lg me-1"></i>Configurado</span>
+        <span class="small text-secondary ms-1">por {{ cred.updated_by or '—' }} em {{ cred.updated_at|brt or '—' }}{{ extra }}</span>
+    {% else %}
+        <span class="badge text-bg-secondary">Não configurado</span>
+    {% endif %}
+{% endmacro %}
+{% set keep_placeholder = '(deixe em branco para manter a atual)' %}
+{% from "_agenda.html" import source_schedule_card %}
+{% macro menu_item(target, icon, label, badge=None, active=False) %}
+    <button class="nav-link {{ 'active' if active }}" data-bs-toggle="tab" data-bs-target="#{{ target }}" type="button" role="tab"
+            aria-controls="{{ target }}" aria-selected="{{ 'true' if active else 'false' }}">
+        <i class="bi {{ icon }}"></i><span class="flex-grow-1">{{ label }}</span>
+        {% if badge is not none %}<span class="badge text-bg-secondary">{{ badge }}</span>{% endif %}
+    </button>
+{% endmacro %}
+{% macro pane_title(group, label) %}
+    <h2 class="h5 fw-semibold mb-3"><span class="text-secondary fw-normal">{{ group }} ›</span> {{ label }}</h2>
+{% endmacro %}
+<div class="row g-3">
+    {# Menu vertical das configurações; a aba aberta fica guardada no navegador (script no fim). #}
+    <div class="col-lg-auto settings-menu-col">
+        <div class="card settings-menu mb-0">
+            <div class="card-body p-2">
+                <div class="nav nav-pills flex-column" role="tablist" aria-orientation="vertical" aria-label="Seções das configurações">
+                    <div class="settings-menu-group"><i class="bi bi-sliders"></i>Geral</div>
+                    {{ menu_item('tab-notificacoes', 'bi-bell', 'Notificações', active=True) }}
+                    {{ menu_item('tab-email', 'bi-envelope-at', 'Contas de E-mail', email_accounts|length) }}
+                    {{ menu_item('tab-contatos', 'bi-person-lines-fill', 'Contatos das Filiais') }}
+                    <div class="settings-menu-group"><i class="bi bi-plug"></i>Conexões</div>
+                    {{ menu_item('tab-absolute', 'bi-shield-lock', 'Absolute') }}
+                    {{ menu_item('tab-emc', 'bi-file-earmark-text', 'EMC') }}
+                    {{ menu_item('tab-protheus', 'bi-database', 'Protheus') }}
+                    {{ menu_item('tab-sharepoint', 'bi-microsoft', 'SharePoint') }}
+                    {{ menu_item('tab-comprovantes', 'bi-envelope-paper', 'Comprovantes EMC') }}
+                    {{ menu_item('tab-mapas', 'bi-file-earmark-spreadsheet', 'Mapas de movimentação') }}
+                    <div class="settings-menu-group"><i class="bi bi-microsoft"></i>Microsoft</div>
+                    {{ menu_item('tab-m365', 'bi-cloud-check', 'Licenças M365') }}
+                    {{ menu_item('tab-m365-widget', 'bi-window-stack', 'Widget de Licenças', m365_participant_count) }}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg" style="min-width:0;">
+<div class="tab-content">
+    {# ---------------- Absolute ---------------- #}
+    <div class="tab-pane fade" id="tab-absolute" role="tabpanel">
+        {{ pane_title('Conexões', 'Absolute') }}
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Absolute (API)</h3>
+                <div class="card-tools">
+                    {{ configured_note(absolute_cred,
+                       ('. Token válido até ' ~ absolute_cred.expires_at.strftime('%d/%m/%Y')) if absolute_cred.expires_at else '') }}
+                </div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_absolute') }}">
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="region" class="form-label">Região / URL de login (Secure Endpoint Console)</label>
+                            <select class="form-select" id="region" name="region">
+                                {% for key, info in regions.items() %}
+                                    <option value="{{ key }}" {{ 'selected' if absolute_cred.region == key }}>{{ info.label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="expires_at" class="form-label">Validade do token</label>
+                            <input type="date" class="form-control" id="expires_at" name="expires_at"
+                                   value="{{ absolute_cred.expires_at.isoformat() if absolute_cred.expires_at else '' }}">
+                            <div class="form-text">Informativo — o Absolute permite tokens com validade de até 1 ano.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="token_id" class="form-label">Token ID (Client ID)</label>
+                            <input type="text" class="form-control" id="token_id" name="token_id" value="{{ absolute_cred.token_id }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="secret_key" class="form-label">Secret Key (Client Secret)</label>
+                            <input type="password" class="form-control" id="secret_key" name="secret_key"
+                                   placeholder="{{ keep_placeholder if absolute_cred.is_configured() else '' }}">
+                            <div class="form-text">Token gerado no Secure Endpoint Console com criptografia simétrica (HS256).</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais do Absolute</button>
+                    {% if absolute_cred.is_configured() %}
+                        <button type="submit" form="test-absolute" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+                        <a href="{{ url_for('settings.inconsistencias_contratuais_csv') }}" class="btn btn-export"
+                           title="CSV das máquinas com agente ativo no Absolute sem item de contrato correspondente na EMC (cruzamento pelo número de série)">
+                            <i class="bi bi-filetype-csv me-1"></i>Inconsistências contratuais
+                        </a>
+                    {% endif %}
+                </div>
+            </form>
+            {% if absolute_cred.is_configured() %}
+                <form method="post" action="{{ url_for('settings.test_absolute') }}" id="test-absolute"></form>
+            {% endif %}
+        </div>
+
+        {{ source_schedule_card(source_schedules['absolute']) }}
+        {{ source_schedule_card(source_schedules['softwares']) }}
+
+        {# ---------------- Softwares (Módulo 6) ---------------- #}
+        <h5 class="fw-semibold mt-4 mb-2" id="softwares"><i class="bi bi-app-indicator me-1"></i>Softwares</h5>
+        <p class="small text-secondary">
+            Regras da tela Dispositivos > Softwares (inventário de softwares do Absolute). O nome informado é procurado
+            <strong>dentro</strong> do nome do software instalado, sem diferenciar maiúsculas — "utorrent" pega
+            "uTorrent 3.6" e "uTorrent Web". Se um software casar com as duas listas, a blacklist prevalece.
+        </p>
+        <datalist id="known-software">
+            {% for name in known_software %}<option value="{{ name }}">{% endfor %}
+        </datalist>
+        {% macro software_list(list_type, rules, title, color, icon, help) %}
+        <div class="col-12 col-xl-6">
+            <div class="card card-outline card-{{ color }} h-100 mb-0">
+                <div class="card-header">
+                    <h3 class="card-title fw-semibold"><i class="bi {{ icon }} me-1"></i>{{ title }}</h3>
+                    <div class="card-tools"><span class="badge text-bg-{{ color }}">{{ rules|length }}</span></div>
+                </div>
+                <div class="card-body pb-2">
+                    <p class="small text-secondary mb-2">{{ help }}</p>
+                    <form method="post" action="{{ url_for('settings.add_software_rule') }}">
+                        <input type="hidden" name="list_type" value="{{ list_type }}">
+                        <label for="sw-{{ list_type }}" class="form-label small mb-1">Nome do software</label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" class="form-control" id="sw-{{ list_type }}" name="name" maxlength="255"
+                                   list="known-software" autocomplete="off" placeholder="ex.: uTorrent" required>
+                            <button type="submit" class="btn btn-{{ color }}"><i class="bi bi-plus-lg me-1"></i>Adicionar</button>
+                        </div>
+                    </form>
+                    {% if rules %}
+                    <div class="input-group input-group-sm mt-2">
+                        <span class="input-group-text"><i class="bi bi-search"></i></span>
+                        <input type="search" class="form-control" placeholder="Pesquisar na {{ title|lower }}..."
+                               autocomplete="off" data-sw-search="sw-table-{{ list_type }}" aria-label="Pesquisar na {{ title|lower }}">
+                    </div>
+                    {% endif %}
+                </div>
+                <div class="card-body p-0 table-scroll" style="max-height: 360px;">
+                    {% if rules %}
+                    <table class="table table-sm table-hover align-middle mb-0" id="sw-table-{{ list_type }}">
+                        <thead class="table-light"><tr><th class="ps-3">Software</th><th>Instalados que casam</th><th>Adicionado</th><th></th></tr></thead>
+                        <tbody>
+                            {% for r in rules %}
+                            {% set matches = matches_by_rule.get(r.id, []) %}
+                            <tr data-sw-text="{{ (r.name ~ ' ' ~ matches|join(' '))|lower }}">
+                                <td class="ps-3 fw-semibold">{{ r.name }}</td>
+                                <td>
+                                    {% if matches %}
+                                        <span class="badge text-bg-light border" title="{{ matches[:15]|join('
+') }}{{ '
+…' if matches|length > 15 }}">{{ matches|length }} nome(s)</span>
+                                    {% else %}
+                                        <span class="small text-secondary">nenhum</span>
+                                    {% endif %}
+                                </td>
+                                <td class="small text-secondary">{{ r.created_by or '—' }}<br>{{ r.created_at|brt('%d/%m/%Y') }}</td>
+                                <td class="text-end pe-3">
+                                    <form method="post" action="{{ url_for('settings.delete_software_rule', rule_id=r.id) }}">
+                                        <button type="submit" class="btn btn-outline-danger btn-sm" title="Remover"><i class="bi bi-trash"></i></button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                            <tr class="d-none" data-sw-empty>
+                                <td colspan="4" class="ps-3 small text-secondary">Nenhum software encontrado.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    {% else %}
+                        <p class="text-secondary px-3 pb-3 mb-0 small">Nenhum software cadastrado.</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endmacro %}
+        <div class="row g-3">
+            {{ software_list('blacklist', blacklist, 'Blacklist', 'danger', 'bi-slash-circle',
+                             'Softwares que não deveriam estar instalados. Máquinas com eles aparecem como inconformidade em Dispositivos > Softwares.') }}
+            {{ software_list('whitelist', whitelist, 'Whitelist', 'success', 'bi-check-circle',
+                             'Softwares que não precisam ser exibidos na lista de Dispositivos > Softwares (ex.: pacotes padrão da imagem).') }}
+        </div>
+    </div>
+
+    {# ---------------- EMC ---------------- #}
+    <div class="tab-pane fade" id="tab-emc" role="tabpanel">
+        {{ pane_title('Conexões', 'EMC') }}
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">EMC (API de Itens de Contrato)</h3>
+                <div class="card-tools">{{ configured_note(emc_cred) }}</div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_emc') }}">
+                <div class="card-body">
+                    <p class="small text-secondary">
+                        Fornecedor do Absolute. Usada para saber se a máquina ainda está contratada e a qual
+                        filial ela pertence (via o mapeamento de número de contrato).
+                    </p>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="cnpj" class="form-label">CNPJ</label>
+                            <input type="text" class="form-control" id="cnpj" name="cnpj" value="{{ emc_cred.cnpj }}"
+                                   placeholder="00.000.000/0000-00" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="api_key" class="form-label">Chave API</label>
+                            <input type="password" class="form-control" id="api_key" name="api_key"
+                                   placeholder="{{ keep_placeholder if emc_cred.is_configured() else '' }}">
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais da EMC</button>
+                    {% if emc_cred.is_configured() %}
+                        <button type="submit" form="test-emc" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+                    {% endif %}
+                </div>
+            </form>
+            {% if emc_cred.is_configured() %}
+                <form method="post" action="{{ url_for('settings.test_emc') }}" id="test-emc"></form>
+            {% endif %}
+        </div>
+
+        {{ source_schedule_card(source_schedules['emc']) }}
+
+        <div class="card card-outline card-secondary mb-3" id="emc-snapshots">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-camera me-1"></i>Snapshots diários da API</h3></div>
+            <form method="post" action="{{ url_for('settings.save_emc_snapshots') }}">
+                <div class="card-body">
+                    <p class="small text-secondary">A tarefa "ATLAS - Snapshot EMC" guarda todo dia (horário abaixo, padrão 18:00) tudo o que a
+                        API de Itens de Contrato devolveu — os campos e o item completo como veio da EMC —, para uso futuro (histórico do
+                        parque contratado). Snapshots diários mais antigos que a retenção são apagados a cada execução; os tirados na tela
+                        não são apagados.</p>
+                    <div class="row g-3 align-items-end">
+                        <div class="col-sm-6 col-lg-3">
+                            <label for="emc_retention" class="form-label">Guardar os snapshots diários por</label>
+                            <div class="input-group">
+                                <input type="number" class="form-control" id="emc_retention" name="snapshot_retention_days"
+                                       min="1" max="{{ emc_snapshot_max_retention }}" required value="{{ emc_cred.snapshot_retention_days or 90 }}">
+                                <span class="input-group-text">dias</span>
+                            </div>
+                            <div class="form-text">De 1 a {{ emc_snapshot_max_retention }} dias.</div>
+                        </div>
+                        <div class="col-sm-6 col-lg-9 small text-secondary">
+                            {{ emc_snapshot_counts.diarios }} snapshot(s) diário(s) guardado(s){% if emc_snapshot_counts.mais_antigo %}, o mais antigo de
+                            {{ emc_snapshot_counts.mais_antigo|brt('%d/%m/%Y') }}{% endif %}.
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar retenção</button>
+                    <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#emc-snapshots-lista">
+                        <i class="bi bi-list-ul me-1"></i>Ver snapshots <span class="badge text-bg-secondary ms-1">{{ emc_snapshots|length }}</span>
+                    </button>
+                    {% if emc_cred.is_configured() %}
+                    <button type="submit" form="emc-snapshot-novo" class="btn btn-outline-secondary"><i class="bi bi-camera me-1"></i>Tirar snapshot agora</button>
+                    {% endif %}
+                </div>
+            </form>
+            {% if emc_cred.is_configured() %}
+            <form method="post" action="{{ url_for('settings.take_emc_snapshot') }}" id="emc-snapshot-novo"
+                  onsubmit="return confirm('Ler a API da EMC agora e guardar um snapshot?');"></form>
+            {% endif %}
+        </div>
+        {{ source_schedule_card(source_schedules['emc_snapshot']) }}
+
+        <div class="modal fade" id="emc-snapshots-lista" tabindex="-1" aria-labelledby="emc-snapshots-titulo" aria-hidden="true">
+            <div class="modal-dialog modal-lg modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="emc-snapshots-titulo"><i class="bi bi-camera me-1"></i>Snapshots da API da EMC</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+                    </div>
+                    <div class="modal-body p-0">
+                        {% if emc_snapshots %}
+                        <div class="table-responsive">
+                        <table class="table table-hover table-sm align-middle mb-0 table-atlas table-center">
+                            <thead class="table-light">
+                                <tr><th class="ps-3">Snapshot</th><th>Fonte</th><th>Itens</th><th>Contratos</th><th>Valor dos itens</th><th>Gravado</th><th></th></tr>
+                            </thead>
+                            <tbody>
+                            {% for s in emc_snapshots %}
+                                <tr>
+                                    <td class="ps-3 fw-semibold">{{ s.label }}{% if s.note %}<div class="small text-secondary fw-normal">{{ s.note }}</div>{% endif %}</td>
+                                    <td>{{ emc_snapshot_sources.get(s.source, s.source) }}</td>
+                                    <td>{{ '{:,}'.format(s.items_count).replace(',', '.') }}</td>
+                                    <td>{{ s.contracts_count }}</td>
+                                    <td class="text-nowrap">{{ s.total_value|brl if s.total_value is not none else '—' }}</td>
+                                    <td class="small">{{ s.taken_at|brt('%d/%m/%Y %H:%M') }}<div class="text-secondary">{{ s.taken_by }}</div></td>
+                                    <td class="pe-3">
+                                        <form method="post" action="{{ url_for('settings.delete_emc_snapshot', snapshot_id=s.id) }}"
+                                              onsubmit="return confirm('Excluir o {{ s.label }} da EMC?');">
+                                            <button class="btn btn-outline-danger btn-sm" title="Excluir"><i class="bi bi-trash"></i></button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                        </div>
+                        {% else %}
+                        <p class="text-secondary p-3 mb-0">Nenhum snapshot ainda.</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        {# ---------------- Filiais x contrato ---------------- #}
+        <h5 class="fw-semibold mt-4 mb-3">
+            <i class="bi bi-building me-1"></i>Filiais x contrato
+            <span class="badge text-bg-secondary ms-1">{{ branch_mappings|length }}</span>
+        </h5>
+        <div class="row g-3">
+            <div class="col-12 col-lg-7">
+                <div class="card">
+                    <div class="card-header"><h3 class="card-title fw-semibold">Mapeamentos cadastrados</h3></div>
+                    <div class="card-body p-0">
+                        {% if branch_mappings %}
+                        <table class="table table-sm table-hover align-middle mb-0">
+                            <thead class="table-light"><tr><th class="ps-3">Número de contrato</th><th>Filial</th><th></th></tr></thead>
+                            <tbody>
+                                {% for m in branch_mappings %}
+                                <tr>
+                                    <td class="ps-3"><code class="text-body">{{ m.numero_contrato }}</code></td>
+                                    <td>{{ m.filial }}</td>
+                                    <td class="text-end pe-3">
+                                        <form method="post" action="{{ url_for('settings.delete_branch_mapping', mapping_id=m.id) }}">
+                                            <button type="submit" class="btn btn-outline-danger btn-sm" title="Remover"><i class="bi bi-trash"></i></button>
+                                        </form>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        {% else %}
+                            <p class="text-secondary p-3 mb-0">Nenhum mapeamento cadastrado ainda.</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+            <div class="col-12 col-lg-5">
+                <form method="post" action="{{ url_for('settings.add_branch_mapping') }}" class="card card-outline card-secondary">
+                    <div class="card-header"><h3 class="card-title fw-semibold">Adicionar mapeamento</h3></div>
+                    <div class="card-body">
+                        <p class="small text-secondary">
+                            A EMC identifica os equipamentos pelo número de contrato; informe a qual filial
+                            (na nomenclatura do ATLAS) cada número corresponde.
+                        </p>
+                        <div class="mb-3">
+                            <label for="numero_contrato" class="form-label">Número de contrato (EMC)</label>
+                            <input type="text" class="form-control" id="numero_contrato" name="numero_contrato" required>
+                        </div>
+                        <div>
+                            <label for="filial" class="form-label">Filial</label>
+                            <input type="text" class="form-control" id="filial" name="filial" placeholder="ex.: Rio de Janeiro" required>
+                        </div>
+                    </div>
+                    <div class="card-footer">
+                        <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>Adicionar</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    {# ---------------- Protheus ---------------- #}
+    <div class="tab-pane fade" id="tab-protheus" role="tabpanel">
+        {{ pane_title('Conexões', 'Protheus') }}
+        <div class="card card-primary card-outline" id="protheus">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Protheus (SQL Server)</h3>
+                <div class="card-tools">{{ configured_note(protheus_cred) }}</div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_protheus') }}">
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="server" class="form-label">Servidor</label>
+                            <input type="text" class="form-control" id="server" name="server" value="{{ protheus_cred.server }}"
+                                   placeholder="ex.: SQLPROTHEUS01\PRD,1433" required>
+                            <div class="form-text">Servidor\instância e, se precisar, a porta depois da vírgula.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="database" class="form-label">Banco de dados</label>
+                            <input type="text" class="form-control" id="database" name="database" value="{{ protheus_cred.database }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="p_username" class="form-label">Usuário</label>
+                            <input type="text" class="form-control" id="p_username" name="username" value="{{ protheus_cred.username }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="p_password" class="form-label">Senha</label>
+                            <input type="password" class="form-control" id="p_password" name="password"
+                                   placeholder="{{ keep_placeholder if protheus_cred.is_configured() else '' }}">
+                        </div>
+                    </div>
+                    <p class="small text-secondary mt-3 mb-0">Conexão direta ao SQL Server (TCP, porta padrão 1433), com usuário do
+                        SQL Server ou de domínio (DOMINIO\usuario), só para <strong>leitura</strong>: as views abaixo alimentam
+                        Softwares contratados, User Login e Registros Ativo. O envio de dados ao Protheus usa a API REST (card seguinte).</p>
+                </div>
+                <div class="card-footer d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar credenciais do Protheus</button>
+                    {% if protheus_cred.is_configured() %}
+                        <button type="submit" form="test-protheus" class="btn btn-outline-secondary"
+                                title="Conecta com as credenciais salvas e consulta a versão do SQL Server">
+                            <i class="bi bi-plug me-1"></i>Testar conexão
+                        </button>
+                    {% endif %}
+                </div>
+            </form>
+            {% if protheus_cred.is_configured() %}
+                <form method="post" action="{{ url_for('settings.test_protheus') }}" id="test-protheus"></form>
+            {% endif %}
+        </div>
+        {% include "_settings_protheus_api.html" %}
+        {% include "_settings_protheus_views.html" %}
+        {{ source_schedule_card(source_schedules['protheus']) }}
+    </div>
+
+    {# ---------------- SharePoint (solicitações de desbloqueio) ---------------- #}
+    <div class="tab-pane fade" id="tab-sharepoint" role="tabpanel">
+        {{ pane_title('Conexões', 'SharePoint') }}
+        <p class="small text-secondary" id="sharepoint">
+            O formulário das filiais grava as respostas numa lista do SharePoint. O ATLAS lê essa lista (Microsoft Graph,
+            somente leitura), confere patrimônio x número de série, desbloqueia a máquina e deixa a solicitação
+            "Aguardando aprovação" na tela Dispositivos. O termo anexado não é copiado para o ATLAS — só o link
+            para o item da lista.
+        </p>
+
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">1. Login (aplicativo do Microsoft Entra ID) e site</h3>
+                <div class="card-tools">
+                    {{ configured_note(sp_config,
+                       ('. Segredo válido até ' ~ sp_config.secret_expires_at.strftime('%d/%m/%Y')) if sp_config.secret_expires_at else '') }}
+                </div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_sharepoint') }}">
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="sp_tenant" class="form-label">ID do locatário (Directory / tenant ID)</label>
+                            <input type="text" class="form-control" id="sp_tenant" name="tenant_id" value="{{ sp_config.tenant_id }}"
+                                   placeholder="00000000-0000-0000-0000-000000000000" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="sp_client" class="form-label">ID do aplicativo (Application / client ID)</label>
+                            <input type="text" class="form-control" id="sp_client" name="client_id" value="{{ sp_config.client_id }}"
+                                   placeholder="00000000-0000-0000-0000-000000000000" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="sp_secret" class="form-label">Segredo do aplicativo (client secret — valor)</label>
+                            <input type="password" class="form-control" id="sp_secret" name="client_secret" autocomplete="new-password"
+                                   placeholder="{{ keep_placeholder if sp_config.is_configured() else '' }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="sp_expires" class="form-label">Validade do segredo</label>
+                            <input type="date" class="form-control" id="sp_expires" name="secret_expires_at"
+                                   value="{{ sp_config.secret_expires_at.isoformat() if sp_config.secret_expires_at else '' }}">
+                            <div class="form-text">Informativo — o Entra ID permite segredos de até 2 anos.</div>
+                        </div>
+                        <div class="col-12">
+                            <label for="sp_site" class="form-label">URL do site do SharePoint</label>
+                            <input type="url" class="form-control" id="sp_site" name="site_url" value="{{ sp_config.site_url }}"
+                                   placeholder="https://milplan.sharepoint.com/sites/TI" required>
+                            <div class="form-text">
+                                {% if sp_config.site_id %}<i class="bi bi-check-circle text-success me-1"></i>Site encontrado.{% endif %}
+                                O aplicativo precisa da permissão <strong>Microsoft Graph &gt; Aplicativo &gt; Sites.Selected</strong>
+                                (com leitura concedida a este site) ou Sites.Read.All, com consentimento do administrador.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-box-arrow-in-right me-1"></i>Salvar e entrar</button>
+                    {% if sp_config.is_configured() %}
+                        <button type="submit" form="test-sharepoint" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+                    {% endif %}
+                </div>
+            </form>
+            {% if sp_config.is_configured() %}
+                <form method="post" action="{{ url_for('settings.test_sharepoint') }}" id="test-sharepoint"></form>
+            {% endif %}
+        </div>
+
+        <div class="card card-outline {{ 'card-success' if sp_config.enabled else 'card-secondary' }}">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">2. Lista e colunas do formulário</h3>
+                <div class="card-tools">
+                    {% if sp_config.enabled %}<span class="badge text-bg-success"><i class="bi bi-play-fill me-1"></i>Ativo</span>
+                    {% else %}<span class="badge text-bg-secondary">Desativado</span>{% endif %}
+                </div>
+            </div>
+            {% if not sp_config.is_configured() or not sp_config.site_id %}
+                <div class="card-body small text-secondary">Salve o login e o site acima para escolher a lista.</div>
+            {% elif sp_error %}
+                <div class="card-body"><div class="alert alert-danger mb-0 small">Não foi possível consultar o SharePoint: {{ sp_error }}</div></div>
+            {% else %}
+            <form method="post" action="{{ url_for('settings.save_sharepoint_list') }}">
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="sp_list" class="form-label">Lista com as respostas do formulário</label>
+                            <select class="form-select" id="sp_list" name="list_id" required>
+                                <option value="">— escolha —</option>
+                                {% for item in sp_lists %}
+                                    <option value="{{ item.id }}" {{ 'selected' if item.id == sp_config.list_id }}>{{ item.displayName }}</option>
+                                {% endfor %}
+                            </select>
+                            {% if sp_config.list_web_url %}
+                                <div class="form-text"><a href="{{ sp_config.list_web_url }}" target="_blank" rel="noopener">Abrir a lista no SharePoint <i class="bi bi-box-arrow-up-right"></i></a></div>
+                            {% endif %}
+                        </div>
+                        {% if sp_config.list_id %}
+                        {% macro column_select(name, label, current, required=True, help='') %}
+                            <div class="col-md-6">
+                                <label for="sp_{{ name }}" class="form-label">{{ label }}</label>
+                                <select class="form-select" id="sp_{{ name }}" name="{{ name }}" {{ 'required' if required }}>
+                                    <option value="">{{ '— escolha —' if required else '— não usar —' }}</option>
+                                    {% for col in sp_columns %}
+                                        <option value="{{ col.name }}" {{ 'selected' if col.name == current }}>{{ col.displayName }}{% if col.name != col.displayName %} ({{ col.name }}){% endif %}</option>
+                                    {% endfor %}
+                                </select>
+                                {% if help %}<div class="form-text">{{ help }}</div>{% endif %}
+                            </div>
+                        {% endmacro %}
+                        {{ column_select('col_patrimonio', 'Coluna "Número de Patrimônio"', sp_config.col_patrimonio) }}
+                        {{ column_select('col_serie', 'Coluna "Número de Série"', sp_config.col_serie) }}
+                        {{ column_select('col_termo', 'Coluna "Termo de Responsabilidade" (opcional)', sp_config.col_termo, False,
+                                         'Sem ela, o ATLAS usa os anexos do próprio item da lista (padrão do formulário de listas).') }}
+                        <div class="col-md-6">
+                            <label for="sp_since" class="form-label">Processar respostas enviadas a partir de</label>
+                            <input type="date" class="form-control" id="sp_since" name="process_since"
+                                   value="{{ sp_config.process_since|brt('%Y-%m-%d') if sp_config.process_since else '' }}">
+                            <div class="form-text">Respostas anteriores são ignoradas. Em branco ao ativar = a partir de agora.</div>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="sp_require" name="require_attachment" value="1"
+                                       {{ 'checked' if sp_config.require_attachment }}>
+                                <label class="form-check-label" for="sp_require">Recusar a solicitação se o termo não estiver anexado</label>
+                            </div>
+                            <div class="form-check form-switch mt-2">
+                                <input class="form-check-input" type="checkbox" role="switch" id="sp_enabled" name="enabled" value="1"
+                                       {{ 'checked' if sp_config.enabled }}>
+                                <label class="form-check-label fw-semibold" for="sp_enabled">Ativar o desbloqueio automático pelas respostas do formulário</label>
+                            </div>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>{{ 'Salvar' if sp_config.list_id else 'Selecionar lista' }}</button>
+                    {% if sp_config.last_checked_at %}
+                        <span class="small text-secondary ms-auto">
+                            Última leitura da lista: {{ sp_config.last_checked_at|brt }}
+                            {% if sp_config.last_error %}<span class="text-danger"> — erro: {{ sp_config.last_error }}</span>{% endif %}
+                        </span>
+                    {% endif %}
+                </div>
+            </form>
+            {% endif %}
+        </div>
+
+        {{ source_schedule_card(source_schedules['sharepoint']) }}
+    </div>
+
+    {# ---------------- Comprovantes de entrega da EMC (e-mail) ---------------- #}
+    <div class="tab-pane fade" id="tab-comprovantes" role="tabpanel">
+        {{ pane_title('Conexões', 'Comprovantes EMC') }}
+        <p class="small text-secondary" id="comprovantes">
+            Os desktops não passam pela TI: a EMC entrega direto na obra e manda por e-mail o "Comprovante de Entrega" (PDF).
+            O ATLAS lê esses e-mails (Microsoft Graph, somente leitura — nada é movido nem marcado como lido) e registra no
+            Envio à Obra, como enviados na data/hora do e-mail, os itens cuja descrição tem uma das palavras abaixo.
+            Os notebooks continuam vindo dos mapas de movimentação.
+        </p>
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Caixa de e-mail e regras</h3>
+                <div class="card-tools">{{ configured_note(cr_config) }}</div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_comprovantes') }}">
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="cr_mailbox" class="form-label">Caixa de e-mail lida</label>
+                            <input type="email" class="form-control" id="cr_mailbox" name="mailbox" value="{{ cr_config.mailbox }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cr_sender" class="form-label">Remetente dos comprovantes</label>
+                            <input type="email" class="form-control" id="cr_sender" name="sender" value="{{ cr_config.sender }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cr_subject" class="form-label">Assunto contém</label>
+                            <input type="text" class="form-control" id="cr_subject" name="subject_contains" value="{{ cr_config.subject_contains }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cr_keywords" class="form-label">Registrar itens cuja descrição tenha</label>
+                            <input type="text" class="form-control" id="cr_keywords" name="keywords" value="{{ cr_config.keywords }}" required>
+                            <div class="form-text">Separadas por vírgula, sem diferenciar maiúsculas/acentos. Ex.: COMPUTADOR</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="cr_since" class="form-label">Ler e-mails recebidos a partir de</label>
+                            <input type="date" class="form-control" id="cr_since" name="process_since"
+                                   value="{{ cr_config.process_since|brt('%Y-%m-%d') if cr_config.process_since else '' }}">
+                            <div class="form-text">Em branco = todos os comprovantes que estão na Caixa de Entrada.</div>
+                        </div>
+                        <div class="col-12">
+                            <span class="form-label d-block">Login (aplicativo do Microsoft Entra ID com a permissão de aplicativo <strong>Mail.Read</strong>)</span>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="app" id="cr_app_sp" value="sharepoint"
+                                       {{ 'checked' if cr_config.use_sharepoint_app }} data-cr-app>
+                                <label class="form-check-label" for="cr_app_sp">Usar o mesmo aplicativo de Conexões &gt; SharePoint
+                                    {% if not sp_config.is_configured() %}<span class="text-danger small">(ainda não configurado)</span>{% endif %}</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="app" id="cr_app_own" value="proprio"
+                                       {{ 'checked' if not cr_config.use_sharepoint_app }} data-cr-app>
+                                <label class="form-check-label" for="cr_app_own">Usar outro aplicativo</label>
+                            </div>
+                        </div>
+                        <div class="col-12 {{ 'd-none' if cr_config.use_sharepoint_app }}" id="cr_own_app">
+                            <div class="row g-3">
+                                <div class="col-md-4">
+                                    <label for="cr_tenant" class="form-label">ID do locatário (tenant)</label>
+                                    <input type="text" class="form-control" id="cr_tenant" name="tenant_id" value="{{ cr_config.tenant_id or '' }}">
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="cr_client" class="form-label">ID do aplicativo (client)</label>
+                                    <input type="text" class="form-control" id="cr_client" name="client_id" value="{{ cr_config.client_id or '' }}">
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="cr_secret" class="form-label">Segredo (client secret)</label>
+                                    <input type="password" class="form-control" id="cr_secret" name="client_secret" autocomplete="new-password"
+                                           placeholder="{{ keep_placeholder if cr_config.client_secret_encrypted else '' }}">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+                    {% if cr_ready %}
+                        <button type="submit" form="test-comprovantes" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+                    {% endif %}
+                    {% if cr_config.last_checked_at %}
+                        <span class="small text-secondary ms-auto">
+                            Última leitura: {{ cr_config.last_checked_at|brt }}
+                            {% if cr_config.last_error %}<span class="text-danger"> — erro: {{ cr_config.last_error }}</span>{% endif %}
+                        </span>
+                    {% endif %}
+                </div>
+            </form>
+            {% if cr_ready %}
+                <form method="post" action="{{ url_for('settings.test_comprovantes') }}" id="test-comprovantes"></form>
+            {% endif %}
+        </div>
+
+        {% if cr_receipts %}
+        <div class="card card-outline card-secondary">
+            <div class="card-header"><h3 class="card-title fw-semibold">Últimos comprovantes lidos</h3></div>
+            <div class="card-body p-0 table-scroll">
+                <table class="table table-sm table-hover align-middle mb-0 table-atlas">
+                    <thead class="table-light">
+                        <tr><th class="ps-3">Recebido em</th><th>O.S.</th><th>Contrato</th><th class="text-end">Itens</th>
+                            <th class="text-end">Desktops registrados</th><th>Situação</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for r in cr_receipts %}
+                        <tr>
+                            <td class="ps-3 small text-nowrap">{{ r.received_at|brt }}</td>
+                            <td>{{ r.os_numero or '—' }}</td>
+                            <td>{{ r.contrato or '—' }}</td>
+                            <td class="text-end">{{ r.items_total }}</td>
+                            <td class="text-end fw-semibold">{{ r.items_registered }}</td>
+                            <td>
+                                <span class="badge {{ 'text-bg-success' if r.status == 'ok' else ('text-bg-danger' if r.status == 'erro' else 'text-bg-secondary') }}">{{ r.status_label }}</span>
+                                {% if r.error %}<div class="small text-danger text-wrap">{{ r.error }}</div>{% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% endif %}
+
+        {{ source_schedule_card(source_schedules['comprovantes']) }}
+    </div>
+
+    {# ---------------- Mapas de movimentação (Envio à Obra) ---------------- #}
+    <div class="tab-pane fade" id="tab-mapas" role="tabpanel">
+        {{ pane_title('Conexões', 'Mapas de movimentação') }}
+        <p class="small text-secondary" id="mapas">
+            Os notebooks enviados às obras vêm dos mapas de movimentação da logística (planilhas .xls da biblioteca do SharePoint
+            sincronizada no servidor). A cada atualização o ATLAS atualiza a EMC, relê os mapas modificados desde a data mínima e
+            regrava os despachos do Envio à Obra (e o CSV do Power BI).
+        </p>
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Pasta dos mapas</h3>
+                <div class="card-tools">
+                    {% if mapas.acessivel %}<span class="badge text-bg-success"><i class="bi bi-check-lg me-1"></i>Pasta encontrada</span>
+                    {% else %}<span class="badge text-bg-warning">Pasta não encontrada pelo serviço</span>{% endif %}
+                </div>
+            </div>
+            <div class="card-body">
+                <dl class="row mb-0 small">
+                    <dt class="col-sm-3">Pasta</dt>
+                    <dd class="col-sm-9"><code class="text-break">{{ mapas.pasta }}</code></dd>
+                    <dt class="col-sm-3">Mapas considerados</dt>
+                    <dd class="col-sm-9">modificados a partir de {{ mapas.desde }}</dd>
+                    <dt class="col-sm-3">Última leitura</dt>
+                    <dd class="col-sm-9">
+                        {% set last = source_schedules['despachos'].last_sync %}
+                        {{ last|brt if last else 'nunca' }}{% if last and mapas.itens is not none %} — {{ mapas.itens }} patrimônio(s){% endif %}
+                    </dd>
+                </dl>
+                <p class="small text-secondary mt-3 mb-0">
+                    A pasta e a data mínima ficam no <code>.env</code> do servidor (<code>ATLAS_MAPAS_DIR</code> e <code>ATLAS_MAPAS_DESDE</code>).
+                    {% if not mapas.acessivel %}
+                        A conta do serviço do ATLAS não enxerga essa pasta — a tarefa agendada roda com a conta que sincroniza a
+                        biblioteca do SharePoint e pode ter acesso mesmo assim; confira o resultado da última execução abaixo.
+                    {% endif %}
+                </p>
+            </div>
+        </div>
+        {{ source_schedule_card(source_schedules['despachos']) }}
+    </div>
+
+    {# ---------------- Contas de e-mail ---------------- #}
+    <div class="tab-pane fade" id="tab-email" role="tabpanel">
+        {{ pane_title('Geral', 'Contas de E-mail') }}
+        {% include "_settings_email.html" %}
+    </div>
+
+    {# ---------------- Microsoft (licenças M365 e Widget de Licenças) ---------------- #}
+    <div class="tab-pane fade" id="tab-m365" role="tabpanel">
+        {{ pane_title('Microsoft', 'Licenças M365') }}
+        {% with part = 'conexao' %}{% include "_settings_m365.html" %}{% endwith %}
+    </div>
+    <div class="tab-pane fade" id="tab-m365-widget" role="tabpanel">
+        {{ pane_title('Microsoft', 'Widget de Licenças') }}
+        {% with part = 'widget' %}{% include "_settings_m365.html" %}{% endwith %}
+    </div>
+
+    {# ---------------- Contatos das filiais (cadastro único dos alertas) ---------------- #}
+    <div class="tab-pane fade" id="tab-contatos" role="tabpanel">
+        {{ pane_title('Geral', 'Contatos das Filiais') }}
+        {% include "_settings_contatos.html" %}
+    </div>
+
+    {# ---------------- Notificações (e-mails automáticos) ---------------- #}
+    <div class="tab-pane fade show active" id="tab-notificacoes" role="tabpanel">
+        {{ pane_title('Geral', 'Notificações') }}
+        {% include "_settings_notificacoes.html" %}
+    </div>
+</div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Volta para a mesma aba depois de salvar (só neste navegador).
+document.addEventListener("DOMContentLoaded", function () {
+    var KEY = "atlas.configAba";
+    var SUB_KEY = "atlas.configSubAba";  // menu superior de Notificações
+    try {
+        [KEY, SUB_KEY].forEach(function (key) {
+            var saved = sessionStorage.getItem(key);
+            var btn = saved && document.querySelector('[data-bs-target="' + saved + '"]');
+            if (btn) bootstrap.Tab.getOrCreateInstance(btn).show();
+        });
+    } catch (e) {}
+    // Link com âncora (ex.: Módulo 6 -> #softwares): abre a aba que contém a seção.
+    var anchor = window.location.hash && document.getElementById(window.location.hash.slice(1));
+    var pane = anchor && anchor.closest(".tab-pane");
+    if (pane) {
+        for (; pane; pane = pane.parentElement.closest(".tab-pane")) {  // aba dentro de aba
+            var paneBtn = document.querySelector('[data-bs-target="#' + pane.id + '"]');
+            if (paneBtn) bootstrap.Tab.getOrCreateInstance(paneBtn).show();
+        }
+        setTimeout(function () {
+            // Âncora de uma janela (ex.: lista de snapshots depois de excluir um): reabre a janela.
+            if (anchor.classList.contains("modal")) bootstrap.Modal.getOrCreateInstance(anchor).show();
+            else anchor.scrollIntoView();
+        }, 200);
+    }
+    // Pesquisa nas listas de softwares (blacklist/whitelist): filtra pelo nome da regra
+    // e pelos nomes instalados que casam com ela.
+    document.querySelectorAll("[data-sw-search]").forEach(function (input) {
+        var table = document.getElementById(input.dataset.swSearch);
+        if (!table) return;
+        input.addEventListener("input", function () {
+            var term = input.value.trim().toLowerCase();
+            var visible = 0;
+            table.querySelectorAll("tbody tr[data-sw-text]").forEach(function (tr) {
+                var show = !term || tr.dataset.swText.indexOf(term) !== -1;
+                tr.classList.toggle("d-none", !show);
+                if (show) visible++;
+            });
+            table.querySelector("tr[data-sw-empty]").classList.toggle("d-none", visible > 0);
+        });
+    });
+    // Agendamentos (aba Notificações): mostra só os campos da periodicidade escolhida.
+    document.querySelectorAll("[data-schedule]").forEach(function (box) {
+        var select = box.querySelector("[data-schedule-frequency]");
+        function update() {
+            box.querySelectorAll("[data-schedule-show]").forEach(function (el) {
+                el.classList.toggle("d-none", el.dataset.scheduleShow !== select.value);
+            });
+            box.querySelectorAll("[data-schedule-hide]").forEach(function (el) {
+                el.classList.toggle("d-none", el.dataset.scheduleHide === select.value);
+            });
+        }
+        select.addEventListener("change", update);
+        update();
+    });
+    // Microsoft: campos do aplicativo próprio só quando ele é escolhido.
+    document.querySelectorAll("[data-m365-app]").forEach(function (radio) {
+        radio.addEventListener("change", function () {
+            document.getElementById("m365_own_app").classList.toggle("d-none", radio.value !== "proprio" || !radio.checked);
+        });
+    });
+    // Comprovantes EMC: campos do aplicativo próprio só quando ele é escolhido.
+    document.querySelectorAll("[data-cr-app]").forEach(function (radio) {
+        radio.addEventListener("change", function () {
+            document.getElementById("cr_own_app").classList.toggle("d-none", radio.value !== "proprio" || !radio.checked);
+        });
+    });
+    // Protheus: pop-up "Consulta e prévia" (um só, preenchido pelo botão de cada funcionalidade).
+    var pModal = document.getElementById("protheus-sql-modal");
+    if (pModal) {
+        var pForm = document.getElementById("protheus-sql-form");
+        var pView = document.getElementById("protheus-modal-view");
+        var pSql = document.getElementById("protheus-modal-sql");
+        var pStatus = pModal.querySelector("[data-preview-status]");
+        var pQuery = pModal.querySelector("[data-preview-query]");
+        var pBox = pModal.querySelector("[data-preview-box]");
+        var pHead = pModal.querySelector("[data-preview-head]");
+        var pBody = pModal.querySelector("[data-preview-body]");
+        var pButton = pModal.querySelector("[data-protheus-preview]");
+        var pIdle = pStatus.textContent;
+        pModal.addEventListener("show.bs.modal", function (event) {
+            var btn = event.relatedTarget;
+            pForm.action = btn.dataset.saveUrl;
+            pModal.querySelector("[data-modal-label]").textContent = btn.dataset.label;
+            // Começa com o nome digitado na tabela (mesmo ainda não salvo).
+            pView.value = document.getElementById("view_" + btn.dataset.feature).value;
+            pSql.value = btn.dataset.sql || "";
+            pStatus.textContent = pIdle;
+            pStatus.className = "small text-secondary";
+            pQuery.classList.add("d-none");
+            pBox.classList.add("d-none");
+        });
+        function cell(tag, text, cls) {
+            var el = document.createElement(tag);
+            if (text === null || text === undefined) { el.textContent = "NULL"; el.className = "text-secondary fst-italic"; }
+            else { el.textContent = text; }
+            if (cls) el.className = cls;
+            return el;
+        }
+        pButton.addEventListener("click", function () {
+            var data = new FormData();
+            data.append("view_name", pView.value);
+            data.append("sql", pSql.value);
+            pButton.disabled = true;
+            pStatus.className = "small text-secondary";
+            pStatus.textContent = "Consultando o Protheus…";
+            fetch("{{ url_for('settings.preview_protheus') }}", { method: "POST", body: data, credentials: "same-origin" })
+                .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+                .then(function (res) {
+                    if (!res.ok) {
+                        pStatus.className = "small text-danger";
+                        pStatus.textContent = "Erro: " + res.error;
+                        pBox.classList.add("d-none");
+                        pQuery.classList.add("d-none");
+                        return;
+                    }
+                    pQuery.textContent = res.query;
+                    pQuery.classList.remove("d-none");
+                    pHead.innerHTML = "";
+                    pBody.innerHTML = "";
+                    pHead.appendChild(cell("th", "#"));
+                    res.columns.forEach(function (c) { pHead.appendChild(cell("th", c)); });
+                    res.rows.forEach(function (row, i) {
+                        var tr = document.createElement("tr");
+                        tr.appendChild(cell("td", String(i + 1), "text-secondary"));
+                        row.forEach(function (v) { tr.appendChild(cell("td", v)); });
+                        pBody.appendChild(tr);
+                    });
+                    pBox.classList.toggle("d-none", !res.columns.length);
+                    pStatus.className = "small text-success";
+                    pStatus.textContent = res.rows.length + " linha(s)" + (res.has_more ? " (há mais linhas além das " + res.rows.length + " exibidas)" : "")
+                        + ", " + res.columns.length + " coluna(s), em " + res.elapsed_ms + " ms.";
+                })
+                .catch(function (e) {
+                    pStatus.className = "small text-danger";
+                    pStatus.textContent = "Não foi possível consultar (" + e.message + ").";
+                })
+                .finally(function () { pButton.disabled = false; });
+        });
+    }
+    document.querySelectorAll('[data-bs-toggle="tab"]').forEach(function (btn) {
+        btn.addEventListener("shown.bs.tab", function () {
+            try { sessionStorage.setItem(btn.hasAttribute("data-sub-tab") ? SUB_KEY : KEY, btn.dataset.bsTarget); } catch (e) {}
+        });
+    });
+});
+</script>
+{% endblock %}

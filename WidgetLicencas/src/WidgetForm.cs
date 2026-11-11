@@ -73,11 +73,11 @@ namespace WidgetLicencas
         readonly AppConfig config;
         readonly bool demo;
         readonly bool comTray;
-        readonly SamiClient sami;
+        readonly AtlasClient atlas;
         readonly NotifyIcon tray;
         readonly System.Windows.Forms.Timer timer, timerSolicitacoes;
         readonly ToolTip dica = new ToolTip();
-        readonly ToolStripMenuItem itemMostrar, itemFixar, itemIniciar, itemConta, itemSolicitar, itemAbrirSami;
+        readonly ToolStripMenuItem itemMostrar, itemFixar, itemIniciar, itemConta, itemSolicitar, itemAbrirAtlas;
         readonly Font fonteTitulo, fonteCabecalho, fonteLinha, fonteLinhaNegrito, fontePequena, fonteIcone;
         readonly float escala;
 
@@ -92,7 +92,7 @@ namespace WidgetLicencas
         Rectangle rAtualizar, rFixar, rOcultar, rEntrar, rRodape, rSolicitar, rMais;
         IntPtr hIcone = IntPtr.Zero;
 
-        // Usuário do SAMI e solicitações de licenças.
+        // Usuário do ATLAS e solicitações de licenças.
         string usuarioLogin, usuarioNome, ultimoUsuario, urlModulo;
         bool ehSolicitante, ehResponsavel;
         long? ultimoEvento;   // último evento de solicitação já visto (null = ainda não consultado)
@@ -107,7 +107,7 @@ namespace WidgetLicencas
             this.config = config;
             this.demo = demo;
             this.comTray = comTray;
-            sami = new SamiClient(config.SamiUrl);
+            atlas = new AtlasClient(config.AtlasUrl);
 
             Text = AppNome;
             FormBorderStyle = FormBorderStyle.None;
@@ -131,7 +131,7 @@ namespace WidgetLicencas
             itemMostrar = new ToolStripMenuItem("Mostrar widget", null, delegate { AlternarVisibilidade(); });
             var itemAtualizar = new ToolStripMenuItem("Atualizar agora", null, delegate { Atualizar(false); });
             itemSolicitar = new ToolStripMenuItem("Solicitar licenças…", null, delegate { NovaSolicitacao(); });
-            itemAbrirSami = new ToolStripMenuItem("Abrir no SAMI", null, delegate { AbrirSami(); });
+            itemAbrirAtlas = new ToolStripMenuItem("Abrir no ATLAS", null, delegate { AbrirAtlas(); });
             itemFixar = new ToolStripMenuItem("Sempre visível", null, delegate { DefinirFixo(!TopMost); });
             itemIniciar = new ToolStripMenuItem("Iniciar com o Windows", null, delegate { AlternarInicio(); });
             itemConta = new ToolStripMenuItem("Sair da conta", null, delegate { TrocarConta(); });
@@ -153,12 +153,12 @@ namespace WidgetLicencas
 
             menu.Items.AddRange(new ToolStripItem[] {
                 itemMostrar, itemAtualizar, itemPeriodicidade, new ToolStripSeparator(),
-                itemSolicitar, itemAbrirSami, new ToolStripSeparator(),
+                itemSolicitar, itemAbrirAtlas, new ToolStripSeparator(),
                 itemFixar, itemIniciar, new ToolStripSeparator(),
                 itemConta, itemSair });
             menu.Opening += delegate
             {
-                itemPadrao.Text = "Padrão do SAMI (" + DescreverIntervalo(config.IntervaloMinutos) + ")";
+                itemPadrao.Text = "Padrão do ATLAS (" + DescreverIntervalo(config.IntervaloMinutos) + ")";
                 itemPadrao.Checked = !intervaloEscolhido.HasValue;
                 foreach (var item in itensIntervalo)
                     item.Checked = intervaloEscolhido.HasValue && intervaloEscolhido.Value == (int)item.Tag;
@@ -167,8 +167,8 @@ namespace WidgetLicencas
                 itemIniciar.Checked = IniciaComWindows();
                 itemIniciar.Enabled = !demo;
                 itemSolicitar.Visible = ehSolicitante && !precisaLogin;
-                itemAbrirSami.Enabled = !demo;
-                bool logado = demo || (sami.TemSessao && !precisaLogin);
+                itemAbrirAtlas.Enabled = !demo;
+                bool logado = demo || (atlas.TemSessao && !precisaLogin);
                 itemConta.Text = logado ? "Sair da conta" + (usuarioLogin != null ? " (" + usuarioLogin + ")" : "") : "Entrar…";
                 itemConta.Enabled = !demo && !atualizando;
             };
@@ -192,7 +192,7 @@ namespace WidgetLicencas
                 {
                     dados = Armazenamento.LerCache(config);
                     if (dados != null) Recalcular(false);
-                    precisaLogin = !sami.TemSessao;
+                    precisaLogin = !atlas.TemSessao;
                 }
                 SystemEvents.PowerModeChanged += AoMudarEnergia;
                 AtualizarIcone();
@@ -205,7 +205,7 @@ namespace WidgetLicencas
 
         static readonly int[] OpcoesIntervalo = { 1, 2, 5, 10, 15, 30, 60 };
 
-        // Escolha do analista (menu "Atualizar a cada"); null = padrão definido no SAMI.
+        // Escolha do analista (menu "Atualizar a cada"); null = padrão definido no ATLAS.
         int? intervaloEscolhido;
 
         int IntervaloMinutos { get { return intervaloEscolhido ?? config.IntervaloMinutos; } }
@@ -383,10 +383,10 @@ namespace WidgetLicencas
         void TrocarConta()
         {
             if (atualizando || demo) return;
-            if (sami.TemSessao && !precisaLogin)
+            if (atlas.TemSessao && !precisaLogin)
             {
-                // "Sair da conta": encerra a sessão no SAMI e volta para a tela de login.
-                sami.Sair();
+                // "Sair da conta": encerra a sessão no ATLAS e volta para a tela de login.
+                atlas.Sair();
                 precisaLogin = true;
                 LimparUsuario();
                 AtualizarIcone();
@@ -465,20 +465,20 @@ namespace WidgetLicencas
             }));
         }
 
-        void AbrirSami()
+        void AbrirAtlas()
         {
-            try { Process.Start(urlModulo ?? config.SamiUrl); }
+            try { Process.Start(urlModulo ?? config.AtlasUrl); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, AppNome, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
         // ---------- Login ----------
 
-        // Abre a janela de login do SAMI; ao entrar, consulta tudo de novo.
+        // Abre a janela de login do ATLAS; ao entrar, consulta tudo de novo.
         void Entrar(string aviso)
         {
             if (demo || atualizando) return;
             Mostrar();
-            using (var f = new LoginForm(sami, ultimoUsuario, aviso))
+            using (var f = new LoginForm(atlas, ultimoUsuario, aviso))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 ultimoUsuario = f.Usuario;
@@ -496,7 +496,7 @@ namespace WidgetLicencas
         // Licenças + solicitações. interativo = clique do analista (pede login se precisar).
         void Atualizar(bool interativo)
         {
-            if (!demo && (precisaLogin || !sami.TemSessao))
+            if (!demo && (precisaLogin || !atlas.TemSessao))
             {
                 precisaLogin = true;
                 if (interativo) Entrar(null);
@@ -506,7 +506,7 @@ namespace WidgetLicencas
             Consultar(true, interativo);
         }
 
-        // licencas = pede ao SAMI para reler as licenças (se a última leitura tiver mais de 1 min).
+        // licencas = pede ao ATLAS para reler as licenças (se a última leitura tiver mais de 1 min).
         void Consultar(bool licencas, bool interativo = false)
         {
             if (atualizando) return;
@@ -521,7 +521,7 @@ namespace WidgetLicencas
                 Exception falha = null;
                 try
                 {
-                    r = demo ? EstadoDemo() : sami.Estado(licencas, desde);
+                    r = demo ? EstadoDemo() : atlas.Estado(licencas, desde);
                 }
                 catch (Exception ex)
                 {
@@ -550,8 +550,8 @@ namespace WidgetLicencas
                 if (tinhaSessao && !avisouSessao)
                 {
                     avisouSessao = true;
-                    string msg = falha.Message == "Login necessário." ? "Clique aqui para entrar novamente com seu usuário do SAMI." : falha.Message;
-                    tray.ShowBalloonTip(10000, "Sessão do SAMI encerrada", msg, ToolTipIcon.Warning);
+                    string msg = falha.Message == "Login necessário." ? "Clique aqui para entrar novamente com seu usuário do ATLAS." : falha.Message;
+                    tray.ShowBalloonTip(10000, "Sessão do ATLAS encerrada", msg, ToolTipIcon.Warning);
                 }
             }
             else
@@ -573,19 +573,19 @@ namespace WidgetLicencas
             urlModulo = Json.Texto(r, "urlModulo");
             config.Aplicar(Json.SubObjeto(r, "config"));
 
-            // Licenças (o SAMI devolve o que tem no banco, mesmo quando a última leitura na Microsoft falhou).
+            // Licenças (o ATLAS devolve o que tem no banco, mesmo quando a última leitura na Microsoft falhou).
             var lic = Json.SubObjeto(r, "licencas");
             var skus = new List<SkuInfo>();
             foreach (object item in Json.Lista(lic, "skus")) skus.Add(SkuInfo.De(Json.Objeto(item)));
             DateTime? atualizado = Json.Data(lic, "atualizado");
-            string erroSami = Json.Texto(lic, "erro");
+            string erroAtlas = Json.Texto(lic, "erro");
             if (atualizado.HasValue || skus.Count > 0)
             {
                 dados = new Snapshot(atualizado ?? DateTime.Now, skus);
-                if (!demo && erroSami == null) Armazenamento.SalvarCache(dados, config);
+                if (!demo && erroAtlas == null) Armazenamento.SalvarCache(dados, config);
                 Recalcular(true);
             }
-            erro = erroSami != null ? "SAMI: " + erroSami : null;
+            erro = erroAtlas != null ? "ATLAS: " + erroAtlas : null;
 
             var lista = new List<Solicitacao>();
             foreach (object item in Json.Lista(r, "solicitacoes")) lista.Add(Solicitacao.De(Json.Objeto(item)));
@@ -660,7 +660,7 @@ namespace WidgetLicencas
                 }
                 else
                 {
-                    // SKUs sem nome no SAMI só aparecem quando há mais atribuições do que licenças.
+                    // SKUs sem nome no ATLAS só aparecem quando há mais atribuições do que licenças.
                     if (!config.ExibirOutrasComSaldoNegativo || s.Exibir == "nunca" || s.Disponivel >= 0) continue;
                     nome = s.Sku;
                 }
@@ -756,16 +756,16 @@ namespace WidgetLicencas
             if (!ehSolicitante || precisaLogin) return;
             if (solicitaveis.Count == 0)
             {
-                MessageBox.Show(this, "Nenhuma licença disponível para solicitação. Os nomes das licenças são definidos no SAMI " +
+                MessageBox.Show(this, "Nenhuma licença disponível para solicitação. Os nomes das licenças são definidos no ATLAS " +
                     "(Configurações > Microsoft > Widget de Licenças).", AppNome, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             Mostrar();
-            using (var f = new SolicitacaoForm(sami, solicitaveis, responsaveis))
+            using (var f = new SolicitacaoForm(atlas, solicitaveis, responsaveis))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 tray.ShowBalloonTip(6000, "Solicitação enviada", "Solicitação nº " + f.NovoId +
-                    (responsaveis.Count > 0 ? " registrada e enviada aos responsáveis pelo provisionamento." : " registrada no SAMI."), ToolTipIcon.Info);
+                    (responsaveis.Count > 0 ? " registrada e enviada aos responsáveis pelo provisionamento." : " registrada no ATLAS."), ToolTipIcon.Info);
             }
             Consultar(false);
         }
@@ -773,7 +773,7 @@ namespace WidgetLicencas
         void Atender(Solicitacao s)
         {
             if (demo) { MessageBox.Show(this, "Indisponível na demonstração.", AppNome); return; }
-            using (var f = new AtenderForm(sami, s))
+            using (var f = new AtenderForm(atlas, s))
                 if (f.ShowDialog(this) != DialogResult.OK) return;
             solicitacoes.Remove(s);
             AjustarTamanho();
@@ -789,7 +789,7 @@ namespace WidgetLicencas
                     ". Você pode reenviar " + Hora(s.PodeReenviarEm) + ".", ToolTipIcon.Info);
                 return;
             }
-            Executar(s, delegate { sami.Reenviar(s.Id); }, "Notificação reenviada",
+            Executar(s, delegate { atlas.Reenviar(s.Id); }, "Notificação reenviada",
                      "Os responsáveis pelo provisionamento foram avisados de novo sobre " + s.Quantidade + " × " + s.Nome + ".");
         }
 
@@ -798,7 +798,7 @@ namespace WidgetLicencas
             solicitacoes.Remove(s);   // some na hora; se falhar, volta na próxima consulta
             AjustarTamanho();
             Invalidate();
-            Executar(s, delegate { sami.Ciente(s.Id); }, null, null);
+            Executar(s, delegate { atlas.Ciente(s.Id); }, null, null);
         }
 
         void Excluir(Solicitacao s)
@@ -813,11 +813,11 @@ namespace WidgetLicencas
             solicitacoes.Remove(s);   // some na hora; se falhar, volta na próxima consulta
             AjustarTamanho();
             Invalidate();
-            Executar(s, delegate { sami.Excluir(s.Id); }, "Solicitação excluída",
+            Executar(s, delegate { atlas.Excluir(s.Id); }, "Solicitação excluída",
                      "Solicitação nº " + s.Id + " (" + s.Quantidade + " × " + s.Nome + ") excluída.");
         }
 
-        // Chamada ao SAMI em segundo plano; depois consulta de novo as solicitações.
+        // Chamada ao ATLAS em segundo plano; depois consulta de novo as solicitações.
         void Executar(Solicitacao s, Action trabalho, string tituloOk, string textoOk)
         {
             if (demo) return;
@@ -1185,7 +1185,7 @@ namespace WidgetLicencas
             if (solicitacoes.Count > MaxSolicitacoes)
             {
                 rMais = new Rectangle(x0, y, larg, S(22));
-                TextRenderer.DrawText(g, "+" + (solicitacoes.Count - MaxSolicitacoes) + " no SAMI (clique para abrir)", fontePequena, rMais,
+                TextRenderer.DrawText(g, "+" + (solicitacoes.Count - MaxSolicitacoes) + " no ATLAS (clique para abrir)", fontePequena, rMais,
                     rMais.Contains(posMouse) ? CorCabecalho : CorSecundario, Esquerda);
                 y += S(22);
             }
@@ -1231,7 +1231,7 @@ namespace WidgetLicencas
             var quebra = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
             if (precisaLogin && dados == null)
             {
-                TextRenderer.DrawText(g, "Entre com seu usuário do SAMI para consultar as licenças.", fonteLinha,
+                TextRenderer.DrawText(g, "Entre com seu usuário do ATLAS para consultar as licenças.", fonteLinha,
                     new Rectangle(r.X, r.Y + S(4), r.Width, r.Height / 2 - S(4)), CorTexto, quebra);
                 if (atualizando)
                 {
@@ -1365,7 +1365,7 @@ namespace WidgetLicencas
             else if (rOcultar.Contains(e.Location)) Ocultar();
             else if (rEntrar.Contains(e.Location)) Entrar(null);
             else if (rSolicitar.Contains(e.Location)) NovaSolicitacao();
-            else if (rMais.Contains(e.Location)) AbrirSami();
+            else if (rMais.Contains(e.Location)) AbrirAtlas();
             else if (a != null && a.Tipo == "atender") Atender(a.Solicitacao);
             else if (a != null && a.Tipo == "reenviar") Reenviar(a.Solicitacao);
             else if (a != null && a.Tipo == "ciente") Ciente(a.Solicitacao);

@@ -1,0 +1,5 @@
+<ul style="margin:0 0 12px 0;padding-left:20px;">
+{% for module_id in report.sections %}
+    <li><strong>{{ module_label(module_id) }}</strong>: {% if report.errors.get(module_id) %}não conferido nesta execução{% else %}{{ report.count(module_id) }} {{ unit(module_id) }}{% endif %}{% if descriptions.get(module_id) %} &ndash; {{ descriptions[module_id] }}{% endif %}</li>
+{% endfor %}
+</ul>

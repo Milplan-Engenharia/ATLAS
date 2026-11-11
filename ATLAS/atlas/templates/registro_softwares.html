@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import filter_card, empty_state, registro_tabs, undo_notes with context %}
+{% block title %}Registro{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Histórico de alterações da blacklist e da whitelist de softwares (tela Softwares e Configurações).</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('registro.exportar_softwares_csv') }}{% if request.query_string %}?{{ request.query_string.decode() }}{% endif %}"
+   class="btn btn-export btn-sm"><i class="bi bi-filetype-csv me-1"></i>Exportar CSV</a>
+{% endblock %}
+
+{% block content %}
+{{ registro_tabs('softwares') }}
+
+{% call filter_card(url_for('registro.softwares'), url_for('registro.softwares'), filters,
+                    extra_active=[date_from, date_to]|select|list|length) %}
+    {{ text_filter('name', 'Software', filters.name) }}
+    {{ choice_filter('list_type', 'Lista', filter_options.list_type, filters.list_type) }}
+    {{ choice_filter('action', 'Ação', filter_options.action, filters.action) }}
+    {{ choice_filter('origin', 'Origem', filter_options.origin, filters.origin) }}
+    {{ choice_filter('performed_by', 'Analista', filter_options.performed_by, filters.performed_by) }}
+    <div class="col-6 col-lg-2">
+        <label for="date_from" class="form-label small mb-1">Data de</label>
+        <input type="date" class="form-control form-control-sm" id="date_from" name="date_from" value="{{ date_from }}">
+    </div>
+    <div class="col-6 col-lg-2">
+        <label for="date_to" class="form-label small mb-1">Data até</label>
+        <input type="date" class="form-control form-control-sm" id="date_to" name="date_to" value="{{ date_to }}">
+    </div>
+{% endcall %}
+
+{% if logs %}
+<div class="card">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Registros</h3>
+        <div class="card-tools small text-secondary">
+            {{ logs|length }} de {{ total_count }} registro(s)
+            {% if total_count >= max_rows %} — mostrando os {{ max_rows }} mais recentes; use os filtros para refinar{% endif %}
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Data/Hora (Brasília)</th>
+                    <th>Ação</th>
+                    <th>Lista</th>
+                    <th>Software</th>
+                    <th>Origem</th>
+                    <th>Analista</th>
+                    {% if current_user.is_admin %}<th class="text-end pe-3" data-no-sort>Desfazer</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for log in logs %}
+                <tr>
+                    <td class="ps-3 text-nowrap">{{ log.created_at|brt }}</td>
+                    <td>
+                        {% if log.action == 'add' %}<i class="bi bi-plus-circle text-primary me-1"></i>{% else %}<i class="bi bi-dash-circle text-secondary me-1"></i>{% endif %}
+                        {{ action_labels.get(log.action, log.action) }}
+                        {{ undo_notes(log) }}
+                    </td>
+                    <td>
+                        <span class="badge {{ 'text-bg-danger' if log.list_type == 'blacklist' else 'text-bg-success' }}">
+                            {{ list_labels.get(log.list_type, log.list_type) }}
+                        </span>
+                    </td>
+                    <td class="fw-semibold">{{ log.name }}</td>
+                    <td class="small">{{ origin_labels.get(log.origin, log.origin) }}</td>
+                    <td>{{ log.performed_by }}</td>
+                    {% if current_user.is_admin %}
+                    <td class="text-end pe-3">
+                        {% if log.id in undoable_ids %}
+                        {% set desfazer_msg = ('Remover "' ~ log.name ~ '" da ' if log.action == 'add' else 'Adicionar "' ~ log.name ~ '" de volta à ')
+                                              ~ list_labels.get(log.list_type, log.list_type) ~ '? O registro original é mantido.' %}
+                        <form method="post" action="{{ url_for('registro.desfazer_software', log_id=log.id) }}" class="d-inline"
+                              onsubmit="return confirm({{ desfazer_msg|tojson|forceescape }});">
+                            <input type="hidden" name="voltar" value="{{ request.full_path }}">
+                            <button type="submit" class="btn btn-outline-secondary btn-sm"
+                                    title="{{ 'Remover da lista' if log.action == 'add' else 'Adicionar de volta à lista' }}">
+                                <i class="bi bi-arrow-counterclockwise"></i>
+                            </button>
+                        </form>
+                        {% endif %}
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% elif total_count %}
+    {{ empty_state('bi-search', 'Nenhum registro encontrado com os filtros aplicados.') }}
+{% else %}
+    {{ empty_state('bi-journal', 'Nenhuma alteração nas listas de softwares foi feita ainda.') }}
+{% endif %}
+{% endblock %}

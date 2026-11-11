@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Editar licença ' ~ lic.codigo if lic else 'Nova licença' }}{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">
+    {% if lic %}Para renovar ou trocar o colaborador, use os botões da ficha da licença (ficam no histórico).
+    {% else %}O código da licença é gerado pelo ATLAS a partir da sigla do software (ex.: AEC-0021).{% endif %}
+</p>
+{% endblock %}
+
+{% macro val(name, default='') -%}
+    {%- if values -%}{{ values.get(name, '') }}{%- else -%}{{ default if default is not none else '' }}{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+{% set perp = values.get('perpetua') if values else ('1' if lic and lic.perpetua else ('0' if lic and lic.perpetua is false else '')) %}
+<form method="post" class="card card-primary card-outline" autocomplete="off">
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-7">
+                <label for="product_id" class="form-label">Software *</label>
+                {% set pid = (values.get('product_id') if values else (lic.product_id|string if lic and lic.product_id else '')) %}
+                <select class="form-select" id="product_id" name="product_id" required>
+                    <option value="">— escolha —</option>
+                    {% for p in products %}
+                        <option value="{{ p.id }}" data-perpetua="{{ '' if p.perpetua_padrao is none else (1 if p.perpetua_padrao else 0) }}"
+                                {{ 'selected' if pid == p.id|string }}>{{ p.nome }} ({{ p.sigla }})</option>
+                    {% endfor %}
+                </select>
+                <div class="form-text">Software novo? Cadastre antes em <a href="{{ url_for('contratados.catalogo') }}#softwares" target="_blank">Catálogo</a>.</div>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label">Código</label>
+                <input type="text" class="form-control {{ 'font-monospace' if lic }}" value="{{ lic.codigo if lic else 'automático' }}" disabled title="Gerado pelo ATLAS a partir da sigla do software">
+            </div>
+            <div class="col-md-3">
+                <label for="locado" class="form-label">Locado (assinatura/aluguel)</label>
+                {% set locado = values.get('locado') if values else ('S' if lic and lic.locado else ('N' if lic and lic.locado is false else '')) %}
+                <select class="form-select" id="locado" name="locado">
+                    <option value="" {{ 'selected' if not locado }}>Não informado</option>
+                    <option value="S" {{ 'selected' if locado == 'S' }}>Sim</option>
+                    <option value="N" {{ 'selected' if locado == 'N' }}>Não</option>
+                </select>
+            </div>
+
+            <div class="col-md-6">
+                <label for="license_key" class="form-label">Chave de ativação</label>
+                <div class="input-group">
+                    <input type="password" class="form-control font-monospace" id="license_key" name="license_key" maxlength="500"
+                           placeholder="{{ '(deixe em branco para manter a chave atual)' if lic and lic.has_key else '' }}">
+                    <button type="button" class="btn btn-outline-secondary" id="toggle-key" title="Mostrar o que foi digitado" aria-pressed="false"><i class="bi bi-eye"></i></button>
+                </div>
+                {% if lic and lic.has_key %}
+                <div class="form-check mt-1">
+                    <input class="form-check-input" type="checkbox" id="clear_key" name="clear_key" value="1">
+                    <label class="form-check-label small" for="clear_key">Apagar a chave salva</label>
+                </div>
+                {% endif %}
+                <div class="form-text">Fica cifrada no banco e oculta na lista.</div>
+            </div>
+            <div class="col-md-6">
+                <span class="form-label d-block">Vencimento *</span>
+                <div class="btn-group" role="group" aria-label="Tipo de licença">
+                    <input type="radio" class="btn-check" name="perpetua" id="perp_0" value="0" {{ 'checked' if perp == '0' }}>
+                    <label class="btn btn-outline-primary btn-sm" for="perp_0">Com vencimento</label>
+                    <input type="radio" class="btn-check" name="perpetua" id="perp_1" value="1" {{ 'checked' if perp == '1' }}>
+                    <label class="btn btn-outline-primary btn-sm" for="perp_1"><i class="bi bi-infinity me-1"></i>Perpétua</label>
+                    <input type="radio" class="btn-check" name="perpetua" id="perp_x" value="" {{ 'checked' if not perp }}>
+                    <label class="btn btn-outline-secondary btn-sm" for="perp_x">Não sei</label>
+                </div>
+                <div class="mt-2" data-vencimento>
+                    <input type="date" class="form-control" id="data_fim" name="data_fim" style="max-width: 220px;"
+                           value="{{ values.get('data_fim', '') if values else (lic.data_fim.isoformat() if lic and lic.data_fim else '') }}">
+                    <div class="form-text">Em branco: data da NF + {{ renewal_months }} meses.</div>
+                </div>
+            </div>
+
+            <div class="col-md-3">
+                <label for="valor" class="form-label">Valor pago (R$)</label>
+                <input type="text" class="form-control" id="valor" name="valor" inputmode="decimal" placeholder="1.234,56"
+                       value="{{ values.get('valor', '') if values else (('%.2f'|format(lic.valor))|replace('.', ',') if lic and lic.valor is not none else '') }}">
+            </div>
+            <div class="col-md-3">
+                <label for="nota_fiscal" class="form-label">Nota fiscal</label>
+                <input type="text" class="form-control" id="nota_fiscal" name="nota_fiscal" maxlength="50" value="{{ val('nota_fiscal', lic.nota_fiscal if lic else '') }}">
+            </div>
+            <div class="col-md-3">
+                <label for="data_nf" class="form-label">Data da NF</label>
+                <input type="date" class="form-control" id="data_nf" name="data_nf"
+                       value="{{ values.get('data_nf', '') if values else (lic.data_nf.isoformat() if lic and lic.data_nf else '') }}">
+            </div>
+            <div class="col-md-3">
+                <label for="supplier_id" class="form-label">Fornecedor</label>
+                {% set sid = (values.get('supplier_id') if values else (lic.supplier_id|string if lic and lic.supplier_id else '')) %}
+                <select class="form-select" id="supplier_id" name="supplier_id">
+                    <option value="">— nenhum / novo —</option>
+                    {% for s in suppliers %}<option value="{{ s.id }}" {{ 'selected' if sid == s.id|string }}>{{ s.nome }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-md-6 offset-md-6" data-novo-fornecedor>
+                <div class="row g-2">
+                    <div class="col-7"><input type="text" class="form-control form-control-sm" name="supplier_nome" maxlength="255" placeholder="Novo fornecedor: nome"
+                                              value="{{ val('supplier_nome') }}" aria-label="Nome do novo fornecedor"></div>
+                    <div class="col-5"><input type="text" class="form-control form-control-sm" name="supplier_cnpj" maxlength="18" placeholder="CNPJ"
+                                              value="{{ val('supplier_cnpj') }}" aria-label="CNPJ do novo fornecedor"></div>
+                </div>
+            </div>
+
+            <div class="col-md-3">
+                <label for="filial_compra" class="form-label">Filial da compra</label>
+                <input type="text" class="form-control" id="filial_compra" name="filial_compra" maxlength="50" value="{{ val('filial_compra', lic.filial_compra if lic else '') }}">
+            </div>
+            <div class="col-md-3">
+                <label for="status" class="form-label">Status</label>
+                <input type="text" class="form-control" id="status" name="status" maxlength="50" value="{{ val('status', lic.status if lic else '') }}">
+            </div>
+            {% if not lic %}
+            <div class="col-md-2">
+                <label for="matricula" class="form-label">Matrícula</label>
+                <input type="text" class="form-control" id="matricula" name="matricula" maxlength="20" value="{{ val('matricula') }}">
+            </div>
+            <div class="col-md-4">
+                <label for="colaborador" class="form-label">Colaborador</label>
+                <input type="text" class="form-control" id="colaborador" name="colaborador" maxlength="255" value="{{ val('colaborador') }}">
+            </div>
+            <div class="col-md-3">
+                <label for="centro_custo" class="form-label">Centro de custo</label>
+                <input type="text" class="form-control" id="centro_custo" name="centro_custo" maxlength="50" value="{{ val('centro_custo') }}">
+            </div>
+            {% endif %}
+            <div class="col-12">
+                <label for="observacao" class="form-label">Observação</label>
+                <textarea class="form-control" id="observacao" name="observacao" rows="3">{{ values.get('observacao', '') if values else (lic.observacao or '' if lic else '') }}</textarea>
+            </div>
+        </div>
+    </div>
+    <div class="card-footer d-flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+        <a href="{{ url_for('contratados.detalhe', license_id=lic.id) if lic else url_for('contratados.index') }}" class="btn btn-outline-secondary">Cancelar</a>
+        {% if lic %}<span class="small text-secondary ms-auto">Cadastrada por {{ lic.created_by or '—' }} em {{ lic.created_at|brt }}
+            {% if lic.updated_at %} · alterada por {{ lic.updated_by }} em {{ lic.updated_at|brt }}{% endif %}</span>{% endif %}
+    </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    var btn = document.getElementById("toggle-key"), input = document.getElementById("license_key");
+    btn.addEventListener("click", function () {
+        var visible = input.type === "password";
+        input.type = visible ? "text" : "password";
+        btn.setAttribute("aria-pressed", visible ? "true" : "false");
+        btn.querySelector("i").className = visible ? "bi bi-eye-slash" : "bi bi-eye";
+    });
+    // Vencimento só aparece em "Com vencimento"; software com padrão perpétua já marca a opção.
+    var venc = document.querySelector("[data-vencimento]");
+    function syncVenc() { venc.classList.toggle("d-none", !document.getElementById("perp_0").checked); }
+    document.querySelectorAll("input[name=perpetua]").forEach(function (r) { r.addEventListener("change", syncVenc); });
+    syncVenc();
+    var product = document.getElementById("product_id");
+    product.addEventListener("change", function () {
+        var opt = product.selectedOptions[0];
+        if (!opt || opt.dataset.perpetua === "" || opt.dataset.perpetua === undefined) return;
+        document.getElementById(opt.dataset.perpetua === "1" ? "perp_1" : "perp_0").checked = true;
+        syncVenc();
+    });
+    // Novo fornecedor só quando nenhum foi escolhido na lista.
+    var sup = document.getElementById("supplier_id"), novo = document.querySelector("[data-novo-fornecedor]");
+    function syncSup() { novo.classList.toggle("d-none", !!sup.value); }
+    sup.addEventListener("change", syncSup); syncSup();
+});
+</script>
+{% endblock %}

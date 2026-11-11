@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Editar conta de e-mail' if account else 'Nova conta de e-mail' }}{% endblock %}
+{% block page_actions %}
+    <a href="{{ url_for('settings.index') }}#email" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
+{% endblock %}
+{% block content %}
+{% set a = account %}
+{% set provider = a.provider if a else 'smtp' %}
+{% set keep_placeholder = '(deixe em branco para manter a atual)' %}
+<div class="row g-3">
+<div class="col-xl-8">
+<form method="post" autocomplete="off" class="card card-primary card-outline"
+      action="{{ url_for('notificacoes.save_account', account_id=a.id) if a else url_for('notificacoes.save_account') }}">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-envelope-at me-1"></i>Conta de envio</h3>
+        {% if a and a.updated_at %}
+            <div class="card-tools small text-secondary">Última alteração por {{ a.updated_by or '—' }} em {{ a.updated_at|brt }}</div>
+        {% endif %}
+    </div>
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label for="name" class="form-label">Nome da conta (identificação no ATLAS)</label>
+                <input type="text" class="form-control" id="name" name="name" maxlength="120" value="{{ a.name if a else '' }}"
+                       placeholder="ex.: ATLAS - TI" required {{ 'autofocus' if not a }}>
+            </div>
+            <div class="col-md-6">
+                <label for="provider" class="form-label">Tipo</label>
+                <select class="form-select" id="provider" name="provider">
+                    <option value="smtp" {{ 'selected' if provider == 'smtp' }}>SMTP (usuário e senha)</option>
+                    <option value="graph" {{ 'selected' if provider == 'graph' }}>Microsoft 365 (Microsoft Graph)</option>
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label for="from_address" class="form-label">E-mail do remetente</label>
+                <input type="email" class="form-control" id="from_address" name="from_address" maxlength="255"
+                       value="{{ a.from_address if a else '' }}" placeholder="atlas@milplan.com.br" required>
+            </div>
+            <div class="col-md-6">
+                <label for="from_name" class="form-label">Nome exibido do remetente <span class="text-secondary">(opcional)</span></label>
+                <input type="text" class="form-control" id="from_name" name="from_name" maxlength="120"
+                       value="{{ a.from_name or '' if a else 'ATLAS - TI Milplan' }}">
+            </div>
+        </div>
+
+        {# ---- SMTP ---- #}
+        <fieldset class="mt-4" data-provider="smtp">
+            <legend class="h6 fw-semibold">Servidor SMTP</legend>
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label for="smtp_host" class="form-label">Servidor</label>
+                    <input type="text" class="form-control" id="smtp_host" name="smtp_host" maxlength="255"
+                           value="{{ a.smtp_host or '' if a else 'smtp.office365.com' }}">
+                </div>
+                <div class="col-md-3">
+                    <label for="smtp_port" class="form-label">Porta</label>
+                    <input type="number" class="form-control" id="smtp_port" name="smtp_port" min="1" max="65535"
+                           value="{{ a.smtp_port or '' if a else 587 }}">
+                </div>
+                <div class="col-md-3">
+                    <label for="smtp_security" class="form-label">Segurança</label>
+                    <select class="form-select" id="smtp_security" name="smtp_security">
+                        {% for value, label in security_labels.items() %}
+                            <option value="{{ value }}" {{ 'selected' if (a.smtp_security if a and a.smtp_security else 'starttls') == value }}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-6">
+                    <label for="smtp_username" class="form-label">Usuário <span class="text-secondary">(em branco = sem autenticação)</span></label>
+                    <input type="text" class="form-control" id="smtp_username" name="smtp_username" maxlength="255" autocomplete="off"
+                           value="{{ a.smtp_username or '' if a else '' }}">
+                </div>
+                <div class="col-md-6">
+                    <label for="smtp_password" class="form-label">Senha</label>
+                    <input type="password" class="form-control" id="smtp_password" name="smtp_password" autocomplete="new-password"
+                           placeholder="{{ keep_placeholder if a and a.smtp_password_encrypted else '' }}">
+                </div>
+            </div>
+            <div class="form-text mt-2">
+                Microsoft 365: servidor smtp.office365.com, porta 587, STARTTLS. A caixa do remetente precisa estar com o
+                <strong>SMTP AUTH</strong> liberado no Exchange Online (e a conta sem MFA ou com senha de aplicativo).
+                Se o tenant bloqueia SMTP AUTH, use o tipo Microsoft 365 (Graph).
+            </div>
+        </fieldset>
+
+        {# ---- Microsoft Graph ---- #}
+        <fieldset class="mt-4" data-provider="graph">
+            <legend class="h6 fw-semibold">Aplicativo do Microsoft Entra ID</legend>
+            {% set own = a and not a.graph_use_sharepoint_app %}
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="graph_app" id="graph_app_sp" value="sharepoint" {{ 'checked' if not own }} data-graph-app>
+                <label class="form-check-label" for="graph_app_sp">
+                    Usar o aplicativo de Configurações &gt; SharePoint
+                    {% if sp_config.is_configured() %}<span class="text-secondary small">(client ID {{ sp_config.client_id }})</span>
+                    {% else %}<span class="text-danger small">(ainda não configurado)</span>{% endif %}
+                </label>
+            </div>
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="radio" name="graph_app" id="graph_app_own" value="own" {{ 'checked' if own }} data-graph-app>
+                <label class="form-check-label" for="graph_app_own">Usar outro aplicativo</label>
+            </div>
+            <div class="row g-3" data-graph-own>
+                <div class="col-md-6">
+                    <label for="graph_tenant_id" class="form-label">ID do locatário (tenant ID)</label>
+                    <input type="text" class="form-control" id="graph_tenant_id" name="graph_tenant_id"
+                           value="{{ a.graph_tenant_id or '' if a else '' }}" placeholder="00000000-0000-0000-0000-000000000000">
+                </div>
+                <div class="col-md-6">
+                    <label for="graph_client_id" class="form-label">ID do aplicativo (client ID)</label>
+                    <input type="text" class="form-control" id="graph_client_id" name="graph_client_id"
+                           value="{{ a.graph_client_id or '' if a else '' }}" placeholder="00000000-0000-0000-0000-000000000000">
+                </div>
+                <div class="col-md-6">
+                    <label for="graph_client_secret" class="form-label">Segredo do aplicativo (client secret — valor)</label>
+                    <input type="password" class="form-control" id="graph_client_secret" name="graph_client_secret" autocomplete="new-password"
+                           placeholder="{{ keep_placeholder if a and a.graph_client_secret_encrypted else '' }}">
+                </div>
+            </div>
+            <div class="form-text mt-2">
+                O aplicativo precisa da permissão <strong>Microsoft Graph &gt; Aplicativo &gt; Mail.Send</strong>, com consentimento do
+                administrador. Recomendado limitar o aplicativo à caixa do remetente (RBAC for Applications ou Application Access Policy
+                do Exchange Online) — sem isso ele pode enviar como qualquer caixa do Microsoft 365.
+            </div>
+        </fieldset>
+
+        <div class="form-check form-switch mt-4">
+            <input class="form-check-input" type="checkbox" role="switch" id="active" name="active" value="1" {{ 'checked' if not a or a.active }}>
+            <label class="form-check-label" for="active">Conta ativa (desativada, nenhum e-mail sai por ela)</label>
+        </div>
+    </div>
+    <div class="card-footer d-flex gap-2">
+        <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+        <a href="{{ url_for('settings.index') }}#email" class="btn btn-outline-secondary">Cancelar</a>
+    </div>
+</form>
+</div>
+
+<div class="col-xl-4">
+    {% if a %}
+    <form method="post" action="{{ url_for('notificacoes.test_account', account_id=a.id) }}" class="card card-outline card-secondary">
+        <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-plug me-1"></i>Enviar e-mail de teste</h3></div>
+        <div class="card-body">
+            <label for="to" class="form-label">Enviar para</label>
+            <input type="email" class="form-control" id="to" name="to" value="{{ current_user.email or '' }}" required>
+            <div class="form-text">Usa a configuração salva — salve antes as alterações.</div>
+            {% if a.last_test_at %}
+                <div class="small mt-3">
+                    Último teste em {{ a.last_test_at|brt }}:
+                    {% if a.last_test_ok %}<span class="text-success fw-semibold">ok</span>
+                    {% else %}<span class="text-danger">{{ a.last_test_error }}</span>{% endif %}
+                </div>
+            {% endif %}
+        </div>
+        <div class="card-footer">
+            <button type="submit" class="btn btn-outline-primary"><i class="bi bi-send me-1"></i>Enviar teste</button>
+        </div>
+    </form>
+    {% if in_use %}
+        <div class="callout callout-info small">Esta conta envia: {{ in_use|join(', ') }}.</div>
+    {% endif %}
+    {% else %}
+        <div class="callout callout-info small">Depois de salvar, use "Enviar e-mail de teste" para conferir a conta.</div>
+    {% endif %}
+</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    var provider = document.getElementById("provider");
+    var radios = document.querySelectorAll("[data-graph-app]");
+    function update() {
+        document.querySelectorAll("[data-provider]").forEach(function (el) {
+            el.classList.toggle("d-none", el.dataset.provider !== provider.value);
+        });
+        var own = document.getElementById("graph_app_own").checked;
+        document.querySelector("[data-graph-own]").classList.toggle("d-none", !own);
+        document.getElementById("smtp_host").required = provider.value === "smtp";
+    }
+    provider.addEventListener("change", update);
+    radios.forEach(function (r) { r.addEventListener("change", update); });
+    // Porta padrão ao trocar a segurança (só se ainda estiver numa porta padrão).
+    document.getElementById("smtp_security").addEventListener("change", function () {
+        var port = document.getElementById("smtp_port");
+        if (["", "25", "465", "587"].indexOf(port.value) !== -1) {
+            port.value = this.value === "ssl" ? "465" : (this.value === "none" ? "25" : "587");
+        }
+    });
+    update();
+});
+</script>
+{% endblock %}

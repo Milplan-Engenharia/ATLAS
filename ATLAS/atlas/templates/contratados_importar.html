@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% from "_ui.html" import info_box %}
+{% block title %}Confirmar importação{% endblock %}
+{% block page_title %}Confirmar importação de licenças{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Planilha {{ plan.filename }}: o que será incluído e alterado. Nada foi gravado ainda.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('contratados.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Licenças</a>
+{% endblock %}
+
+{% macro cnpj(d) %}{{ d[:2] }}.{{ d[2:5] }}.{{ d[5:8] }}/{{ d[8:12] }}-{{ d[12:] }}{% endmacro %}
+
+{% block content %}
+{% set created, updated = plan.created, plan.updated %}
+{% if plan.errors %}
+<div class="callout callout-danger mb-3">
+    <h5 class="mb-1"><i class="bi bi-x-octagon me-1"></i>A planilha tem {{ plan.errors|length }} linha(s) com erro</h5>
+    Nada será gravado enquanto houver erro. Corrija as linhas abaixo na planilha e envie de novo.
+    <ul class="mb-0 mt-2 small">{% for e in plan.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% elif not plan.entries %}
+<div class="callout callout-info mb-3">
+    <h5 class="mb-1"><i class="bi bi-check2-circle me-1"></i>Nenhuma alteração</h5>
+    Todas as licenças da planilha já estão iguais no ATLAS. Nada a gravar.
+</div>
+{% else %}
+<div class="callout callout-danger mb-3">
+    <h5 class="mb-1"><i class="bi bi-shield-exclamation me-1"></i>Confirmação obrigatória</h5>
+    Confira o relatório. As licenças só são incluídas e alteradas depois que você confirmar no fim da página.
+</div>
+{% endif %}
+{% if notice %}
+<div class="callout callout-warning mb-3"><i class="bi bi-arrow-repeat me-1"></i>{{ notice }}</div>
+{% endif %}
+
+<div class="row g-3 mb-3 kpi-row">
+    <div class="col">{{ info_box('bi-plus-circle', 'success' if created else 'secondary', 'Licenças novas', created|length) }}</div>
+    <div class="col">{{ info_box('bi-pencil-square', 'primary' if updated else 'secondary', 'Licenças alteradas', updated|length) }}</div>
+    <div class="col">{{ info_box('bi-dash-circle', 'secondary', 'Sem alteração', plan.unchanged|length) }}</div>
+    <div class="col">{{ info_box('bi-x-octagon', 'danger' if plan.errors else 'secondary', 'Linhas com erro', plan.errors|length) }}</div>
+</div>
+
+{% if plan.new_products or plan.new_suppliers or plan.supplier_cnpjs %}
+<div class="card mb-3">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-journal-plus me-1"></i>Entram no Catálogo</h3></div>
+    <div class="card-body small">
+        <ul class="mb-0">
+            {% for sigla, nome in plan.new_products|dictsort %}<li>Software novo: <strong>{{ nome }}</strong> (sigla <code class="text-body">{{ sigla }}</code>)</li>{% endfor %}
+            {% for key, s in plan.new_suppliers|dictsort %}<li>Fornecedor novo: <strong>{{ s[0] }}</strong>{% if s[1] %} (CNPJ {{ cnpj(s[1]) }}){% endif %}</li>{% endfor %}
+            {% for sid, s in plan.supplier_cnpjs|dictsort %}<li>CNPJ {{ cnpj(s[1]) }} incluído no fornecedor <strong>{{ s[0] }}</strong></li>{% endfor %}
+        </ul>
+    </div>
+</div>
+{% endif %}
+
+{% if created %}
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-plus-circle me-1"></i>Licenças que serão incluídas</h3>
+        <div class="card-tools"><span class="badge text-bg-success">{{ created|length }}</span></div>
+    </div>
+    <div class="card-body p-0 table-scroll" style="max-height: 50vh;">
+        <table class="table table-sm table-striped align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr><th class="ps-3">Linha</th><th>Código</th><th>Software</th><th>Chave</th><th>Vencimento</th><th>Valor</th>
+                    <th>Fornecedor</th><th>NF</th><th class="pe-3">Colaborador</th></tr>
+            </thead>
+            <tbody>
+                {% for e in created %}
+                {% set v = e.values %}
+                <tr>
+                    <td class="ps-3 text-secondary">{{ e.line }}</td>
+                    <td class="font-monospace fw-semibold text-nowrap">{{ e.codigo }}</td>
+                    <td>{{ e.software }}</td>
+                    <td>{{ 'sim' if e.license_key else '—' }}</td>
+                    <td class="text-nowrap">
+                        {% if v.perpetua %}<span class="badge text-bg-light border"><i class="bi bi-infinity me-1"></i>Perpétua</span>
+                        {% elif v.data_fim %}{{ v.data_fim.strftime('%d/%m/%Y') }}{% if e.auto_due %} <span class="small text-secondary">(NF + 12 meses)</span>{% endif %}
+                        {% else %}<span class="badge text-bg-secondary">A definir</span>{% endif %}
+                    </td>
+                    <td class="text-nowrap">{{ brl(v.get('valor_centavos')) if v.get('valor_centavos') is not none else '—' }}</td>
+                    <td class="small">{{ e.supplier_nome or '—' }}</td>
+                    <td>{{ v.nota_fiscal or '—' }}</td>
+                    <td class="pe-3 small">{% if e.assignment %}{{ e.assignment[1] or '' }}{% if e.assignment[0] %} <span class="text-secondary">({{ e.assignment[0] }})</span>{% endif %}{% else %}—{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+{% if updated %}
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-pencil-square me-1"></i>Licenças que serão alteradas</h3>
+        <div class="card-tools"><span class="badge text-bg-primary">{{ updated|length }}</span></div>
+    </div>
+    <div class="card-body p-0 table-scroll" style="max-height: 60vh;">
+        <table class="table table-sm align-middle mb-0 table-atlas" data-no-sort>
+            <thead class="table-light">
+                <tr><th class="ps-3">Linha</th><th>Código</th><th>Software</th><th>Campo</th><th>Hoje no ATLAS</th><th class="pe-3">Passa a ser</th></tr>
+            </thead>
+            <tbody>
+                {% for e in updated %}
+                {% for c in e.changes %}
+                <tr class="{{ 'border-top' if loop.first }}">
+                    {% if loop.first %}
+                    <td class="ps-3 text-secondary align-top" rowspan="{{ e.changes|length }}">{{ e.line }}</td>
+                    <td class="font-monospace fw-semibold text-nowrap align-top" rowspan="{{ e.changes|length }}">
+                        <a href="{{ url_for('contratados.detalhe', license_id=e.lic_id) }}" target="_blank">{{ e.codigo }}</a></td>
+                    <td class="align-top" rowspan="{{ e.changes|length }}">{{ e.software }}</td>
+                    {% endif %}
+                    <td class="small fw-semibold">{{ c.label }}</td>
+                    <td class="small text-secondary text-decoration-line-through">{{ c.before }}</td>
+                    <td class="pe-3 small fw-semibold">{{ c.after }}</td>
+                </tr>
+                {% endfor %}
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="card-footer small text-secondary">
+        Mudança de NF, valor ou vencimento entra no histórico de compras/renovações da licença; troca de colaborador, no
+        histórico de colaboradores.
+    </div>
+</div>
+{% endif %}
+
+{% if plan.unchanged %}
+<p class="small text-secondary mb-3"><i class="bi bi-dash-circle me-1"></i>Sem alteração ({{ plan.unchanged|length }}):
+    <span class="font-monospace">{{ plan.unchanged|join(', ') }}</span></p>
+{% endif %}
+
+{% if plan.entries and not plan.errors %}
+<form method="post" action="{{ url_for('contratados.importar_confirmar') }}" class="card card-outline card-danger">
+    <input type="hidden" name="relatorio" value="{{ fingerprint }}">
+    <div class="card-footer d-flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-danger" data-once>
+            <i class="bi bi-check2-circle me-1"></i>Confirmar: {{ (['incluir ' ~ created|length] if created else []) | join('') }}{{ ' e ' if created and updated }}{{ ('alterar ' ~ updated|length) if updated }} licença(s)
+        </button>
+        <button type="submit" class="btn btn-outline-secondary" formaction="{{ url_for('contratados.importar_cancelar') }}" formnovalidate>Cancelar</button>
+    </div>
+</form>
+{% else %}
+<a href="{{ url_for('contratados.index') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Voltar às licenças</a>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll("form").forEach(function (form) {
+    form.addEventListener("submit", function () {
+        form.querySelectorAll("[data-once]").forEach(function (b) { b.disabled = true; });
+    });
+});
+</script>
+{% endblock %}

@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Faturamento{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Rateio da conta das operadoras de telefonia entre obras/filiais e sede, pelas linhas em uso no período (Protheus).</p>
+{% endblock %}
+{% block page_actions %}
+<button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#novo-modal">
+    <i class="bi bi-plus-lg me-1"></i>Novo faturamento
+</button>
+{% endblock %}
+
+{% block content %}
+<div class="callout callout-info mb-3 small">
+    <strong>Como fechar uma conta:</strong>
+    1) <em>Novo faturamento</em>: escolha a operadora e importe o arquivo da conta;
+    2) confira o período do rateio e busque as linhas no Protheus;
+    3) informe os valores unitários de cada centro de custo e confira o total com a fatura;
+    4) exporte a planilha e feche.
+</div>
+
+<div class="card card-outline card-primary mb-3">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-receipt me-1"></i>Faturamentos</h3></div>
+    {% if billings %}
+    <div class="card-body p-0 table-responsive">
+        <table class="table table-hover table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr><th class="ps-3">Competência</th><th>Operadora</th><th>Conta</th><th>Situação</th><th class="text-end">Total importado</th>
+                    <th>Período do rateio</th><th>Arquivo</th><th></th></tr>
+            </thead>
+            <tbody>
+            {% for b in billings %}
+                <tr>
+                    <td class="ps-3 fw-semibold"><a href="{{ url_for('telefonia_faturamento.detalhe', billing_id=b.id) }}">{{ competencia_label(b.competencia) }}</a></td>
+                    <td>{{ b.operator_label }}</td>
+                    <td>{{ b.account }}</td>
+                    <td><span class="badge {{ 'text-bg-success' if b.is_closed else 'text-bg-warning' }}">{{ b.status_label }}</span></td>
+                    <td class="text-end text-nowrap">{{ totals[b.id]|brl }}</td>
+                    <td class="text-nowrap">{% if b.period_start %}{{ b.period_start.strftime('%d/%m/%Y') }} a {{ b.period_end.strftime('%d/%m/%Y') }}{% else %}—{% endif %}</td>
+                    <td class="small">{{ b.file_name or '—' }}{% if b.imported_at %}<div class="text-secondary">{{ b.imported_at|brt('%d/%m/%Y %H:%M') }} por {{ b.imported_by }}</div>{% endif %}</td>
+                    <td class="text-end pe-3"><a href="{{ url_for('telefonia_faturamento.detalhe', billing_id=b.id) }}" class="btn btn-outline-primary btn-sm">Abrir</a></td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="card-body text-secondary">Nenhum faturamento ainda: clique em <em>Novo faturamento</em>.</div>
+    {% endif %}
+</div>
+
+{% include "_telefonia_regras.html" %}
+
+{# Novo faturamento: operadora primeiro, depois os arquivos que ela fornece. #}
+<div class="modal fade" id="novo-modal" tabindex="-1" aria-labelledby="novo-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="post" action="{{ url_for('telefonia_faturamento.importar') }}" enctype="multipart/form-data" class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="novo-titulo"><i class="bi bi-plus-lg me-1"></i>Novo faturamento</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label fw-semibold">Operadora</label>
+                <div class="d-flex gap-3 mb-3">
+                    {% for key, name in operators.items() %}
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="operadora" id="op-{{ key }}" value="{{ key }}"
+                               {{ 'checked' if key == 'vivo' }} {{ 'disabled' if key not in readers }} data-operadora required>
+                        <label class="form-check-label" for="op-{{ key }}">{{ name }}{% if key not in readers %} <span class="badge text-bg-secondary">em breve</span>{% endif %}</label>
+                    </div>
+                    {% endfor %}
+                </div>
+                <div>
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label for="arquivo" class="form-label">
+                                <span data-op="vivo">Faturamento detalhado da Vivo (.csv)</span>
+                                <span data-op="claro" hidden>Conta detalhada da Claro (.txt)</span>
+                                <span class="text-danger">*</span></label>
+                            <input type="file" class="form-control" id="arquivo" name="arquivo" accept=".csv" required>
+                            <div class="form-text" data-op="vivo">Arquivo "FAT_&lt;MMAAAA&gt;_&lt;conta&gt;_Detalhado.CSV" do portal Vivo Empresas: a conta e a competência saem do nome,
+                                o período da fatura das assinaturas.</div>
+                            <div class="form-text" data-op="claro" hidden>Arquivo "&lt;cliente&gt;_&lt;conta&gt;_&lt;AAAA&gt;_&lt;MM&gt;_...txt" do Minha Claro Empresas: conta, competência,
+                                período, vencimento e total a pagar saem do próprio arquivo — o PDF não é necessário.</div>
+                        </div>
+                        <div class="col-sm-4">
+                            <label for="total_fatura" class="form-label">Total a pagar da fatura (R$)</label>
+                            <input class="form-control" id="total_fatura" name="total_fatura" inputmode="decimal" placeholder="20.501,07">
+                            <div class="form-text" data-op="vivo">Do PDF da fatura, para conferência.</div>
+                            <div class="form-text" data-op="claro" hidden>Em branco: o do arquivo.</div>
+                        </div>
+                        <div class="col-sm-4">
+                            <label for="vencimento" class="form-label">Vencimento</label>
+                            <input type="date" class="form-control" id="vencimento" name="vencimento">
+                        </div>
+                        <div class="col-sm-4">
+                            <label for="competencia" class="form-label">Competência <span class="text-secondary small">(opcional)</span></label>
+                            <input type="month" class="form-control" id="competencia" name="competencia">
+                        </div>
+                        <div class="col-sm-6">
+                            <label for="periodo_inicio" class="form-label">Período do rateio — início</label>
+                            <input type="date" class="form-control" id="periodo_inicio" name="periodo_inicio">
+                        </div>
+                        <div class="col-sm-6">
+                            <label for="periodo_fim" class="form-label">Período do rateio — fim</label>
+                            <input type="date" class="form-control" id="periodo_fim" name="periodo_fim">
+                        </div>
+                        <div class="col-12 form-text mt-1">Em branco, o período do rateio é o da fatura (ex.: 06/09 a 05/10 na Vivo, 24/09 a 23/10 na Claro). Pode ser trocado depois.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary">Importar</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Textos e tipo do arquivo conforme a operadora escolhida.
+(function () {
+    const accept = {vivo: ".csv", claro: ".txt"};
+    function apply() {
+        const op = document.querySelector("[data-operadora]:checked")?.value || "vivo";
+        document.querySelectorAll("#novo-modal [data-op]").forEach(el => { el.hidden = el.dataset.op !== op; });
+        document.getElementById("arquivo").accept = accept[op] || "";
+    }
+    document.querySelectorAll("[data-operadora]").forEach(el => el.addEventListener("change", apply));
+    apply();
+})();
+</script>
+{% endblock %}

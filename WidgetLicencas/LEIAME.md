@@ -3,12 +3,12 @@
 Card flutuante na área de trabalho com **Total / Usado / Disp.** de cada licença Microsoft 365,
 no mesmo formato do card "Quantidade de Licenças em Uso" do MSLicenses.pbix.
 
-- Lê as licenças pelo SAMI, que consulta o Microsoft Graph (`/subscribedSkus`, a mesma fonte do
+- Lê as licenças pelo ATLAS, que consulta o Microsoft Graph (`/subscribedSkus`, a mesma fonte do
   `Export-M365LicenseUsage.ps1`) no máximo uma vez por minuto, por mais widgets que estejam abertos.
 - Atualiza periodicamente, ao voltar da suspensão e pelo botão ⟳. A periodicidade padrão vem de
-  Configurações > Microsoft > Widget de Licenças, no SAMI; cada analista pode trocá-la em **Atualizar a cada** (menu da bandeja ou
+  Configurações > Microsoft > Widget de Licenças, no ATLAS; cada analista pode trocá-la em **Atualizar a cada** (menu da bandeja ou
   clique direito no widget): 1, 2, 5, 10, 15, 30 minutos ou 1 hora. A escolha fica salva para o usuário, e
-  "Padrão do SAMI" volta a seguir o padrão.
+  "Padrão do ATLAS" volta a seguir o padrão.
 - Fica na bandeja do relógio; o ícone é uma lupa e o aro muda de cor: azul = ok, âmbar = alguma licença sem folga,
   vermelho com "!" = saldo negativo, cinza = sem login ou falha.
 - **Saldo negativo** (mais usuários atribuídos do que licenças compradas): a linha fica vermelha, um aviso
@@ -16,16 +16,16 @@ no mesmo formato do card "Quantidade de Licenças em Uso" do MSLicenses.pbix.
 - Notificações só quando uma licença **piora** (passa a ter saldo negativo ou chega ao limite de alerta).
 - Sem conexão, mostra os últimos dados obtidos e o horário em que foram atualizados.
 
-## Login (SAMI)
+## Login (ATLAS)
 
-O widget é o cliente do módulo **Microsoft > Movimentações de Licenças** do SAMI: não fala mais com a Microsoft.
-Cada analista entra com o **usuário e a senha do SAMI**; a senha não fica guardada — só o token de sessão
-devolvido pelo SAMI, criptografado (DPAPI) em `%LOCALAPPDATA%\WidgetLicencasM365\sessao-sami.dat`.
+O widget é o cliente do módulo **Microsoft > Movimentações de Licenças** do ATLAS: não fala mais com a Microsoft.
+Cada analista entra com o **usuário e a senha do ATLAS**; a senha não fica guardada — só o token de sessão
+devolvido pelo ATLAS, criptografado (DPAPI) em `%LOCALAPPDATA%\WidgetLicencasM365\sessao-atlas.dat`.
 "Sair da conta" (menu da bandeja) encerra a sessão. Sessões abertas aparecem (e podem ser encerradas) em
-Configurações > Microsoft > Widget de Licenças, no SAMI.
+Configurações > Microsoft > Widget de Licenças, no ATLAS.
 
 Só entram usuários marcados ali como **solicitante** e/ou **responsável pelo provisionamento**. O acesso ao
-Microsoft 365 (aplicativo do Entra ID com `Organization.Read.All`) é configurado uma única vez no SAMI, em
+Microsoft 365 (aplicativo do Entra ID com `Organization.Read.All`) é configurado uma única vez no ATLAS, em
 Configurações > Microsoft > Licenças M365.
 
 ## Solicitações de licenças
@@ -38,7 +38,7 @@ Configurações > Microsoft > Licenças M365.
   fica destacada na lista, com o botão **Atendida** (pede uma observação opcional para o solicitante). O ícone da
   bandeja ganha um ponto âmbar enquanto houver solicitação a atender.
 - As solicitações são conferidas a cada 30 segundos; as licenças, na periodicidade escolhida.
-- Histórico, indicadores e linha do tempo das quantidades ficam no SAMI (menu do widget › "Abrir no SAMI").
+- Histórico, indicadores e linha do tempo das quantidades ficam no ATLAS (menu do widget › "Abrir no ATLAS").
 
 ## Compilar
 
@@ -63,14 +63,14 @@ Para remover: menu da bandeja › desmarcar "Iniciar com o Windows" › Sair, e 
 
 ## config.json
 
-Só o endereço do SAMI:
+Só o endereço do ATLAS:
 
 ```json
-{ "samiUrl": "http://srvtirpa.milplan.local:8080" }
+{ "atlasUrl": "http://srvtirpa.milplan.local:8080" }
 ```
 
 Título, intervalo padrão, limites de alerta e quais licenças aparecem (nome; exibir sempre / só com saldo
-negativo / nunca; alerta próprio) são definidos no SAMI, em Configurações > Microsoft > Widget de Licenças,
+negativo / nunca; alerta próprio) são definidos no ATLAS, em Configurações > Microsoft > Widget de Licenças,
 e valem para todos os widgets na próxima atualização.
 
 ## Testar o visual sem login

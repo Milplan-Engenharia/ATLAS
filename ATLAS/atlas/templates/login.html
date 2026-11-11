@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_ui.html" import flash_messages %}
+{% block title %}Login{% endblock %}
+{% block anonymous %}
+<main class="login-box">
+    <div class="text-center mb-2 header-logo">
+        <img src="{{ url_for('static', filename='adminlte/img/milplan-logo.png') }}" alt="Milplan Engenharia" class="logo-light" style="height:64px">
+        <img src="{{ url_for('static', filename='adminlte/img/milplan-logo-dark.png') }}" alt="Milplan Engenharia" class="logo-dark" style="height:64px">
+    </div>
+    <h1 class="login-logo mb-1"><b>ATLAS</b></h1>
+    <p class="text-center text-secondary small mb-3">Auditoria de TI, Licenças, Ativos e Segurança</p>
+    {{ flash_messages() }}
+    <div class="card card-outline card-primary">
+        <div class="card-body login-card-body">
+            <p class="login-box-msg">Entre com seu usuário do ATLAS</p>
+            <form method="post" autocomplete="off">
+                <div class="input-group mb-3">
+                    <div class="form-floating">
+                        <input type="text" class="form-control" id="username" name="username" placeholder="Usuário"
+                               autocomplete="off" autofocus required>
+                        <label for="username">Usuário</label>
+                    </div>
+                    <div class="input-group-text"><i class="bi bi-person"></i></div>
+                </div>
+                <div class="input-group mb-3">
+                    <div class="form-floating">
+                        <input type="password" class="form-control" id="password" name="password" placeholder="Senha"
+                               autocomplete="off" required>
+                        <label for="password">Senha</label>
+                    </div>
+                    <div class="input-group-text"><i class="bi bi-lock"></i></div>
+                </div>
+                <div class="alert alert-warning py-2 small d-none" id="capslock-warning" role="status" aria-live="polite">
+                    <i class="bi bi-capslock-fill me-1"></i>A tecla <strong>Caps Lock</strong> está ativada.
+                </div>
+                <div class="d-grid">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-box-arrow-in-right me-1"></i>Entrar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Aviso de Caps Lock ativado enquanto digita usuário ou senha.
+document.addEventListener("DOMContentLoaded", function () {
+    var warning = document.getElementById("capslock-warning");
+    function check(e) {
+        if (typeof e.getModifierState !== "function") return;
+        warning.classList.toggle("d-none", !e.getModifierState("CapsLock"));
+    }
+    ["username", "password"].forEach(function (id) {
+        var input = document.getElementById(id);
+        input.addEventListener("keydown", check);
+        input.addEventListener("keyup", check);
+        input.addEventListener("mousedown", check);
+    });
+});
+</script>
+{% endblock %}
