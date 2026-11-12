@@ -42,6 +42,23 @@ try {
     if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (código $LASTEXITCODE)." }
     Set-Content -Path (Join-Path $stage "VERSION.txt") -Value $version -Encoding ASCII
 
+    # Widget de Licenças compilado junto: o ATLAS o oferece para download em Microsoft >
+    # Movimentações de Licenças (pasta widget\, com o config.json montado na hora do download).
+    $widgetRoot = Join-Path (Split-Path -Parent $root) "WidgetLicencas"
+    if (Test-Path (Join-Path $widgetRoot "build.ps1")) {
+        & (Join-Path $widgetRoot "build.ps1") | Out-Null
+        $widgetStage = Join-Path $stage "widget"
+        New-Item -ItemType Directory -Force $widgetStage | Out-Null
+        foreach ($f in @("pacote\WidgetLicencas.exe", "instalar.cmd", "LEIAME.md")) {
+            Copy-Item (Join-Path $widgetRoot $f) $widgetStage
+        }
+        $widgetVersion = (& git -C $widgetRoot log -1 --format="%cd-%h" --date=format:%Y%m%d -- . 2>$null)
+        Set-Content -Path (Join-Path $widgetStage "VERSION.txt") -Value $widgetVersion -Encoding ASCII
+        Write-Host "Widget de Licenças incluído ($widgetVersion)."
+    } else {
+        Write-Host "AVISO: WidgetLicencas não encontrado ao lado do ATLAS; o download do widget fica indisponível." -ForegroundColor Yellow
+    }
+
     $nssmSrc = $null
     foreach ($c in @($NssmPath, (Join-Path $PSScriptRoot "tools\nssm.exe"))) { if ($c -and (Test-Path $c)) { $nssmSrc = $c; break } }
     if ($nssmSrc) {

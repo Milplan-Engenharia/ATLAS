@@ -4,12 +4,19 @@ Tela: indicadores do mês, solicitações pendentes (os responsáveis pelo provi
 dar o atendimento por aqui também), situação atual de cada licença, linha do tempo das
 quantidades (contratadas / em uso / disponíveis) com filtros, variação mês a mês e o
 histórico das solicitações. Regras e cálculos em atlas/m365.py.
+
+Botão "Baixar widget": o pacote do ATLAS traz o Widget de Licenças compilado do mesmo commit
+(pasta widget/, montada por installer/build_package.ps1); o zip é montado na hora, com o
+config.json apontando para o endereço deste ATLAS — quem baixa sempre leva a última versão.
 """
 import csv
 import io
+import json
+import zipfile
 from datetime import datetime, timedelta
+from pathlib import Path
 
-from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from atlas import m365
@@ -26,6 +33,24 @@ METRICS = {"total": "Contratadas", "consumed": "Em uso", "available": "Disponív
 MAX_SERIES = 8  # cores fixas do gráfico; acima disso o analista escolhe menos licenças
 HISTORY_LIMIT = 500
 PREF_KEY = "m365.filtros"
+WIDGET_FILES = ("WidgetLicencas.exe", "instalar.cmd", "LEIAME.md")
+
+
+def widget_package() -> dict | None:
+    """{"files", "version"} do widget disponível para download, ou None. Instalado: pasta
+    widget/ do pacote. Desenvolvimento: ../WidgetLicencas (exe em pacote/, gerado pelo build.ps1)."""
+    base = Path(current_app.root_path).parent
+    packaged = base / "widget"
+    if (packaged / "WidgetLicencas.exe").exists():
+        version_file = packaged / "VERSION.txt"
+        version = version_file.read_text(encoding="ascii").strip() if version_file.exists() else ""
+        return {"files": {n: packaged / n for n in WIDGET_FILES}, "version": version or "atual"}
+    dev = base.parent / "WidgetLicencas"
+    exe = dev / "pacote" / "WidgetLicencas.exe"
+    if exe.exists():
+        files = {"WidgetLicencas.exe": exe, "instalar.cmd": dev / "instalar.cmd", "LEIAME.md": dev / "LEIAME.md"}
+        return {"files": files, "version": f"dev-{datetime.fromtimestamp(exe.stat().st_mtime):%Y%m%d%H%M}"}
+    return None
 
 
 def _monitored_skus() -> list[M365Sku]:
@@ -160,6 +185,7 @@ def index():
         collection_start=start_collection,
         now_month=now_local.date().replace(day=1),
         now_utc=datetime.utcnow,
+        widget=widget_package(),
     )
 
 
@@ -228,6 +254,27 @@ def excluir(request_id):
     else:
         flash(f"Solicitação nº {req.id} ({req.quantity} × {req.sku_name}) excluída.", "success")
     return redirect(url_for("m365.index") + "#historico")
+
+
+@bp.route("/widget.zip")
+@login_required
+def baixar_widget():
+    package = widget_package()
+    if package is None:
+        flash("O Widget de Licenças não veio no pacote desta instalação do ATLAS.", "warning")
+        return redirect(url_for("m365.index"))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, path in package["files"].items():
+            if path.exists():
+                z.write(path, name)
+        config = {"atlasUrl": current_app.config["BASE_URL"].rstrip("/")}
+        z.writestr("config.json", json.dumps(config, indent=2) + "\n")
+    return Response(
+        buffer.getvalue(),
+        mimetype="application/zip",
+        headers={"Content-Disposition": f"attachment; filename=WidgetLicencas-{package['version']}.zip"},
+    )
 
 
 @bp.route("/solicitacoes.csv")
