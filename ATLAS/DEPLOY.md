@@ -453,7 +453,7 @@ cd C:\ATLAS
 sc.exe start ATLAS
 ```
 
-Para **excluir** um usuário que nunca usou o ATLAS (sem histórico nenhum), com o serviço rodando:
+Para **excluir** um usuário sem registros no histórico (ter entrado no ATLAS não impede), com o serviço rodando:
 
 ```powershell
 cd C:\ATLAS

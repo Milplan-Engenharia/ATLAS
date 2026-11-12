@@ -264,10 +264,11 @@ def register_cli(app: Flask):
     @click.argument("username")
     @click.option("--yes", is_flag=True, help="Não pede confirmação.")
     def delete_user(username, yes):
-        """Exclui um usuário que nunca usou o ATLAS e não tem registros (atlas/usuarios_exclusao.py).
+        """Exclui um usuário sem registros no ATLAS (atlas/usuarios_exclusao.py).
 
-        Recusa se o login aparece em qualquer histórico, se o usuário já entrou no ATLAS ou se é o
-        único administrador ativo — para esses, desativar o usuário na tela Usuários."""
+        Ter entrado no ATLAS não impede. Recusa se o login aparece em qualquer histórico ou se é o
+        único administrador ativo — para esses, desativar o usuário na tela Usuários (ou, se for a
+        mesma pessoa com outra conta, trocar o e-mail no cadastro)."""
         from atlas import usuarios_exclusao
         from atlas.models import User
 
@@ -282,9 +283,9 @@ def register_cli(app: Flask):
                 for reason in result.blockers:
                     click.echo(f"  - {reason}")
                 raise click.ClickException("Para tirar o acesso, desative o usuário na tela Usuários.")
-            click.echo(f"{label} não tem uso nem registros no ATLAS.")
+            click.echo(f"{label} não tem registros no histórico do ATLAS.")
             if result.removed_with_user:
-                click.echo("Configuração apagada junto: " + "; ".join(result.removed_with_user) + ".")
+                click.echo("Apagado junto: " + "; ".join(result.removed_with_user) + ".")
             if not yes:
                 click.confirm("Excluir definitivamente?", abort=True)
             usuarios_exclusao.delete(user)

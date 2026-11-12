@@ -58,6 +58,7 @@
         <div class="small text-secondary mb-3">
             <i class="bi bi-microsoft me-1"></i>
             {% if user.entra_oid %}Conta Microsoft vinculada{% if user.last_login_at %}; último login em {{ user.last_login_at|brt }}{% endif %}.
+            Trocar o e-mail desfaz o vínculo: o próximo login com a conta do e-mail novo passa a usar este usuário.
             {% else %}Conta Microsoft ainda não vinculada: vincula no primeiro login, pelo e-mail acima.{% endif %}
         </div>
         {% endif %}

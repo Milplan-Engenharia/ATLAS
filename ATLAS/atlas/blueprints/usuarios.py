@@ -215,6 +215,10 @@ def _apply_form(user: User, is_new: bool) -> list[str]:
     if not is_new and (password or email_changed):
         # Senha ou e-mail novos: navegadores já liberados na verificação por e-mail pedem o código de novo.
         mfa.revoke_devices(user)
+    if not is_new and email_changed and user.entra_oid:
+        # Outra conta Microsoft: desfaz o vínculo com a antiga; o próximo login com a conta do
+        # e-mail novo se vincula a este usuário (atlas/entra_login.py::resolve_user).
+        user.entra_oid = None
     if password:
         user.set_password(password)
     if not is_new:

@@ -803,11 +803,14 @@ usam normalmente Início, Ferramentas e Registro.
   `venv\Scripts\python -m flask --app run.py rename-user <login-atual> <login-novo>`.
   Mostra quantos registros de cada tabela serão atualizados, pede confirmação e troca o
   login no cadastro e no histórico numa única transação (a senha não muda).
-- Excluir um cadastro nunca usado (criado por engano, pedido de acesso que não será aprovado):
-  `venv\Scripts\python -m flask --app run.py delete-user <login>` (`atlas/usuarios_exclusao.py`).
-  Recusa se o login aparece em qualquer coluna `*_by`, se o usuário aprovado já entrou, se tem
-  sessão do widget, navegador liberado ou preferências de tela, ou se é o único administrador
-  ativo — nesses casos, desativar. Obras do perfil Obra e papel no widget saem junto.
+- Excluir um cadastro sem registros (criado por engano, conta Microsoft errada, pedido de acesso
+  que não será aprovado): `venv\Scripts\python -m flask --app run.py delete-user <login>`
+  (`atlas/usuarios_exclusao.py`). Ter entrado no ATLAS não impede: sessões, navegadores
+  liberados, preferências de tela, obras, papel no widget e vínculo Microsoft saem junto. Recusa
+  se o login aparece em qualquer coluna `*_by` (fora os e-mails gerados só pelo login) ou se é o
+  único administrador ativo — nesses casos, desativar.
+- Mesma pessoa com outra conta Microsoft: trocar o e-mail no cadastro desfaz o vínculo com a conta
+  antiga (`users.entra_oid`); o próximo login com a conta do e-mail novo usa o mesmo usuário.
 
 ### Permissões por tela
 
