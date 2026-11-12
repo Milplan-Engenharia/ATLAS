@@ -46,6 +46,11 @@
 .PARAMETER SkipLegacy
     Não procura nem mexe na instalação do SAMI.
 
+.PARAMETER BaseUrl
+    Endereço público do ATLAS (ex.: https://atlas.milplan.com.br), gravado como ATLAS_BASE_URL.
+    Com https:// os cookies passam a ser só HTTPS.
+    Usar junto com -BindHost 127.0.0.1 e o installer\configurar_iis.ps1 (DEPLOY.md, passo 13).
+
 .PARAMETER AllowFrom
     Endereços/sub-redes liberados no firewall (ex.: 10.0.10.0/24). Sem isso, a porta fica
     liberada para qualquer origem no perfil de domínio.
@@ -62,6 +67,7 @@ param(
     [string]$ServiceName = "ATLAS",
     [string]$ServiceAccount,
     [string]$BindHost,
+    [string]$BaseUrl,
     [int]$Port,
     [int]$Threads,
     [int]$SessionIdleMinutes,
@@ -420,6 +426,7 @@ if (-not (Test-Path $EnvFile)) {
     $envValues["ATLAS_FLASK_SECRET_KEY"] = New-SecretHex
 }
 if ($PSBoundParameters.ContainsKey("BindHost")) { $envValues["ATLAS_HOST"] = $BindHost }
+if ($PSBoundParameters.ContainsKey("BaseUrl")) { $envValues["ATLAS_BASE_URL"] = $BaseUrl.TrimEnd("/") }
 if ($PSBoundParameters.ContainsKey("Port")) { $envValues["ATLAS_PORT"] = "$Port" }
 if ($PSBoundParameters.ContainsKey("Threads")) { $envValues["ATLAS_THREADS"] = "$Threads" }
 if ($PSBoundParameters.ContainsKey("SessionIdleMinutes")) { $envValues["ATLAS_SESSION_IDLE_MINUTES"] = "$SessionIdleMinutes" }

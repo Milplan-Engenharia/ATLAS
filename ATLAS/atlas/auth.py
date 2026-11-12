@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 
-from atlas import mfa
+from atlas import login_throttle, mfa
 from atlas.extensions import db, login_manager
 from atlas.models import User
 
@@ -111,13 +111,18 @@ def login():
         password = request.form.get("password", "")
         user = User.query.filter_by(username=username).first()
 
-        if not user or not user.check_password(password):
+        if login_throttle.blocked(username):
+            flash(login_throttle.wait_message(), "danger")
+        elif not user or not user.check_password(password):
+            login_throttle.register_failure(username)
             flash("Usuário ou senha inválidos.", "danger")
         elif not user.is_active:
             flash("Usuário desativado. Procure um administrador do ATLAS.", "danger")
         elif not mfa.is_enabled():
+            login_throttle.clear(username)
             return _complete_login(user, request.args.get("next"))
         else:
+            login_throttle.clear(username)
             mfa.purge_expired()
             db.session.commit()
             device = mfa.trusted_device(user)

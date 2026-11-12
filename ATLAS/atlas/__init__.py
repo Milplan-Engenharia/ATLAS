@@ -95,6 +95,14 @@ def create_app(config_class=Config):
         # expirar), "Voltar"/reabrir a aba não mostra dados sem passar pelo login.
         if request.endpoint != "static":
             response.headers["Cache-Control"] = "no-store"
+        # Cabeçalhos de segurança (ATLAS publicado na internet — DEPLOY.md, passo 13).
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if request.is_secure:
+            # Navegador passa a usar só HTTPS neste endereço por 1 ano. is_secure vem do
+            # X-Forwarded-Proto do IIS, aceito só do proxy confiável (serve.py).
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response
 
     register_cli(app)

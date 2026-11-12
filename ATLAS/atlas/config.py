@@ -48,6 +48,14 @@ class Config:
     # ATLAS_BASE_URL, usa o nome completo deste servidor e a porta do serviço.
     BASE_URL = os.environ.get("ATLAS_BASE_URL") or f"http://{socket.getfqdn().lower()}:{os.environ.get('ATLAS_PORT', '8080')}"
 
+    # Publicado em HTTPS (IIS na frente — DEPLOY.md, passo 13): cookies só trafegam por HTTPS e
+    # os links absolutos saem com https://. ATLAS_COOKIE_SECURE=0 desliga (ex.: diagnóstico
+    # direto na porta do Waitress).
+    HTTPS = BASE_URL.lower().startswith("https://")
+    SESSION_COOKIE_SECURE = os.environ.get("ATLAS_COOKIE_SECURE", "1" if HTTPS else "0").strip().lower() in ("1", "true", "sim")
+    REMEMBER_COOKIE_SECURE = SESSION_COOKIE_SECURE
+    PREFERRED_URL_SCHEME = "https" if HTTPS else "http"
+
     # Modo de teste (ATLAS_MODO_TESTE=1 no .env de uma cópia local): nenhuma atualização
     # automática (tarefas agendadas, e-mails agendados, leitura do Graph pelos widgets) e
     # nenhum bloqueio/desbloqueio de máquina no Absolute. Ver is_test_mode().

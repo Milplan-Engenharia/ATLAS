@@ -17,14 +17,12 @@ Datas em UTC, ISO 8601 com "Z".
 """
 import hashlib
 import secrets
-import threading
-import time
 from datetime import datetime, timedelta
 from functools import wraps
 
 from flask import Blueprint, g, jsonify, request, url_for
 
-from atlas import m365
+from atlas import login_throttle, m365
 from atlas.extensions import db
 from atlas.models import M365ApiToken, M365LicenseRequest, M365RequestEvent, M365Sku, User
 
@@ -32,12 +30,6 @@ bp = Blueprint("m365_api", __name__, url_prefix="/api/m365")
 
 # Token sem uso por mais que isso deixa de valer (widget pede login de novo).
 TOKEN_IDLE_DAYS = 30
-# Proteção contra tentativa de senha: N erros do mesmo login/IP numa janela bloqueiam por um tempo.
-MAX_FAILURES = 5
-FAILURE_WINDOW = 300  # s
-
-_failures: dict[str, list[float]] = {}
-_failures_lock = threading.Lock()
 
 
 def _hash(token: str) -> str:
@@ -50,19 +42,6 @@ def _iso(dt: datetime | None) -> str | None:
 
 def _error(message: str, status: int = 400, code: str | None = None):
     return jsonify({"ok": False, "erro": message, "codigo": code}), status
-
-
-def _too_many(key: str) -> bool:
-    now = time.monotonic()
-    with _failures_lock:
-        recent = [t for t in _failures.get(key, []) if now - t < FAILURE_WINDOW]
-        _failures[key] = recent
-        return len(recent) >= MAX_FAILURES
-
-
-def _register_failure(key: str) -> None:
-    with _failures_lock:
-        _failures.setdefault(key, []).append(time.monotonic())
 
 
 def _user_payload(user: User) -> dict:
@@ -107,15 +86,16 @@ def login():
     data = request.get_json(silent=True) or {}
     username = str(data.get("usuario") or "").strip()
     password = str(data.get("senha") or "")
-    key = f"{request.remote_addr}|{username.lower()}"
-    if _too_many(key):
-        return _error("Muitas tentativas com senha errada. Aguarde alguns minutos.", 429)
+    # Mesmo limite da tela de login (atlas/login_throttle.py), contagem compartilhada.
+    if login_throttle.blocked(username):
+        return _error(login_throttle.wait_message(), 429)
     user = User.query.filter(db.func.lower(User.username) == username.lower()).first() if username else None
     if user is None or not user.check_password(password):
-        _register_failure(key)
+        login_throttle.register_failure(username)
         return _error("Usuário ou senha inválidos.", 401)
     if not user.is_active:
         return _error("Usuário desativado. Procure um administrador do ATLAS.", 403)
+    login_throttle.clear(username)
     requester, provisioner = m365.roles(user)
     if not (requester or provisioner):
         return _error("Seu usuário não está habilitado no Widget de Licenças. Peça a um administrador do ATLAS "

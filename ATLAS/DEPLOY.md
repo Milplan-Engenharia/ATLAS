@@ -31,7 +31,8 @@ rede interna, acessível pelo navegador por qualquer pessoa da TI autorizada
 
 A pasta `installer\` automatiza os passos 4 a 16 abaixo. Os passos manuais continuam valendo
 como referência do que o instalador faz e para diagnóstico. Continuam **manuais**: Python
-(passo 3), conta de serviço no AD (passo 2), DNS (passo 12) e HTTPS/IIS (passo 13).
+(passo 3), conta de serviço no AD (passo 2) e DNS (passo 12). O HTTPS/IIS (passo 13) tem um
+script à parte, `installer\configurar_iis.ps1`.
 
 **Na máquina de desenvolvimento — gerar o pacote**
 
@@ -360,25 +361,52 @@ New-NetFirewallRule -DisplayName "ATLAS (8080)" -Direction Inbound -Protocol TCP
 Pedir ao responsável pelo DNS um registro `atlas.milplan.local` (A ou CNAME) para o servidor.
 A partir daí, qualquer pessoa autorizada acessa **http://atlas.milplan.local:8080**.
 
-## 13. (Recomendado) HTTPS com IIS na frente
+## 13. HTTPS com IIS na frente (obrigatório para publicar na internet)
 
-Sem HTTPS, a senha do login e o cookie de sessão trafegam em texto claro na rede interna. Para
-publicar em `https://atlas.milplan.local`:
+Sem HTTPS, a senha do login e o cookie de sessão trafegam em texto claro. O certificado fica no
+**IIS**, que recebe o HTTPS e repassa ao Waitress, que passa a escutar só em `127.0.0.1`:
 
-1. Instalar o IIS com os módulos **URL Rewrite** e **Application Request Routing (ARR)**;
-   em ARR → *Server Proxy Settings*, marcar **Enable proxy**.
-2. Obter um certificado da CA interna para `atlas.milplan.local` e criar um site no IIS com
-   binding HTTPS 443 usando esse certificado.
-3. No site, regra de URL Rewrite de *proxy reverso* para `http://127.0.0.1:8080`.
-4. Preservar o cabeçalho Host (para os redirecionamentos do ATLAS apontarem para o endereço
-   público), em PowerShell de administrador:
-
-```powershell
-& "$env:windir\system32\inetsrv\appcmd.exe" set config -section:system.webServer/proxy /preserveHostHeader:"True" /commit:apphost
+```
+Internet/rede ──443──► IIS (certificado) ──http──► Waitress 127.0.0.1:8080
 ```
 
-5. No `.env`, trocar `ATLAS_HOST=127.0.0.1` (o Waitress passa a aceitar só o IIS), reiniciar o
-   serviço, liberar 443 no firewall e remover a regra da 8080.
+**Automático** — `installer\configurar_iis.ps1` (PowerShell como administrador, depois de
+instalar IIS, [URL Rewrite 2.1](https://www.iis.net/downloads/microsoft/url-rewrite) e
+[ARR 3.0](https://www.iis.net/downloads/microsoft/application-request-routing)):
+
+```powershell
+C:\ATLAS\installer\configurar_iis.ps1 -HostName atlas.milplan.com.br -PfxPath D:\certificados\atlas.pfx
+```
+
+Ele importa o certificado (e confere se cobre o nome), liga o proxy do ARR, cria o site `ATLAS`
+(`C:\inetpub\atlas`, HTTPS 443 com SNI + HTTP 80 que redireciona), grava no `.env`
+`ATLAS_HOST=127.0.0.1` e `ATLAS_BASE_URL=https://<nome>`, troca a regra de firewall `ATLAS-HTTP`
+(8080) por `ATLAS-HTTPS` (443/80), reinicia o serviço e testa `/login`. Certificado já importado:
+`-CertThumbprint <impressão digital>` no lugar de `-PfxPath`. Certificado em `.crt` + `.key`:
+
+```bash
+openssl pkcs12 -export -in atlas.crt -inkey atlas.key -certfile cadeia.crt -out atlas.pfx
+```
+
+**O que o ATLAS faz com isso** (sem configuração extra):
+- `ATLAS_BASE_URL` com `https://` → cookies de sessão só por HTTPS (`ATLAS_COOKIE_SECURE=0` desliga,
+  para diagnóstico) e links absolutos com https;
+- `ATLAS_HOST=127.0.0.1` → o Waitress aceita `X-Forwarded-For`/`X-Forwarded-Proto` só do IIS
+  (`ATLAS_TRUSTED_PROXY`, padrão `127.0.0.1`; `0` desliga): enxerga o HTTPS (HSTS de 1 ano) e o
+  IP real de quem acessa;
+- login com senha (tela e Widget de Licenças): 5 erros do mesmo usuário/IP ou 20 do mesmo IP em
+  15 min bloqueiam novas tentativas até a janela passar (`atlas/login_throttle.py`).
+
+**Manual, fora do servidor:**
+1. DNS público: registro A `atlas.<domínio>` → IP público; no firewall de borda, NAT da 443 (e 80)
+   para o servidor. Na rede interna, o mesmo nome precisa resolver (DNS interno apontando para o IP
+   interno, ou NAT de retorno no firewall).
+2. Widget de Licenças: apontar para `https://atlas.<domínio>` (a porta 8080 deixa de responder na rede).
+3. Renovação do certificado: rodar o script de novo com o `.pfx` novo.
+
+**Antes de abrir para a internet:** ligar a verificação em duas etapas; se possível, restringir a 443 por origem
+(`-AllowFrom` no script ou no firewall de borda). Alternativa sem abrir porta nenhuma: Microsoft
+Entra Application Proxy, com pré-autenticação no Entra antes de chegar ao servidor.
 
 ## 14. Tarefa agendada dos mapas (Power BI)
 
