@@ -88,6 +88,14 @@ def create_app(config_class=Config):
     from atlas.models import Device
 
     app.add_template_global(Device.agent_status_counts, "absolute_device_counts")
+    # Login com conta Microsoft (atlas/entra_login.py): "Alterar senha" só com login por senha
+    # valendo; contador de pedidos de acesso no menu Usuários (administradores).
+    from atlas import entra_login
+    from atlas.models import User
+
+    app.add_template_global(entra_login.password_login_allowed, "password_login_allowed")
+    app.add_template_global(lambda: User.query.filter_by(access_status=User.ACCESS_PENDING).count(),
+                            "pending_access_count")
 
     @app.after_request
     def no_store(response):
@@ -166,6 +174,29 @@ def register_cli(app: Flask):
             account = cfg.account.display if cfg.account else "nenhuma"
             click.echo(f"Verificação por e-mail: {'ligada' if cfg.enabled else 'desligada'}; "
                        f"conta de envio: {account}; validade: {cfg.validity_days} dias.")
+
+    @app.cli.command("login-microsoft")
+    @click.option("--desligar", is_flag=True, help="Volta a aceitar o login por usuário e senha.")
+    def login_microsoft_command(desligar):
+        """Mostra (ou desliga) a exigência de login com conta Microsoft (atlas/entra_login.py).
+
+        Recuperação: se o login Microsoft parar (aplicativo do Entra ID, segredo vencido), ninguém
+        entra — `login-microsoft --desligar` volta a aceitar usuário e senha. Quem não tem senha
+        conhecida recebe uma com `create-user <login> --admin`."""
+        from atlas import entra_login
+
+        with app.app_context():
+            cfg = entra_login.get_config()
+            if desligar:
+                cfg.enabled = False
+                cfg.updated_at = datetime.utcnow()
+                cfg.updated_by = "linha de comando"
+                db.session.commit()
+                click.echo("Login só com conta Microsoft DESLIGADO: usuário e senha voltam a valer.")
+                return
+            app_label = "o de Conexões > SharePoint" if cfg.use_sharepoint_app else f"próprio ({cfg.client_id or 'sem client ID'})"
+            click.echo(f"Login Microsoft: {'obrigatório' if cfg.enabled else 'opcional (senha também vale)'}; "
+                       f"configurado: {'sim' if entra_login.is_configured() else 'não'}; aplicativo: {app_label}.")
 
     @app.cli.command("rename-user")
     @click.argument("old_username")

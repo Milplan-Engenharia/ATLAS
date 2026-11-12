@@ -12,12 +12,30 @@
     {{ flash_messages() }}
     <div class="card card-outline card-primary">
         <div class="card-body login-card-body">
+            {% if ms_configured %}
+            <p class="login-box-msg">Entre com a sua conta Microsoft da Milplan</p>
+            <div class="d-grid">
+                <a href="{{ url_for('auth.login_microsoft', next=request.args.get('next')) }}" class="btn btn-primary">
+                    <i class="bi bi-microsoft me-1"></i>Entrar com conta Microsoft
+                </a>
+            </div>
+            <p class="small text-secondary mt-3 mb-0">
+                No primeiro acesso, o pedido fica aguardando a aprovação de um administrador do ATLAS.
+            </p>
+            {% endif %}
+            {% if password_allowed %}
+            {% if ms_configured %}
+            <div class="d-flex align-items-center my-3 text-secondary small">
+                <hr class="flex-grow-1 my-0"><span class="px-2">ou com usuário e senha</span><hr class="flex-grow-1 my-0">
+            </div>
+            {% else %}
             <p class="login-box-msg">Entre com seu usuário do ATLAS</p>
+            {% endif %}
             <form method="post" autocomplete="off">
                 <div class="input-group mb-3">
                     <div class="form-floating">
                         <input type="text" class="form-control" id="username" name="username" placeholder="Usuário"
-                               autocomplete="off" autofocus required>
+                               autocomplete="off" {{ 'autofocus' if not ms_configured }} required>
                         <label for="username">Usuário</label>
                     </div>
                     <div class="input-group-text"><i class="bi bi-person"></i></div>
@@ -34,9 +52,10 @@
                     <i class="bi bi-capslock-fill me-1"></i>A tecla <strong>Caps Lock</strong> está ativada.
                 </div>
                 <div class="d-grid">
-                    <button type="submit" class="btn btn-primary"><i class="bi bi-box-arrow-in-right me-1"></i>Entrar</button>
+                    <button type="submit" class="btn {{ 'btn-outline-secondary' if ms_configured else 'btn-primary' }}"><i class="bi bi-box-arrow-in-right me-1"></i>Entrar</button>
                 </div>
             </form>
+            {% endif %}
         </div>
     </div>
 </main>
@@ -53,6 +72,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     ["username", "password"].forEach(function (id) {
         var input = document.getElementById(id);
+        if (!input) return;  // login só com conta Microsoft: sem formulário de senha
         input.addEventListener("keydown", check);
         input.addEventListener("keyup", check);
         input.addEventListener("mousedown", check);

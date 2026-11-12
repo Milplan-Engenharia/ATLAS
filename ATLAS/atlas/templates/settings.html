@@ -36,6 +36,7 @@
                     {{ menu_item('tab-notificacoes', 'bi-bell', 'Notificações', active=True) }}
                     {{ menu_item('tab-email', 'bi-envelope-at', 'Contas de E-mail', email_accounts|length) }}
                     {{ menu_item('tab-contatos', 'bi-person-lines-fill', 'Contatos das Filiais') }}
+                    {{ menu_item('tab-login', 'bi-person-lock', 'Login Microsoft') }}
                     <div class="settings-menu-group"><i class="bi bi-plug"></i>Conexões</div>
                     {{ menu_item('tab-absolute', 'bi-shield-lock', 'Absolute') }}
                     {{ menu_item('tab-emc', 'bi-file-earmark-text', 'EMC') }}
@@ -755,6 +756,12 @@
     <div class="tab-pane fade" id="tab-m365-widget" role="tabpanel">
         {{ pane_title('Microsoft', 'Widget de Licenças') }}
         {% with part = 'widget' %}{% include "_settings_m365.html" %}{% endwith %}
+    </div>
+
+    {# ---------------- Login com conta Microsoft (atlas/entra_login.py) ---------------- #}
+    <div class="tab-pane fade" id="tab-login" role="tabpanel">
+        {{ pane_title('Geral', 'Login Microsoft') }}
+        {% include "_settings_login.html" %}
     </div>
 
     {# ---------------- Contatos das filiais (cadastro único dos alertas) ---------------- #}

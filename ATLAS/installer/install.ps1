@@ -48,7 +48,7 @@
 
 .PARAMETER BaseUrl
     Endereço público do ATLAS (ex.: https://atlas.milplan.com.br), gravado como ATLAS_BASE_URL.
-    Com https:// os cookies passam a ser só HTTPS.
+    Com https:// os cookies passam a ser só HTTPS e o login Microsoft usa redirecionamento.
     Usar junto com -BindHost 127.0.0.1 e o installer\configurar_iis.ps1 (DEPLOY.md, passo 13).
 
 .PARAMETER AllowFrom

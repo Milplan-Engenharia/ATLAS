@@ -401,10 +401,13 @@ openssl pkcs12 -export -in atlas.crt -inkey atlas.key -certfile cadeia.crt -out 
 1. DNS público: registro A `atlas.<domínio>` → IP público; no firewall de borda, NAT da 443 (e 80)
    para o servidor. Na rede interna, o mesmo nome precisa resolver (DNS interno apontando para o IP
    interno, ou NAT de retorno no firewall).
-2. Widget de Licenças: apontar para `https://atlas.<domínio>` (a porta 8080 deixa de responder na rede).
-3. Renovação do certificado: rodar o script de novo com o `.pfx` novo.
+2. Entra ID: plataforma **Web** com `https://atlas.<domínio>/login/microsoft/retorno` (ver "Login com
+   conta Microsoft", passo 15).
+3. Widget de Licenças: apontar para `https://atlas.<domínio>` (a porta 8080 deixa de responder na rede).
+4. Renovação do certificado: rodar o script de novo com o `.pfx` novo.
 
-**Antes de abrir para a internet:** ligar a verificação em duas etapas; se possível, restringir a 443 por origem
+**Antes de abrir para a internet:** ligar **Exigir conta Microsoft** (MFA e Acesso Condicional da
+organização) e a verificação em duas etapas; se possível, restringir a 443 por origem
 (`-AllowFrom` no script ou no firewall de borda). Alternativa sem abrir porta nenhuma: Microsoft
 Entra Application Proxy, com pré-autenticação no Entra antes de chegar ao servidor.
 
@@ -448,6 +451,26 @@ sc.exe stop ATLAS
 cd C:\ATLAS
 .\venv\Scripts\python -m flask --app run.py rename-user login.antigo login.novo
 sc.exe start ATLAS
+```
+
+### Login com conta Microsoft
+
+Configurações > Geral > Login Microsoft. No registro do aplicativo no Entra ID (o de Conexões >
+SharePoint ou um próprio, recomendado — ex. "ATLAS - Login"):
+
+1. Permissão **delegada** `User.Read` do Microsoft Graph.
+2. Enquanto o ATLAS estiver em HTTP: Autenticação > **Permitir fluxos de cliente público** = Sim
+   (login por código em microsoft.com/devicelogin). Se houver Acesso Condicional bloqueando o
+   "fluxo de código de dispositivo", liberar para este aplicativo ou publicar em HTTPS.
+3. Com HTTPS (passo 13): plataforma **Web** com a URI `https://<endereço do ATLAS>/login/microsoft/retorno`
+   e `ATLAS_BASE_URL=https://<endereço do ATLAS>` no `.env` — o login passa a redirecionar para a Microsoft.
+
+Ordem segura: configurar, sair, entrar com "Entrar com conta Microsoft" e só então ligar
+**Exigir conta Microsoft**. Se o login Microsoft parar e ninguém entrar:
+
+```powershell
+cd C:\ATLAS
+.\venv\Scripts\python -m flask --app run.py login-microsoft --desligar
 ```
 
 Com a **verificação em duas etapas** ligada (Configurações > Contas de E-mail), o login pede um

@@ -1,0 +1,97 @@
+{# Aba Configurações > Login Microsoft (rotas em atlas/blueprints/settings_login.py). #}
+<p class="small text-secondary" id="login-microsoft">
+    Login com a conta Microsoft da organização. Quem entra pela primeira vez vira um pedido de acesso, aprovado por
+    um administrador na tela <a href="{{ url_for('usuarios.index') }}">Usuários</a>
+    {%- if login_pending_count %} ({{ login_pending_count }} aguardando){% endif %}. Usuários já cadastrados são
+    reconhecidos pelo e-mail do cadastro no primeiro login.
+</p>
+<form method="post" action="{{ url_for('settings.save_login_microsoft') }}" class="card card-primary card-outline">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-microsoft me-1"></i>Aplicativo do Entra ID</h3>
+        <div class="card-tools">
+            {% if login_cfg.enabled %}<span class="badge text-bg-success">Só conta Microsoft</span>
+            {% elif login_configured %}<span class="badge text-bg-info">Conta Microsoft ou senha</span>
+            {% else %}<span class="badge text-bg-secondary">Não configurado</span>{% endif %}
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="form-check">
+            <input class="form-check-input" type="radio" name="use_sharepoint_app" id="login_app_sp" value="1"
+                   {{ 'checked' if login_cfg.use_sharepoint_app }} data-login-app>
+            <label class="form-check-label" for="login_app_sp">Usar o mesmo aplicativo de Conexões &gt; SharePoint
+                {% if not login_sp_configured %}<span class="text-danger small">(ainda não configurado)</span>{% endif %}</label>
+        </div>
+        <div class="form-check mb-3">
+            <input class="form-check-input" type="radio" name="use_sharepoint_app" id="login_app_own" value="0"
+                   {{ 'checked' if not login_cfg.use_sharepoint_app }} data-login-app>
+            <label class="form-check-label" for="login_app_own">Usar outro aplicativo</label>
+        </div>
+        <div class="row g-3 mb-3 {{ 'd-none' if login_cfg.use_sharepoint_app }}" id="login_own_app">
+            <div class="col-md-6">
+                <label for="login_tenant" class="form-label">ID do locatário (tenant)</label>
+                <input type="text" class="form-control" id="login_tenant" name="tenant_id" value="{{ login_cfg.tenant_id or '' }}">
+            </div>
+            <div class="col-md-6">
+                <label for="login_client" class="form-label">ID do aplicativo (client)</label>
+                <input type="text" class="form-control" id="login_client" name="client_id" value="{{ login_cfg.client_id or '' }}">
+            </div>
+            <div class="col-md-6">
+                <label for="login_secret" class="form-label">Segredo do cliente (client secret)</label>
+                <input type="password" class="form-control" id="login_secret" name="client_secret" autocomplete="new-password"
+                       placeholder="{{ keep_placeholder if login_cfg.client_secret_encrypted else '' }}">
+            </div>
+        </div>
+
+        <div class="alert alert-light border small">
+            <div class="fw-semibold mb-1">No registro do aplicativo (portal do Entra ID):</div>
+            <ul class="mb-0 ps-3">
+                <li>Permissão <strong>delegada</strong> <code>User.Read</code> do Microsoft Graph (não precisa de consentimento do administrador).</li>
+                <li>Autenticação &gt; plataforma <strong>Web</strong>, URI de redirecionamento
+                    <code>{{ login_redirect_uri }}</code>{% if not login_https %} — só vale com HTTPS: defina
+                    <code>ATLAS_BASE_URL=https://…</code> depois de publicar o ATLAS em HTTPS (DEPLOY.md, passo 13){% endif %}.
+                    Para testes no próprio computador: <code>{{ login_dev_redirect_uri }}</code>.</li>
+                <li>Enquanto o ATLAS estiver em HTTP, o login usa <strong>código de dispositivo</strong>
+                    (microsoft.com/devicelogin): ligar <strong>Permitir fluxos de cliente público</strong> em Autenticação.</li>
+            </ul>
+            <div class="mt-2">Método em uso agora:
+                <strong>{{ 'redirecionamento para a Microsoft' if login_https else 'código de dispositivo' }}</strong>.</div>
+        </div>
+
+        <div class="mb-3" style="max-width:520px;">
+            <label for="login_notify" class="form-label">Conta que avisa os administradores de novos pedidos de acesso</label>
+            <select class="form-select" id="login_notify" name="notify_account_id">
+                <option value="">— sem aviso por e-mail —</option>
+                {% for a in email_accounts if a.active or a.id == login_cfg.notify_account_id %}
+                    <option value="{{ a.id }}" {{ 'selected' if a.id == login_cfg.notify_account_id }}>{{ a.display }}{{ ' (desativada)' if not a.active }}</option>
+                {% endfor %}
+            </select>
+            <div class="form-text">Também avisa o usuário quando o acesso dele é aprovado.</div>
+        </div>
+
+        <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" role="switch" id="login_enabled" name="enabled" value="1"
+                   {{ 'checked' if login_cfg.enabled }} {{ 'disabled' if not login_configured and not login_cfg.enabled }}>
+            <label class="form-check-label fw-semibold" for="login_enabled">Exigir conta Microsoft (desliga o login por usuário e senha)</label>
+            <div class="form-text mt-0">
+                {% if not login_self_linked %}
+                    Para ligar, saia e entre uma vez com "Entrar com conta Microsoft" — confirma que o login funciona.
+                {% else %}
+                    Recuperação, se o login Microsoft parar: <code>flask --app run.py login-microsoft --desligar</code> no servidor.
+                {% endif %}
+            </div>
+        </div>
+        {% if login_cfg.updated_at %}
+            <div class="form-text mt-2">Alterado por {{ login_cfg.updated_by or '—' }} em {{ login_cfg.updated_at|brt }}.</div>
+        {% endif %}
+    </div>
+    <div class="card-footer">
+        <button type="submit" class="btn btn-primary">Salvar</button>
+    </div>
+</form>
+<script>
+document.querySelectorAll("[data-login-app]").forEach(function (radio) {
+    radio.addEventListener("change", function () {
+        document.getElementById("login_own_app").classList.toggle("d-none", document.getElementById("login_app_sp").checked);
+    });
+});
+</script>

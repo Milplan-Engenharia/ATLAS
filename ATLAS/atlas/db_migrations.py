@@ -63,6 +63,12 @@ _COLUMNS = [
     ("return_requests", "deleted_at", "DATETIME"),
     ("return_requests", "deleted_by", "VARCHAR(80)"),
     ("return_request_items", "status_changed_at", "DATETIME"),
+    ("users", "entra_oid", "VARCHAR(64)"),
+    ("users", "access_status", "VARCHAR(10) NOT NULL DEFAULT 'aprovado'"),
+    ("users", "access_requested_at", "DATETIME"),
+    ("users", "access_decided_at", "DATETIME"),
+    ("users", "access_decided_by", "VARCHAR(80)"),
+    ("users", "last_login_at", "DATETIME"),
 ]
 
 
@@ -92,8 +98,10 @@ def run_light_migrations():
     if "users" in existing_tables:
         with db.engine.begin() as conn:
             conn.execute(db.text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email_unique ON users (email)"))
+            conn.execute(db.text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_entra_oid_unique ON users (entra_oid)"))
 
     _rename_sami_values(existing_tables)
+    _run_once("admins_login_microsoft_2026_11", _seed_microsoft_admins)
 
 
 # Valores gravados pelo sistema quando ainda se chamava SAMI (nov/2026: SAMI -> ATLAS).
@@ -113,3 +121,45 @@ def _rename_sami_values(existing_tables):
             continue
         with db.engine.begin() as conn:
             conn.execute(db.text(f"UPDATE {table} SET {column} = :new WHERE {column} = :old"), {"new": new, "old": old})
+
+
+def _run_once(name: str, fn) -> None:
+    """Ajuste de dados que roda uma única vez por banco (registro em `data_migrations`)."""
+    from atlas.models import DataMigration
+
+    if db.session.get(DataMigration, name) is not None:
+        return
+    fn()
+    db.session.add(DataMigration(name=name))
+    db.session.commit()
+
+
+# Administradores do login com conta Microsoft (nov/2026): já entram aprovados, como administradores.
+MICROSOFT_ADMINS = ("luis.kara@milplan.com.br", "maikon.bonomi@milplan.com.br")
+
+
+def _seed_microsoft_admins() -> None:
+    """Garante os administradores iniciais do login Microsoft. Usuário já existente com o e-mail
+    (ou com o login igual à parte antes do @) é aproveitado, para manter o histórico dele; senão
+    é criado. A conta Microsoft é vinculada pelo e-mail no primeiro login (atlas/entra_login.py)."""
+    import secrets
+
+    from atlas.entra_login import unique_username
+    from atlas.models import User
+
+    for email in MICROSOFT_ADMINS:
+        local = email.split("@")[0]
+        user = User.query.filter(db.func.lower(User.email) == email).first()
+        if user is None:
+            user = User.query.filter(db.func.lower(User.username) == local, User.email.is_(None)).first()
+        if user is None:
+            first, _, last = local.partition(".")
+            user = User(username=unique_username(email), first_name=first.title(), last_name=last.title())
+            user.set_password(secrets.token_urlsafe(32))  # sem senha utilizável: entra pela Microsoft
+            db.session.add(user)
+        user.email = email
+        user.is_admin = True
+        user.active = True
+        user.perfil = User.PERFIL_SEDE
+        user.access_status = User.ACCESS_APPROVED
+    db.session.commit()

@@ -5,13 +5,14 @@ usuários ativos acessam o resto do ATLAS. Não há exclusão — desativar pres
 (AuditLog.performed_by grava o login), e pelo mesmo motivo o login não é editável.
 """
 import re
+import secrets
 from datetime import datetime
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func
 
-from atlas import mfa
+from atlas import entra_login, mfa
 from atlas.auth import require_admin
 from atlas.emc_lookup import branch_names
 from atlas.extensions import db
@@ -29,21 +30,62 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 @login_required
 def index():
     users = User.query.order_by(User.active.desc(), User.first_name.asc(), User.username.asc()).all()
-    return render_template("usuarios.html", users=users, permissions=User.PERMISSIONS)
+    pending = sorted((u for u in users if u.access_status == User.ACCESS_PENDING),
+                     key=lambda u: u.access_requested_at or u.created_at)
+    return render_template("usuarios.html", users=[u for u in users if u.access_status != User.ACCESS_PENDING],
+                           pending=pending, permissions=User.PERMISSIONS, access_labels=User.ACCESS_LABELS)
+
+
+@bp.route("/<int:user_id>/aprovar", methods=["POST"])
+@login_required
+def aprovar(user_id):
+    """Aprova um pedido de acesso (login Microsoft) e abre o cadastro para definir perfil e permissões."""
+    user = db.session.get(User, user_id) or abort(404)
+    if user.is_approved:
+        return redirect(url_for("usuarios.editar", user_id=user.id))
+    user.access_status = User.ACCESS_APPROVED
+    user.active = True
+    user.access_decided_at = datetime.utcnow()
+    user.access_decided_by = current_user.username
+    db.session.commit()
+    entra_login.notify_approved(user, current_user.username)
+    flash(f"Acesso de {user.full_name or user.email} aprovado. Defina abaixo o perfil e as permissões "
+          "(sem permissões marcadas, o usuário de sede acessa as telas gerais).", "success")
+    return redirect(url_for("usuarios.editar", user_id=user.id))
+
+
+@bp.route("/<int:user_id>/recusar", methods=["POST"])
+@login_required
+def recusar(user_id):
+    user = db.session.get(User, user_id) or abort(404)
+    if user.access_status != User.ACCESS_PENDING:
+        flash("Só pedidos de acesso aguardando aprovação podem ser recusados; para tirar o acesso de um "
+              "usuário aprovado, desative-o no cadastro.", "warning")
+        return redirect(url_for("usuarios.index"))
+    user.access_status = User.ACCESS_REJECTED
+    user.active = False
+    user.access_decided_at = datetime.utcnow()
+    user.access_decided_by = current_user.username
+    db.session.commit()
+    flash(f"Pedido de acesso de {user.full_name or user.email} recusado.", "success")
+    return redirect(url_for("usuarios.index"))
 
 
 def _form_context() -> dict:
     """Opções do formulário: permissões e obras (filiais do de-para da EMC + as já gravadas)."""
-    return {"permissions": User.PERMISSIONS, "perfis": User.PERFIL_LABELS, "obra_options": branch_names()}
+    return {"permissions": User.PERMISSIONS, "perfis": User.PERFIL_LABELS, "obra_options": branch_names(),
+            "password_allowed": entra_login.password_login_allowed(), "access_labels": User.ACCESS_LABELS}
 
 
 @bp.route("/novo", methods=["GET", "POST"])
 @login_required
 def novo():
-    user = User(active=True, is_admin=False)
+    user = User(active=True, is_admin=False, access_status=User.ACCESS_APPROVED)
     if request.method == "POST":
         errors = _apply_form(user, is_new=True)
         if not errors:
+            if not user.password_hash:
+                user.set_password(secrets.token_urlsafe(32))  # sem senha utilizável: entra pela Microsoft
             db.session.add(user)
             db.session.commit()
             flash(f"Usuário '{user.username}' cadastrado.", "success")
@@ -90,7 +132,8 @@ def _apply_form(user: User, is_new: bool) -> list[str]:
     first_name = form.get("first_name", "").strip()
     last_name = form.get("last_name", "").strip()
     email = form.get("email", "").strip().lower()
-    active = form.get("active") == "on"
+    # Pedido de acesso (pendente/recusado): ativa só pelo "Aprovar", não pelo formulário.
+    active = form.get("active") == "on" if user.is_approved else bool(user.active)
     is_admin = form.get("is_admin") == "on"
     password = form.get("password", "")
     confirm = form.get("confirm_password", "")
@@ -120,7 +163,7 @@ def _apply_form(user: User, is_new: bool) -> list[str]:
             errors.append("Login inválido: use de 3 a 80 caracteres entre letras, números, ponto, hífen e sublinhado.")
         elif User.query.filter(func.lower(User.username) == username.lower()).first():
             errors.append("Já existe um usuário com este login.")
-        if not password:
+        if not password and entra_login.password_login_allowed():
             errors.append("Informe a senha.")
 
     # Na edição, senha em branco = mantém a atual.
@@ -198,6 +241,13 @@ class _FormEcho:
         self.created_at = user.created_at
         self.updated_at = user.updated_at
         self.updated_by = user.updated_by
+        self.access_status = user.access_status
+        self.is_approved = user.is_approved
+        self.entra_oid = user.entra_oid
+        self.last_login_at = user.last_login_at
+        self.access_requested_at = user.access_requested_at
+        self.access_decided_at = user.access_decided_at
+        self.access_decided_by = user.access_decided_by
 
     def granted(self, permission: str) -> bool:
         return permission in self.permissions

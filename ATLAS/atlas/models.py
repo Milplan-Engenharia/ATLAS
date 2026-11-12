@@ -32,11 +32,30 @@ class User(UserMixin, db.Model):
     # bloqueio/desbloqueio e só com as máquinas das obras marcadas no cadastro (UserObra;
     # regras em atlas/obras.py). Administrador sempre acessa tudo, qualquer que seja o perfil.
     perfil = db.Column(db.String(10), nullable=False, default="sede")
+    # Login com conta Microsoft (atlas/entra_login.py): id do objeto do usuário no Entra ID,
+    # gravado no primeiro login. Antes disso, a conta é vinculada pelo e-mail do cadastro.
+    entra_oid = db.Column(db.String(64), nullable=True, unique=True)
+    # Quem entra pela primeira vez com a conta Microsoft fica "pendente" (sem acesso) até um
+    # administrador aprovar na tela Usuários; usuários cadastrados antes disso já são "aprovado".
+    access_status = db.Column(db.String(10), nullable=False, default="aprovado")
+    access_requested_at = db.Column(db.DateTime, nullable=True)
+    access_decided_at = db.Column(db.DateTime, nullable=True)
+    access_decided_by = db.Column(db.String(80), nullable=True)
+    last_login_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
 
     obras = db.relationship("UserObra", cascade="all, delete-orphan", order_by="UserObra.filial")
+
+    ACCESS_PENDING = "pendente"
+    ACCESS_APPROVED = "aprovado"
+    ACCESS_REJECTED = "recusado"
+    ACCESS_LABELS = {ACCESS_PENDING: "Aguardando aprovação", ACCESS_APPROVED: "Aprovado", ACCESS_REJECTED: "Recusado"}
+
+    @property
+    def is_approved(self) -> bool:
+        return self.access_status == self.ACCESS_APPROVED
 
     PERFIL_SEDE = "sede"
     PERFIL_OBRA = "obra"
@@ -1202,6 +1221,7 @@ class EmailLog(db.Model):
     KIND_COLABORADORES = "colaboradores"
     KIND_LICENCAS = "licencas"
     KIND_VERIFICACAO = "verificacao"
+    KIND_ACESSO = "acesso"
     KIND_LABELS = {
         KIND_INCONFORMIDADES: "Inconformidades",
         KIND_APROVACAO_NOVA: "Nova aprovação pendente",
@@ -1210,6 +1230,7 @@ class EmailLog(db.Model):
         KIND_COLABORADORES: "Novos colaboradores",
         KIND_LICENCAS: "Licenças vencendo",
         KIND_VERIFICACAO: "Código de verificação (login)",
+        KIND_ACESSO: "Pedido de acesso",
     }
 
     id = db.Column(db.Integer, primary_key=True)
@@ -2017,3 +2038,34 @@ class MfaTrustedDevice(db.Model):
     last_used_at = db.Column(db.DateTime, nullable=True)
     ip = db.Column(db.String(45), nullable=True)
     user_agent = db.Column(db.String(255), nullable=True)
+
+
+class MicrosoftLoginConfig(db.Model):
+    """Login com conta Microsoft da organização (Configurações > Login Microsoft). Linha única (id=1).
+
+    Usa o aplicativo de Configurações > SharePoint ou um próprio. `enabled` = login só com conta
+    Microsoft: o formulário de usuário e senha deixa de valer (regras em atlas/entra_login.py)."""
+
+    __tablename__ = "microsoft_login_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    use_sharepoint_app = db.Column(db.Boolean, nullable=False, default=True)
+    tenant_id = db.Column(db.String(64), nullable=True)
+    client_id = db.Column(db.String(64), nullable=True)
+    client_secret_encrypted = db.Column(db.Text, nullable=True)
+    # Conta que avisa os administradores de pedidos de acesso novos (e o usuário da aprovação).
+    notify_account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    notify_account = db.relationship("EmailAccount")
+
+
+class DataMigration(db.Model):
+    """Ajustes de dados que rodam uma única vez (atlas/db_migrations.py::_run_once)."""
+
+    __tablename__ = "data_migrations"
+
+    name = db.Column(db.String(80), primary_key=True)
+    applied_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)

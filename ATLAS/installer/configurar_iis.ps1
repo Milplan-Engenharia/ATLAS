@@ -276,5 +276,6 @@ try {
 
 Write-Host "`nPróximos passos:" -ForegroundColor Green
 Write-Host "   - DNS público: registro A $HostName -> IP público; no firewall de borda, NAT 443 (e 80) para este servidor."
-Write-Host "   - Antes de abrir para a internet: ligar a verificação em duas etapas (DEPLOY.md, passo 13)."
+Write-Host "   - Login Microsoft: no aplicativo do Entra ID, plataforma Web com https://$HostName/login/microsoft/retorno"
+Write-Host "   - Antes de abrir para a internet: ligar 'Exigir conta Microsoft' e a verificação em duas etapas (DEPLOY.md, passo 13)."
 Write-Host "   - Widget de Licenças: apontar para https://$HostName"

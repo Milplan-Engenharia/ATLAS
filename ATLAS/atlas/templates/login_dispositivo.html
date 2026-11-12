@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_ui.html" import flash_messages %}
+{% block title %}Entrar com conta Microsoft{% endblock %}
+{% block anonymous %}
+<main class="login-box">
+    <div class="text-center mb-2 header-logo">
+        <img src="{{ url_for('static', filename='adminlte/img/milplan-logo.png') }}" alt="Milplan Engenharia" class="logo-light" style="height:64px">
+        <img src="{{ url_for('static', filename='adminlte/img/milplan-logo-dark.png') }}" alt="Milplan Engenharia" class="logo-dark" style="height:64px">
+    </div>
+    <h1 class="login-logo mb-1"><b>ATLAS</b></h1>
+    <p class="text-center text-secondary small mb-3">Auditoria de TI, Licenças, Ativos e Segurança</p>
+    {{ flash_messages() }}
+    <div class="card card-outline card-primary">
+        <div class="card-body login-card-body">
+            <p class="login-box-msg mb-2"><i class="bi bi-microsoft me-1"></i>Entrar com conta Microsoft</p>
+            <ol class="small ps-3 mb-3">
+                <li>Abra <a href="{{ device.verification_uri }}" target="_blank" rel="noopener">{{ device.verification_uri.split('//')[-1] }}</a>
+                    (abre em outra aba).</li>
+                <li>Digite o código abaixo e entre com a sua conta da Milplan.</li>
+                <li>Volte para esta tela: o ATLAS entra sozinho assim que a Microsoft confirmar.</li>
+            </ol>
+            <div class="d-flex align-items-center justify-content-center gap-2 mb-3">
+                <code class="fs-3 fw-bold text-body" id="user-code" style="letter-spacing:0.15em;">{{ device.user_code }}</code>
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="copy-code" title="Copiar código"><i class="bi bi-clipboard"></i></button>
+            </div>
+            <div class="d-grid mb-3">
+                <a href="{{ device.verification_uri }}" target="_blank" rel="noopener" class="btn btn-primary">
+                    <i class="bi bi-box-arrow-up-right me-1"></i>Abrir a página da Microsoft
+                </a>
+            </div>
+            <p class="small text-secondary text-center mb-2" id="device-status" role="status" aria-live="polite">
+                <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Aguardando a confirmação na Microsoft…
+            </p>
+            <div class="text-center"><a href="{{ url_for('auth.login') }}" class="small">Cancelar</a></div>
+        </div>
+    </div>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Consulta o andamento até a Microsoft confirmar (atlas/entra_login.py::poll_device).
+document.addEventListener("DOMContentLoaded", function () {
+    var interval = Math.max({{ device.interval }}, 3) * 1000;
+    var deadline = Date.now() + {{ device.expires_in }} * 1000;
+    var status = document.getElementById("device-status");
+    document.getElementById("copy-code").addEventListener("click", function () {
+        try { navigator.clipboard.writeText(document.getElementById("user-code").textContent.trim()); } catch (e) {}
+    });
+    function poll() {
+        if (Date.now() > deadline) {
+            status.textContent = "O código expirou. Volte ao login e tente de novo.";
+            return;
+        }
+        fetch("{{ url_for('auth.login_microsoft_device_status') }}", {credentials: "same-origin", cache: "no-store"})
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (data.redirect) { window.location.href = data.redirect; return; }
+                setTimeout(poll, interval);
+            })
+            .catch(function () { setTimeout(poll, interval); });
+    }
+    setTimeout(poll, interval);
+});
+</script>
+{% endblock %}

@@ -123,6 +123,7 @@ def index():
         mapas=_mapas_info(),
         **notificacoes_context(),
         **m365_settings_context(),
+        **login_settings_context(),
     )
 
 
@@ -869,3 +870,6 @@ def delete_branch_mapping(mapping_id):
 # Configurações > Microsoft (licenças do Microsoft 365 e Widget de Licenças): rotas no mesmo
 # blueprint (só administradores), em arquivo próprio.
 from atlas.blueprints.settings_m365 import settings_context as m365_settings_context  # noqa: E402
+
+# Configurações > Login Microsoft (aplicativo do login e a chave "só conta Microsoft").
+from atlas.blueprints.settings_login import settings_context as login_settings_context  # noqa: E402

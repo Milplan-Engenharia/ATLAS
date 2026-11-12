@@ -2,10 +2,10 @@ import time
 from datetime import datetime
 from urllib.parse import urlparse
 
-from flask import Blueprint, current_app, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 
-from atlas import login_throttle, mfa
+from atlas import entra_login, login_throttle, mfa
 from atlas.extensions import db, login_manager
 from atlas.models import User
 
@@ -79,12 +79,24 @@ def _safe_next(next_url: str | None) -> str:
     return next_url
 
 
-def _complete_login(user: User, next_url: str | None):
+def _establish_session(user: User) -> None:
     session.clear()
     login_user(user, remember=False)
     session.permanent = True
     session["boot_id"] = current_app.config["BOOT_ID"]
+
+
+def _complete_login(user: User, next_url: str | None):
+    _establish_session(user)
     return redirect(_safe_next(next_url))
+
+
+def _login_page():
+    return render_template(
+        "login.html",
+        ms_configured=entra_login.is_configured(),
+        password_allowed=entra_login.password_login_allowed(),
+    )
 
 
 # Etapa do código (atlas/mfa.py): quem acertou a senha fica "pendente" na sessão por até
@@ -111,7 +123,9 @@ def login():
         password = request.form.get("password", "")
         user = User.query.filter_by(username=username).first()
 
-        if login_throttle.blocked(username):
+        if not entra_login.password_login_allowed():
+            flash("O ATLAS só aceita login com a conta Microsoft da organização.", "warning")
+        elif login_throttle.blocked(username):
             flash(login_throttle.wait_message(), "danger")
         elif not user or not user.check_password(password):
             login_throttle.register_failure(username)
@@ -134,14 +148,70 @@ def login():
                 mfa.send_code(user)
             except mfa.MfaError as exc:
                 flash(str(exc), "danger")
-                return render_template("login.html")
+                return _login_page()
             session.clear()
             session["mfa_user_id"] = user.id
             session["mfa_started"] = time.time()
             session["mfa_next"] = request.args.get("next")
             return redirect(url_for("auth.verify"))
 
-    return render_template("login.html")
+    return _login_page()
+
+
+# --- Login com conta Microsoft (atlas/entra_login.py) -------------------------------------
+
+
+@bp.route("/login/microsoft")
+def login_microsoft():
+    if current_user.is_authenticated:
+        return redirect(url_for("dashboard.index"))
+    next_url = request.args.get("next")
+    try:
+        if entra_login.login_method() == entra_login.METHOD_REDIRECT:
+            url = entra_login.start_redirect(session)
+            session["ms_next"] = next_url
+            return redirect(url)
+        device = entra_login.start_device(session)
+    except entra_login.EntraLoginError as exc:
+        flash(f"Não foi possível iniciar o login com a conta Microsoft: {exc}.", "danger")
+        return redirect(url_for("auth.login"))
+    session["ms_next"] = next_url
+    return render_template("login_dispositivo.html", device=device)
+
+
+@bp.route(entra_login.CALLBACK_PATH)
+def login_microsoft_callback():
+    try:
+        profile = entra_login.finish_redirect(session, request.args)
+    except entra_login.EntraLoginError as exc:
+        flash(f"Não foi possível entrar com a conta Microsoft: {exc}.", "danger")
+        return redirect(url_for("auth.login"))
+    outcome = entra_login.resolve_user(profile)
+    if outcome.user is None:
+        session.clear()
+        flash(outcome.message, outcome.category)
+        return redirect(url_for("auth.login"))
+    return _complete_login(outcome.user, session.get("ms_next"))
+
+
+@bp.route("/login/microsoft/dispositivo/status")
+def login_microsoft_device_status():
+    """Consultado pela tela do código: {"pending": true} até a Microsoft confirmar."""
+    try:
+        profile = entra_login.poll_device(session)
+    except entra_login.EntraLoginError as exc:
+        flash(f"Não foi possível entrar com a conta Microsoft: {exc}.", "danger")
+        return jsonify({"redirect": url_for("auth.login")})
+    if profile is None:
+        return jsonify({"pending": True})
+    outcome = entra_login.resolve_user(profile)
+    if outcome.user is None:
+        session.clear()
+        flash(outcome.message, outcome.category)
+        return jsonify({"redirect": url_for("auth.login")})
+    next_url = session.get("ms_next")
+    _establish_session(outcome.user)
+    return jsonify({"redirect": _safe_next(next_url)})
 
 
 @bp.route("/login/verificacao", methods=["GET", "POST"])
@@ -202,6 +272,9 @@ def logout():
 @bp.route("/senha", methods=["GET", "POST"])
 @login_required
 def change_password():
+    if not entra_login.password_login_allowed():
+        flash("O login é feito com a conta Microsoft; a senha é alterada na própria Microsoft.", "info")
+        return redirect(url_for("dashboard.index"))
     if request.method == "POST":
         current_password = request.form.get("current_password", "")
         new_password = request.form.get("new_password", "")

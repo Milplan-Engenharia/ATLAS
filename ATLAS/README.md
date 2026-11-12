@@ -882,6 +882,32 @@ Login é exigido sempre que o ATLAS é reaberto — antes, navegadores que resta
   (voltar/reabrir a aba depois de sair não mostra dados); formulário de login com
   `autocomplete="off"` e `next` aceitando só caminho relativo do próprio ATLAS.
 
+### Login com conta Microsoft e pedidos de acesso
+
+`atlas/entra_login.py`, configurado em Configurações > Geral > Login Microsoft (`MicrosoftLoginConfig`;
+aplicativo de Conexões > SharePoint ou um próprio):
+
+- Botão "Entrar com conta Microsoft" no login. Dois fluxos, escolhidos sozinhos pelo endereço:
+  **redirecionamento** (authorization code + PKCE, retorno em `/login/microsoft/retorno`) quando
+  `ATLAS_BASE_URL` é `https://` ou o ATLAS é aberto em localhost — o Entra ID só aceita retorno
+  HTTPS —; senão **código de dispositivo** (microsoft.com/devicelogin), com a tela consultando o
+  andamento a cada poucos segundos.
+- Perfil lido em `GET /me` (permissão delegada `User.Read`); só membros do tenant (convidados
+  recusados). O `id_token` vem direto do endpoint de token: confere `aud`, `iss` do tenant, `exp`
+  e `nonce`, sem validar a assinatura (OpenID Connect Core 3.1.3.7).
+- Vínculo: `users.entra_oid`; sem vínculo, pelo e-mail do cadastro (UPN ou mail), mantendo login e
+  histórico. Sem cadastro: o usuário é criado como **pedido de acesso** (`access_status` =
+  `pendente`, inativo, sem senha utilizável), os administradores recebem e-mail (conta de aviso
+  da configuração) e o menu Usuários mostra o contador. Em Usuários: **Aprovar** (abre o cadastro
+  para perfil e permissões; avisa o usuário por e-mail) ou **Recusar**.
+- Chave "Exigir conta Microsoft": desliga o login por usuário e senha (e "Alterar senha"). Só liga
+  quem já entrou uma vez pela Microsoft. Recuperação:
+  `venv\Scripts\python -m flask --app run.py login-microsoft --desligar`.
+- Administradores iniciais (ajuste único `admins_login_microsoft_2026_11` em
+  `atlas/db_migrations.py`): luis.kara@milplan.com.br e maikon.bonomi@milplan.com.br.
+- O Widget de Licenças (`POST /api/m365/login`) continua com usuário e senha: quem foi criado
+  pelo login Microsoft não tem senha e ainda não entra no widget.
+
 ### Verificação em duas etapas (código por e-mail)
 
 `atlas/mfa.py`, ligada em Configurações > Contas de E-mail > "Verificação em duas etapas"

@@ -37,6 +37,7 @@
                     <div class="form-text">O login não pode ser alterado (é a referência no log de auditoria).</div>
                 {% endif %}
             </div>
+            {% if password_allowed %}
             <div class="col-md-6">
                 <label for="password" class="form-label">{{ 'Senha' if is_new else 'Nova senha' }}</label>
                 <input type="password" class="form-control" id="password" name="password" minlength="8" autocomplete="new-password"
@@ -48,11 +49,34 @@
                 <input type="password" class="form-control" id="confirm_password" name="confirm_password" minlength="8"
                        autocomplete="new-password" {{ 'required' if is_new }}>
             </div>
+            {% endif %}
         </div>
 
         <hr>
 
-        <div class="form-check form-switch mb-2">
+        {% if not is_new %}
+        <div class="small text-secondary mb-3">
+            <i class="bi bi-microsoft me-1"></i>
+            {% if user.entra_oid %}Conta Microsoft vinculada{% if user.last_login_at %}; último login em {{ user.last_login_at|brt }}{% endif %}.
+            {% else %}Conta Microsoft ainda não vinculada: vincula no primeiro login, pelo e-mail acima.{% endif %}
+        </div>
+        {% endif %}
+        {% if not is_new and not user.is_approved %}
+        <div class="alert {{ 'alert-warning' if user.access_status == 'pendente' else 'alert-secondary' }} d-flex flex-wrap align-items-center gap-2">
+            <div class="flex-grow-1">
+                <strong>{{ access_labels[user.access_status] }}</strong>
+                {% if user.access_status == 'pendente' %}— pedido feito em {{ (user.access_requested_at or user.created_at)|brt }}.
+                {% else %}— por {{ user.access_decided_by or '—' }} em {{ user.access_decided_at|brt }}.{% endif %}
+                O usuário só entra depois de aprovado.
+            </div>
+            <button type="submit" form="form-aprovar" class="btn btn-success btn-sm"><i class="bi bi-check-lg me-1"></i>Aprovar</button>
+            {% if user.access_status == 'pendente' %}
+            <button type="submit" form="form-recusar" class="btn btn-outline-danger btn-sm"
+                    onclick="return confirm('Recusar este pedido de acesso?');"><i class="bi bi-x-lg me-1"></i>Recusar</button>
+            {% endif %}
+        </div>
+        {% endif %}
+        <div class="form-check form-switch mb-2 {{ 'd-none' if not is_new and not user.is_approved }}">
             <input class="form-check-input" type="checkbox" role="switch" id="active" name="active"
                    {{ 'checked' if user.active }} {{ 'disabled' if self_edit }}>
             <label class="form-check-label" for="active">Usuário ativo</label>
@@ -128,8 +152,12 @@
         <a href="{{ url_for('usuarios.index') }}" class="btn btn-outline-secondary">Cancelar</a>
     </div>
 </form>
+{% if not is_new and not user.is_approved %}
+<form method="post" id="form-aprovar" action="{{ url_for('usuarios.aprovar', user_id=user.id) }}"></form>
+<form method="post" id="form-recusar" action="{{ url_for('usuarios.recusar', user_id=user.id) }}"></form>
+{% endif %}
 
-{% if not is_new %}
+{% if not is_new and password_allowed %}
 <div class="card card-outline card-secondary mt-3" style="max-width:820px;">
     <div class="card-header">
         <h3 class="card-title fw-semibold"><i class="bi bi-shield-lock me-1"></i>Verificação por e-mail no login</h3>

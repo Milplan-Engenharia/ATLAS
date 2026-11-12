@@ -1,11 +1,47 @@
 {% extends "base.html" %}
 {% from "_ui.html" import empty_state %}
 {% block title %}Usuários{% endblock %}
-{% block page_subtitle %}<p class="text-secondary mb-0 small">Pessoas com acesso ao ATLAS. Usuários desativados não conseguem entrar.</p>{% endblock %}
+{% block page_subtitle %}<p class="text-secondary mb-0 small">Pessoas com acesso ao ATLAS. O login é com a conta Microsoft da organização: o primeiro acesso de quem não está cadastrado vira um pedido, aprovado aqui. Usuários desativados não conseguem entrar.</p>{% endblock %}
 {% block page_actions %}
 <a href="{{ url_for('usuarios.novo') }}" class="btn btn-primary btn-sm"><i class="bi bi-person-plus me-1"></i>Novo usuário</a>
 {% endblock %}
 {% block content %}
+{% if pending %}
+<div class="card card-warning card-outline mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-hourglass-split me-1"></i>Pedidos de acesso aguardando aprovação</h3>
+        <div class="card-tools"><span class="badge text-bg-warning">{{ pending|length }}</span></div>
+    </div>
+    <div class="card-body p-0">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr><th class="ps-3">Nome</th><th>Conta Microsoft</th><th>Pedido em</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for u in pending %}
+                <tr>
+                    <td class="ps-3"><i class="bi bi-person-circle text-secondary me-1"></i>{{ u.full_name or '—' }}</td>
+                    <td>{{ u.email }}</td>
+                    <td class="small">{{ (u.access_requested_at or u.created_at)|brt }}</td>
+                    <td class="text-end pe-3 text-nowrap">
+                        <form method="post" action="{{ url_for('usuarios.aprovar', user_id=u.id) }}" class="d-inline">
+                            <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-check-lg me-1"></i>Aprovar</button>
+                        </form>
+                        <form method="post" action="{{ url_for('usuarios.recusar', user_id=u.id) }}" class="d-inline"
+                              onsubmit="return confirm('Recusar o pedido de acesso de {{ (u.full_name or u.email)|e }}?');">
+                            <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-x-lg me-1"></i>Recusar</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="card-footer small text-secondary">
+        Ao aprovar, o cadastro abre para definir o perfil e as permissões.
+    </div>
+</div>
+{% endif %}
 {% if users %}
 <div class="card">
     <div class="card-body p-0">
@@ -28,7 +64,10 @@
                         {% if u.id == current_user.id %}<span class="badge text-bg-info ms-1">você</span>{% endif %}
                     </td>
                     <td><code class="text-body">{{ u.username }}</code></td>
-                    <td>{{ u.email or '—' }}</td>
+                    <td>
+                        {{ u.email or '—' }}
+                        {% if u.entra_oid %}<i class="bi bi-microsoft text-secondary ms-1" title="Conta Microsoft vinculada{% if u.last_login_at %}; último login em {{ u.last_login_at|brt }}{% endif %}"></i>{% endif %}
+                    </td>
                     <td>
                         {% if u.is_admin %}<span class="badge text-bg-primary">Administrador</span>
                         {% elif u.is_obra %}<span class="badge text-bg-warning">Obra</span>
@@ -39,7 +78,8 @@
                         {% endfor %}
                     </td>
                     <td>
-                        {% if u.active %}<span class="badge text-bg-success">Ativo</span>
+                        {% if u.access_status == 'recusado' %}<span class="badge text-bg-secondary">Recusado</span>
+                        {% elif u.active %}<span class="badge text-bg-success">Ativo</span>
                         {% else %}<span class="badge text-bg-danger">Inativo</span>{% endif %}
                     </td>
                     <td class="text-end pe-3">
