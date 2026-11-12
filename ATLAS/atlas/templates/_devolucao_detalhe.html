@@ -48,9 +48,12 @@
             </thead>
             <tbody>
                 {% for i in req.items %}
-                <tr class="{{ 'table-primary' if item and i.id == item.id }}">
+                {% set is_selected = item and i.id == item.id %}
+                <tr class="{{ 'table-primary' if is_selected }}">
                     <td class="fw-semibold"><a href="#" data-devolucao="{{ url_for('devolucao.detalhe', request_id=req.id, item=i.id) }}">{{ i.patrimonio }}</a></td>
-                    <td><code class="text-body">{{ i.numero_serie or '—' }}</code></td>
+                    {# Linha selecionada: fundo azul claro também no tema escuro, então o número de série herda
+                       a cor escura da linha (text-body o deixaria branco, sumindo no fundo). #}
+                    <td><code class="{{ 'text-reset' if is_selected else 'text-body' }}">{{ i.numero_serie or '—' }}</code></td>
                     <td>{{ i.device_name or '—' }}</td>
                     <td class="small">{{ i.modelo or '—' }}</td>
                     <td class="small">{{ i.observacao or '—' }}</td>
