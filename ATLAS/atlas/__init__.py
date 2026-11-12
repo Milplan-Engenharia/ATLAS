@@ -260,6 +260,36 @@ def register_cli(app: Flask):
                 raise
             click.echo(f"Login renomeado para '{new_username}'. A senha continua a mesma.")
 
+    @app.cli.command("delete-user")
+    @click.argument("username")
+    @click.option("--yes", is_flag=True, help="Não pede confirmação.")
+    def delete_user(username, yes):
+        """Exclui um usuário que nunca usou o ATLAS e não tem registros (atlas/usuarios_exclusao.py).
+
+        Recusa se o login aparece em qualquer histórico, se o usuário já entrou no ATLAS ou se é o
+        único administrador ativo — para esses, desativar o usuário na tela Usuários."""
+        from atlas import usuarios_exclusao
+        from atlas.models import User
+
+        with app.app_context():
+            user = User.query.filter(db.func.lower(User.username) == username.lower()).first()
+            if user is None:
+                raise click.ClickException(f"Usuário '{username}' não encontrado.")
+            result = usuarios_exclusao.check(user)
+            label = f"'{user.username}' ({user.full_name or 'sem nome'}, {user.email or 'sem e-mail'}, {user.access_status})"
+            if not result.allowed:
+                click.echo(f"{label} NÃO pode ser excluído:")
+                for reason in result.blockers:
+                    click.echo(f"  - {reason}")
+                raise click.ClickException("Para tirar o acesso, desative o usuário na tela Usuários.")
+            click.echo(f"{label} não tem uso nem registros no ATLAS.")
+            if result.removed_with_user:
+                click.echo("Configuração apagada junto: " + "; ".join(result.removed_with_user) + ".")
+            if not yes:
+                click.confirm("Excluir definitivamente?", abort=True)
+            usuarios_exclusao.delete(user)
+            click.echo(f"Usuário '{user.username}' excluído.")
+
     @app.cli.command("m365-importar-historico")
     @click.argument("arquivo", required=False, type=click.Path(exists=True, dir_okay=False))
     def m365_import_history(arquivo):

@@ -453,6 +453,16 @@ cd C:\ATLAS
 sc.exe start ATLAS
 ```
 
+Para **excluir** um usuário que nunca usou o ATLAS (sem histórico nenhum), com o serviço rodando:
+
+```powershell
+cd C:\ATLAS
+.\venv\Scripts\python -m flask --app run.py delete-user login.do.usuario
+```
+
+O comando lista o que encontrou e pede confirmação; se houver qualquer registro, ele recusa e o
+caminho é desativar o usuário na tela Usuários.
+
 ### Login com conta Microsoft
 
 Configurações > Geral > Login Microsoft. No registro do aplicativo no Entra ID (o de Conexões >
