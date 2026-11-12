@@ -342,12 +342,21 @@ class SharePointConfig(db.Model):
 
 
 class UnlockRequest(db.Model):
-    """Solicitação de desbloqueio enviada pelo formulário das filiais (um item da lista
-    do SharePoint). O ATLAS confere patrimônio x número de série, desbloqueia e deixa a
-    solicitação "Aguardando aprovação" até um analista validar o termo anexado.
+    """Solicitação de desbloqueio enviada pelas filiais. O ATLAS confere patrimônio x número
+    de série, desbloqueia e deixa a solicitação "Aguardando aprovação" até um analista validar
+    o termo anexado.
 
-    O termo de responsabilidade não é guardado: só o link para o item no SharePoint.
+    Duas origens (`origem`):
+    - "sharepoint": item da lista do SharePoint (formulário antigo). O termo não é guardado,
+      só o link para o item no SharePoint.
+    - "atlas": formulário do próprio ATLAS (Dispositivos > Solicitar Desbloqueio, atlas/
+      blueprints/desbloqueio.py). O termo fica em instance/termos_desbloqueio (`termo_file`),
+      que entra no backup (scripts/backup.ps1).
     """
+
+    ORIGEM_SHAREPOINT = "sharepoint"
+    ORIGEM_ATLAS = "atlas"
+    ORIGEM_LABELS = {ORIGEM_SHAREPOINT: "SharePoint", ORIGEM_ATLAS: "ATLAS"}
 
     __tablename__ = "unlock_requests"
 
@@ -385,10 +394,30 @@ class UnlockRequest(db.Model):
     decided_by = db.Column(db.String(80), nullable=True)
     # E-mail "nova aprovação pendente" já enviado (atlas/notifications.py) — evita repetir.
     notified_at = db.Column(db.DateTime, nullable=True)
+    origem = db.Column(db.String(20), nullable=False, default=ORIGEM_SHAREPOINT, index=True)
+    matricula = db.Column(db.String(20), nullable=True)  # do colaborador que recebe a máquina
+    colaborador_nome = db.Column(db.String(200), nullable=True)
+    filial = db.Column(db.String(120), nullable=True, index=True)  # obra da máquina pela EMC (ex.: "M.450")
+    # Termo anexado no formulário do ATLAS: nome do arquivo em instance/termos_desbloqueio.
+    termo_file = db.Column(db.String(255), nullable=True)
+    termo_original_name = db.Column(db.String(255), nullable=True)
+    termo_content_type = db.Column(db.String(100), nullable=True)
+    submitted_by_user_id = db.Column(db.Integer, nullable=True, index=True)  # usuário do ATLAS que enviou
+    # Requisição de bloqueio (freeze) do Absolute que travou a máquina: é dela que vêm a
+    # situação do desbloqueio e o código de desbloqueio (atlas/unlock_requests.py).
+    freeze_request_uid = db.Column(db.String(64), nullable=True)
 
     @property
     def status_label(self) -> str:
         return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def origem_label(self) -> str:
+        return self.ORIGEM_LABELS.get(self.origem, self.origem or "")
+
+    @property
+    def is_atlas(self) -> bool:
+        return self.origem == self.ORIGEM_ATLAS
 
     @property
     def termo_links(self) -> list[str]:
@@ -419,12 +448,14 @@ class UnlockRequestLog(db.Model):
     EVENT_ERROR = "erro"
     EVENT_APPROVED = "aprovada"
     EVENT_REBLOCKED = "rebloqueada"
+    EVENT_CODE_VIEWED = "codigo_visto"
     EVENT_LABELS = {
         EVENT_UNLOCKED: "Desbloqueada pelo formulário",
         EVENT_REJECTED: "Recusada (dados não conferem)",
         EVENT_ERROR: "Falha ao desbloquear",
         EVENT_APPROVED: "Termo aprovado",
         EVENT_REBLOCKED: "Rebloqueada (termo inválido)",
+        EVENT_CODE_VIEWED: "Código de desbloqueio visualizado",
     }
 
     id = db.Column(db.Integer, primary_key=True)

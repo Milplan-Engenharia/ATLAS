@@ -16,6 +16,7 @@ a filial do Protheus, para mudar a regra da obra não fazer ninguém parecer nov
 contato ou envio que falhou fica pendente e sai na próxima leitura. Do cadastro só são guardados os campos do e-mail: o CPF
 (RA_CIC) e o e-mail do colaborador, que a view também traz, não são lidos.
 """
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -132,6 +133,84 @@ def read_view() -> list[Employee]:
         finally:
             conn.close()
     return employees_from_rows(rows)
+
+
+LOOKUP_LIMIT = 20
+
+
+def _matricula_variants(matricula: str) -> list[str]:
+    """"123" também procura "000123" (MAT do Protheus tem 6 posições com zeros à esquerda)."""
+    mat = re.sub(r"\s", "", matricula or "")[:20]
+    variants = [mat]
+    if mat.isdigit() and len(mat) < 6:
+        variants.append(mat.zfill(6))
+    return [v for v in dict.fromkeys(variants) if v]
+
+
+def find_by_matricula(matricula: str) -> list[dict]:
+    """Colaboradores com a matrícula informada na view de colaboradores (VIEW_BI_TI_SRA) —
+    preenchimento do nome no formulário de desbloqueio. Uma matrícula pode existir em mais de
+    uma filial; os ativos vêm primeiro. Itens: {"nome", "filial", "demitido"}.
+
+    Filtra no SQL Server (consulta da funcionalidade como subconsulta); se a consulta
+    personalizada não puder ser subconsulta (ex.: tem ORDER BY), lê tudo e filtra aqui."""
+    from atlas import protheus  # pymssql só é carregado quando o Protheus é usado
+
+    variants = _matricula_variants(matricula)
+    if not variants:
+        return []
+    view = protheus.get_views().get(FEATURE)
+    if view is None or not (view.view_name or view.custom_sql):
+        raise ColaboradoresError("view de colaboradores não configurada (Configurações > Conexões > Protheus)")
+    try:
+        base = protheus.build_query(view.view_name or "", view.custom_sql)
+        conn = protheus.connect()
+    except protheus.ProtheusError as exc:
+        raise ColaboradoresError(f"Protheus: {exc}") from exc
+    placeholders = ", ".join(["%s"] * len(variants))
+    try:
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                f"SELECT TOP {LOOKUP_LIMIT} * FROM ({base}) AS q WHERE LTRIM(RTRIM(CAST(q.MAT AS varchar(20)))) IN ({placeholders})",
+                tuple(variants),
+            )
+            columns = [col[0] or "" for col in cursor.description or []]
+            raw_rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        except Exception:  # noqa: BLE001 — consulta que não aceita ser subconsulta
+            conn.rollback()
+            cursor = conn.cursor()
+            cursor.execute(base)
+            columns = [col[0] or "" for col in cursor.description or []]
+            wanted = set(variants)
+            raw_rows = []
+            for row in cursor.fetchall():
+                record = dict(zip(columns, row))
+                upper = {str(k or "").strip().upper(): v for k, v in record.items()}
+                if str(upper.get("MAT") or "").strip() in wanted:
+                    raw_rows.append(record)
+    except Exception as exc:
+        raise ColaboradoresError(f"Protheus: erro na consulta: {protheus._db_message(exc)}") from exc
+    finally:
+        try:
+            conn.rollback()
+        finally:
+            conn.close()
+
+    found = []
+    for raw in raw_rows:
+        row = {str(k or "").strip().upper(): v for k, v in raw.items()}
+        nome = _clean(row.get("NOME"), 200)
+        if not nome:
+            continue
+        codigo = _clean(row.get("FILIAL"), 10)
+        found.append({
+            "nome": nome,
+            "filial": (filial_fmt(codigo) or codigo) if codigo else "",
+            "demitido": bool(_date(row.get("DEMISSA"))),
+        })
+    found.sort(key=lambda e: (e["demitido"], e["nome"]))
+    return found
 
 
 def _mark_read() -> None:

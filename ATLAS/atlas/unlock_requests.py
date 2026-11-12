@@ -1,8 +1,13 @@
-"""Solicitações de desbloqueio enviadas pelas filiais (formulário -> lista do SharePoint).
+"""Solicitações de desbloqueio enviadas pelas filiais.
+
+Duas entradas, mesmas conferências e mesma aprovação:
+- formulário do próprio ATLAS (Dispositivos > Solicitar Desbloqueio — `create_form_request`),
+  com o termo guardado no servidor;
+- formulário antigo do SharePoint (`process_requests`), mantido em paralelo até ser desligado
+  em Configurações > SharePoint.
 
 Fluxo:
-1. `process_requests` lê a lista (Microsoft Graph) e, para cada resposta ainda não
-   processada, confere os dados:
+1. Para cada solicitação nova, o ATLAS confere os dados:
    - o patrimônio existe nos contratos da EMC;
    - o número de série informado é o da EMC para esse patrimônio (últimos 8 dígitos,
      mesma regra do resto do ATLAS);
@@ -15,28 +20,64 @@ Fluxo:
    arquivo) e aprova (`approve`) ou, se o termo não bater com o formulário, bloqueia de
    novo (`reblock`, sempre pela tela de confirmação).
 
+4. Código de desbloqueio: se a máquina não sair do bloqueio (ex.: sem internet, o comando de
+   desbloqueio não chega), o código que o Absolute gerou para ela no bloqueio é digitado na
+   própria tela de bloqueio. Ele vem da requisição de bloqueio (`freeze_request_uid`): o
+   solicitante pode vê-lo CODE_WAIT_MINUTES depois do desbloqueio, se o Absolute ainda não
+   registrou a máquina como liberada; analistas da sede, a qualquer momento pela tela Geral.
+   Toda visualização fica no log (evento "codigo_visto").
+
 Toda movimentação vai para `unlock_request_log` (Registro > Solicitações de desbloqueio).
-O processamento roda pela tarefa agendada "ATLAS - Solicitações" (scripts/processar_solicitacoes.py)
-e pelo botão "Buscar solicitações agora" da tela Geral.
+O processamento do SharePoint roda pela tarefa agendada "ATLAS - Solicitações"
+(scripts/processar_solicitacoes.py), que também repete os desbloqueios do formulário do ATLAS
+que falharam no Absolute, e pelo botão "Buscar solicitações agora" da tela Geral.
 """
 import json
+import os
 import re
+import time
+import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from atlas.block_actions import freeze_devices, remove_freeze
-from atlas.config import is_test_mode
+from atlas.block_actions import _get_absolute_client, freeze_devices, remove_freeze
+from atlas.config import INSTANCE_DIR, is_test_mode
 from atlas.emc_lookup import normalize_serial_key
 from atlas.extensions import db
 from atlas.mapas_movimentacao import normalize_patrimonio
-from atlas.models import Device, EmcContractItem, SharePointConfig, UnlockRequest, UnlockRequestLog
+from atlas.models import (
+    AuditLog,
+    Device,
+    EmcContractBranch,
+    EmcContractItem,
+    SharePointConfig,
+    UnlockRequest,
+    UnlockRequestLog,
+)
 from atlas.security import decrypt_secret
 from atlas.sharepoint_client import SharePointClient, SharePointError
 
 MODULE_ID = "geral"  # bloqueios/desbloqueios desta função aparecem como tela Geral no Registro
 MAX_ATTEMPTS = 5  # tentativas de desbloqueio no Absolute antes de desistir da solicitação
+CODE_WAIT_MINUTES = 5  # espera do solicitante antes de poder ver o código de desbloqueio
+STATE_CACHE_SECONDS = 30  # consulta ao Absolute reaproveitada (a tela do solicitante consulta sozinha)
+
+TERMOS_DIR = os.path.join(INSTANCE_DIR, "termos_desbloqueio")
+TERMO_MAX_BYTES = 15 * 1024 * 1024
+# Tipos aceitos para o termo: extensão -> (content type, assinatura do início do arquivo).
+TERMO_TYPES = {
+    ".pdf": ("application/pdf", (b"%PDF",)),
+    ".jpg": ("image/jpeg", (b"\xff\xd8\xff",)),
+    ".jpeg": ("image/jpeg", (b"\xff\xd8\xff",)),
+    ".png": ("image/png", (b"\x89PNG",)),
+    ".webp": ("image/webp", (b"RIFF",)),
+}
 
 URL_RE = re.compile(r"https?://[^\s\"'<>]+")
+
+
+class UnlockFormError(Exception):
+    """Dado do formulário do ATLAS que impede registrar a solicitação (nada é gravado)."""
 
 
 @dataclass
@@ -236,6 +277,7 @@ def process_requests() -> ProcessResult:
         db.session.add(request)
         db.session.flush()  # id para o log
 
+        request.filial = filial_for_patrimonio(request.patrimonio)
         device, reason = _check(request.patrimonio, request.serie, has_attachment, config)
         if device is None:
             request.reason = reason
@@ -245,9 +287,7 @@ def process_requests() -> ProcessResult:
             db.session.commit()
             continue
 
-        request.device_uid = device.device_uid
-        request.device_name = device.device_name
-        request.serial_number = device.serial_number
+        _attach_device(request, device)
         _unlock(request, result)
         db.session.commit()
 
@@ -256,19 +296,284 @@ def process_requests() -> ProcessResult:
     db.session.commit()
 
     if result.unlocked:
-        # E-mail "nova aprovação pendente" (Configurações > Notificações). Falha no envio não
-        # afeta o processamento: fica no email_log e a tarefa "ATLAS - E-mails" tenta de novo.
-        from atlas.notifications import notify_new_pending
-
-        try:
-            sent = notify_new_pending(triggered_by="ATLAS (formulário)")
-        except Exception as exc:  # noqa: BLE001
-            db.session.rollback()
-            sent = None
-            result.messages.append(f"Aviso por e-mail não enviado: {exc}")
-        if sent and not sent.ok:
-            result.messages.append(f"Aviso por e-mail não enviado: {sent.message}")
+        _notify_pending(result)
     return result
+
+
+def _notify_pending(result: ProcessResult) -> None:
+    """E-mail "nova aprovação pendente" (Configurações > Notificações). Falha no envio não
+    afeta o processamento: fica no email_log e a tarefa "ATLAS - E-mails" tenta de novo."""
+    from atlas.notifications import notify_new_pending
+
+    try:
+        sent = notify_new_pending(triggered_by="ATLAS (formulário)")
+    except Exception as exc:  # noqa: BLE001
+        db.session.rollback()
+        sent = None
+        result.messages.append(f"Aviso por e-mail não enviado: {exc}")
+    if sent and not sent.ok:
+        result.messages.append(f"Aviso por e-mail não enviado: {sent.message}")
+
+
+def _attach_device(request: UnlockRequest, device: Device) -> None:
+    """Máquina conferida: grava os dados dela e a requisição de bloqueio que a travou."""
+    request.device_uid = device.device_uid
+    request.device_name = device.device_name
+    request.serial_number = device.serial_number
+    request.freeze_request_uid = latest_freeze_request_uid(device.device_uid)
+    request.filial = request.filial or filial_for_serial(device.serial_number)
+
+
+def latest_freeze_request_uid(device_uid: str) -> str | None:
+    """Requisição do Absolute do último bloqueio bem-sucedido da máquina feito pelo ATLAS
+    (qualquer tela). Bloqueio feito direto no console do Absolute não tem requisição no ATLAS."""
+    row = (
+        AuditLog.query.filter(
+            AuditLog.device_uid == device_uid,
+            AuditLog.action == "freeze",
+            AuditLog.status == "success",
+            AuditLog.absolute_request_uid.isnot(None),
+        )
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .first()
+    )
+    return row.absolute_request_uid if row else None
+
+
+# --- obra (filial) da máquina pela EMC --------------------------------------------------
+
+
+def _branch_by_contract() -> dict[str, str]:
+    return {b.numero_contrato: b.filial for b in EmcContractBranch.query.all() if b.filial}
+
+
+def filial_for_patrimonio(patrimonio: str | None) -> str | None:
+    key = normalize_patrimonio(patrimonio or "")
+    if not key:
+        return None
+    branches = _branch_by_contract()
+    for item in EmcContractItem.query.filter(EmcContractItem.imobilizado != "").all():
+        if normalize_patrimonio(item.imobilizado) == key and branches.get(item.numero_contrato):
+            return branches[item.numero_contrato]
+    return None
+
+
+def filial_for_serial(serial: str | None) -> str | None:
+    key = _serial_key(serial or "")
+    if not key:
+        return None
+    branches = _branch_by_contract()
+    for item in EmcContractItem.query.filter_by(serial_key=key).all():
+        if branches.get(item.numero_contrato):
+            return branches[item.numero_contrato]
+    return None
+
+
+# --- formulário do ATLAS ------------------------------------------------------------------
+
+
+def save_termo(file_storage) -> tuple[str, str, str]:
+    """Grava o termo anexado em TERMOS_DIR/<ano>/<id>.<ext>. Devolve (caminho relativo,
+    nome original, content type). UnlockFormError se o arquivo não servir."""
+    original = (getattr(file_storage, "filename", "") or "").strip()
+    if not original:
+        raise UnlockFormError("Anexe o termo de responsabilidade assinado (PDF ou foto).")
+    ext = os.path.splitext(original)[1].lower()
+    if ext not in TERMO_TYPES:
+        raise UnlockFormError("O termo deve ser um PDF ou uma imagem (JPG, PNG ou WEBP).")
+    data = file_storage.read(TERMO_MAX_BYTES + 1)
+    if len(data) > TERMO_MAX_BYTES:
+        raise UnlockFormError(f"O termo passa de {TERMO_MAX_BYTES // (1024 * 1024)} MB. Envie um arquivo menor.")
+    content_type, signatures = TERMO_TYPES[ext]
+    if not data or not any(data.startswith(sig) for sig in signatures):
+        raise UnlockFormError("O arquivo do termo não é um PDF ou imagem válido.")
+    relative = os.path.join(f"{datetime.utcnow():%Y}", f"{uuid.uuid4().hex}{ext}")
+    path = os.path.join(TERMOS_DIR, relative)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    return relative.replace("\\", "/"), original[:255], content_type
+
+
+def termo_path(request: UnlockRequest) -> str | None:
+    """Caminho do termo guardado (só dentro de TERMOS_DIR)."""
+    if not request.termo_file:
+        return None
+    path = os.path.normpath(os.path.join(TERMOS_DIR, request.termo_file))
+    if not path.startswith(os.path.normpath(TERMOS_DIR) + os.sep) or not os.path.isfile(path):
+        return None
+    return path
+
+
+def create_form_request(user, patrimonio: str, serie: str, matricula: str, colaborador_nome: str,
+                        termo, allowed_filiais: list[str] | None) -> tuple[UnlockRequest, ProcessResult]:
+    """Registra a solicitação do formulário do ATLAS e, se os dados conferem, desbloqueia.
+
+    `allowed_filiais`: obras do usuário de perfil Obra (None = sede, qualquer máquina). Máquina
+    de outra obra não gera registro (UnlockFormError), como um campo obrigatório vazio."""
+    patrimonio, serie = (patrimonio or "").strip()[:50], (serie or "").strip()[:100]
+    matricula, colaborador_nome = (matricula or "").strip()[:20], (colaborador_nome or "").strip()[:200]
+    missing = [label for label, value in (("patrimônio", patrimonio), ("número de série", serie),
+                                          ("matrícula do colaborador", matricula),
+                                          ("nome do colaborador", colaborador_nome)) if not value]
+    if missing:
+        raise UnlockFormError("Preencha: " + ", ".join(missing) + ".")
+    filial = filial_for_patrimonio(patrimonio)
+    if allowed_filiais is not None and filial not in set(allowed_filiais):
+        raise UnlockFormError(
+            f"O patrimônio {patrimonio} não é de uma das suas obras ({', '.join(allowed_filiais) or 'nenhuma'}). "
+            "Confira o número ou procure a TI da sede."
+        )
+    # Em modo de teste a solicitação é registrada, mas o desbloqueio no Absolute é recusado
+    # (block_actions) e ela fica "Erro no desbloqueio" — nada muda nas máquinas.
+
+    termo_file, termo_name, termo_type = save_termo(termo)
+    now = datetime.utcnow()
+    request = UnlockRequest(
+        sp_item_id=f"atlas-{uuid.uuid4().hex}",
+        origem=UnlockRequest.ORIGEM_ATLAS,
+        has_attachment=True,
+        termo_file=termo_file,
+        termo_original_name=termo_name,
+        termo_content_type=termo_type,
+        submitted_at=now,
+        submitted_by=(user.email or user.username)[:255],
+        submitted_by_user_id=user.id,
+        patrimonio=patrimonio,
+        serie=serie,
+        matricula=matricula,
+        colaborador_nome=colaborador_nome,
+        filial=filial,
+        status=UnlockRequest.STATUS_REJECTED,
+    )
+    db.session.add(request)
+    db.session.flush()  # id para o log
+
+    result = ProcessResult(read=1)
+    device, reason = _check(patrimonio, serie, True, get_config())
+    if device is None:
+        request.reason = reason
+        request.processed_at = now
+        _log(request, UnlockRequestLog.EVENT_REJECTED, "ATLAS (formulário)", reason)
+        result.rejected += 1
+        db.session.commit()
+        return request, result
+
+    _attach_device(request, device)
+    _unlock(request, result)
+    db.session.commit()
+    if result.unlocked:
+        _notify_pending(result)
+    return request, result
+
+
+def retry_form_errors() -> ProcessResult:
+    """Repete os desbloqueios do formulário do ATLAS que falharam no Absolute (até MAX_ATTEMPTS).
+    Os do SharePoint são repetidos pelo próprio `process_requests`."""
+    result = ProcessResult()
+    if is_test_mode():
+        return result
+    failed = UnlockRequest.query.filter(
+        UnlockRequest.origem == UnlockRequest.ORIGEM_ATLAS,
+        UnlockRequest.status == UnlockRequest.STATUS_ERROR,
+        UnlockRequest.attempts < MAX_ATTEMPTS,
+        UnlockRequest.device_uid.isnot(None),
+    ).all()
+    for request in failed:
+        result.read += 1
+        _unlock(request, result)
+        db.session.commit()
+    if result.unlocked:
+        _notify_pending(result)
+    return result
+
+
+# --- situação no Absolute e código de desbloqueio ----------------------------------------
+
+
+@dataclass
+class AbsoluteState:
+    ok: bool  # a consulta ao Absolute funcionou
+    released: bool = False  # Absolute registra a máquina como liberada (bloqueio removido)
+    status: str | None = None  # último status da ação de bloqueio da máquina
+    at: datetime | None = None  # quando o Absolute registrou esse status (UTC)
+    error: str | None = None
+    action: dict | None = field(default=None, repr=False)  # ação completa (tem o código)
+
+
+_state_cache: dict[int, tuple[float, AbsoluteState]] = {}
+
+
+def _parse_absolute_dt(value: str | None):
+    from atlas.absolute_client import parse_absolute_datetime
+
+    return parse_absolute_datetime(value)
+
+
+def absolute_state(request: UnlockRequest, use_cache: bool = True) -> AbsoluteState:
+    """Situação do bloqueio da máquina no Absolute, pela requisição de bloqueio."""
+    from atlas.absolute_client import AbsoluteApiError
+
+    if not request.freeze_request_uid or not request.device_uid:
+        return AbsoluteState(ok=False, error="O bloqueio desta máquina não foi feito pelo ATLAS: o código só está no console do Absolute.")
+    cached = _state_cache.get(request.id)
+    if use_cache and cached and time.monotonic() - cached[0] < STATE_CACHE_SECONDS:
+        return cached[1]
+    client = _get_absolute_client()
+    if client is None:
+        return AbsoluteState(ok=False, error="Credenciais do Absolute não configuradas.")
+    try:
+        actions = client.freeze_request_actions(request.freeze_request_uid)
+    except AbsoluteApiError as exc:
+        return AbsoluteState(ok=False, error=f"Absolute indisponível: {exc}")
+    action = next((a for a in actions if a.get("deviceUid") == request.device_uid), None)
+    if action is None:
+        state = AbsoluteState(ok=False, error="A máquina não aparece na requisição de bloqueio do Absolute.")
+    else:
+        statuses = sorted(action.get("statuses") or [], key=lambda s: s.get("updatedDateTimeUtc") or "", reverse=True)
+        latest = statuses[0] if statuses else {}
+        status = latest.get("status") or ""
+        released = "removed" in status.lower() and "requested" not in status.lower()
+        state = AbsoluteState(ok=True, released=released, status=status or None,
+                              at=_parse_absolute_dt(latest.get("updatedDateTimeUtc")), action=action)
+    _state_cache[request.id] = (time.monotonic(), state)
+    return state
+
+
+def code_available_at(request: UnlockRequest) -> datetime | None:
+    """A partir de quando o solicitante pode pedir o código (UTC); None = nunca."""
+    if request.status not in (UnlockRequest.STATUS_PENDING, UnlockRequest.STATUS_APPROVED, UnlockRequest.STATUS_ERROR):
+        return None
+    if not request.device_uid or not request.freeze_request_uid:
+        return None
+    start = request.unlocked_at or request.processed_at or request.submitted_at
+    return start + timedelta(minutes=CODE_WAIT_MINUTES) if start else None
+
+
+def reveal_code(request: UnlockRequest, performed_by: str, as_requester: bool) -> tuple[str | None, str]:
+    """Código de desbloqueio da máquina (texto) e mensagem. Toda visualização vai para o log.
+
+    Solicitante: só depois de CODE_WAIT_MINUTES e se o Absolute ainda não liberou a máquina.
+    Analista da sede: a qualquer momento (a rota garante que é sede)."""
+    if as_requester:
+        available = code_available_at(request)
+        if available is None:
+            return None, "Esta solicitação não permite pedir o código de desbloqueio."
+        if datetime.utcnow() < available:
+            return None, "Aguarde: o código só pode ser pedido 5 minutos depois do desbloqueio."
+    state = absolute_state(request, use_cache=False)
+    if not state.ok:
+        return None, state.error or "Não foi possível consultar o Absolute."
+    if as_requester and state.released:
+        return None, "O Absolute já registrou a máquina como desbloqueada. Reinicie a máquina e conecte-a à internet."
+    code = ((state.action or {}).get("configuration") or {}).get("passcodeClear")
+    if not code:
+        return None, "O Absolute não informou código para esta máquina. Procure a TI da sede."
+    who = "solicitante" if as_requester else "analista"
+    _log(request, UnlockRequestLog.EVENT_CODE_VIEWED, performed_by,
+         f"Código visualizado pelo {who}; situação no Absolute: {state.status or 'desconhecida'}")
+    db.session.commit()
+    return str(code), "ok"
 
 
 def approve(request: UnlockRequest, performed_by: str) -> None:

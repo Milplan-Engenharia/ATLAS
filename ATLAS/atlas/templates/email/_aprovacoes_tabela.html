@@ -15,8 +15,8 @@
         <td style="{{ td }}">{{ r.patrimonio or '' }}</td>
         <td style="{{ td }}">{{ r.serie or '' }}</td>
         <td style="{{ td }}">{{ r.device_name or '' }}</td>
-        <td style="{{ td }}">{{ r.submitted_by or '' }}</td>
-        <td style="{{ td }}">{% if r.item_link %}<a href="{{ r.item_link }}">Abrir no SharePoint</a>{% endif %}</td>
+        <td style="{{ td }}">{{ r.submitted_by or '' }}{% if r.colaborador_nome %}<br>Colaborador: {{ r.colaborador_nome }} ({{ r.matricula or '' }}){% endif %}</td>
+        <td style="{{ td }}">{% if r.termo_file and base_url %}<a href="{{ base_url }}/desbloqueio/{{ r.id }}/termo">Abrir no ATLAS</a>{% elif r.item_link %}<a href="{{ r.item_link }}">Abrir no SharePoint</a>{% endif %}</td>
     </tr>
     {% endfor %}
 </table>

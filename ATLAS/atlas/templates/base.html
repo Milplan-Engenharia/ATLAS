@@ -21,7 +21,7 @@
                          'softwares': 'bi-app-indicator', 'microsoft': 'bi-microsoft'} %}
 {% set module_icons = {'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
                        'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
-                       'modulo6': 'bi-app-indicator', 'contratados': 'bi-key', 'devolucao': 'bi-box-arrow-in-left',
+                       'modulo6': 'bi-app-indicator', 'contratados': 'bi-key', 'devolucao': 'bi-box-arrow-in-left', 'desbloqueio': 'bi-unlock',
                        'm365': 'bi-arrow-left-right', 'faturamento': 'bi-receipt',
                        'geral': 'bi-grid', 'telefonia_faturamento': 'bi-receipt'} %}
 {% set current_blueprint = request.blueprint or '' %}
@@ -109,13 +109,11 @@
             <nav class="mt-2" aria-label="Menu principal">
                 {# Categorias e módulos vêm de atlas/catalog.py (TOOL_CATEGORIES). #}
                 <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" data-accordion="false" id="navigation">
-                    {% if not current_user.is_obra %}
                     <li class="nav-item">
                         <a href="{{ url_for('dashboard.index') }}" class="nav-link {{ 'active' if request.endpoint == 'dashboard.index' }}">
                             <i class="nav-icon bi bi-speedometer2"></i><p>Início</p>
                         </a>
                     </li>
-                    {% endif %}
 
                     <li class="nav-header">AUDITORIA</li>
                     {% for category in tool_categories %}

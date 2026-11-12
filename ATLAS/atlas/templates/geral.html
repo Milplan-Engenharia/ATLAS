@@ -70,12 +70,14 @@
         {% endif %}
     </div>
     <div class="card-footer small text-secondary">
+        Máquinas desbloqueadas automaticamente porque patrimônio e número de série conferem. Abra o termo, confira se bate com o formulário e
+        clique em <strong>Termo OK</strong> ou <strong>Bloquear novamente</strong>. O código de desbloqueio fica oculto até o clique em
+        <i class="bi bi-eye"></i>, e cada visualização é registrada.
         {% if not sp_config.enabled %}
-            <i class="bi bi-pause-circle me-1"></i>Leitura do formulário desativada
-            {% if current_user.is_admin %}— <a href="{{ url_for('settings.index') }}#sharepoint">configurar em Configurações &gt; SharePoint</a>{% endif %}.
+            <i class="bi bi-pause-circle ms-1 me-1"></i>Leitura do formulário do SharePoint desativada: as solicitações chegam pelo formulário do ATLAS
+            (<a href="{{ url_for('desbloqueio.index') }}">Solicitar Desbloqueio</a>).
         {% else %}
-            Máquinas desbloqueadas automaticamente porque patrimônio e número de série conferem. Abra o termo, confira se bate com o formulário e
-            clique em <strong>Termo OK</strong> ou <strong>Bloquear novamente</strong>.
+            Formulário do SharePoint em paralelo.
             {% if sp_config.last_checked_at %} Última leitura do formulário: {{ sp_config.last_checked_at|brt }}.{% endif %}
             {% if sp_config.last_error %}<span class="text-danger"> Erro na última leitura: {{ sp_config.last_error }}</span>{% endif %}
         {% endif %}
@@ -105,7 +107,9 @@
             {{ text_filter('patrimonio', 'Patrimônio', filters.patrimonio) }}
             {{ text_filter('serie', 'Número de série', filters.serie) }}
             {{ text_filter('device_name', 'Máquina', filters.device_name) }}
+            {{ text_filter('colaborador', 'Colaborador (nome ou matrícula)', filters.colaborador) }}
             {{ text_filter('submitted_by', 'Enviada por', filters.submitted_by) }}
+            {{ choice_filter('origem', 'Origem', filter_options.origem, filters.origem) }}
             {{ choice_filter('status', 'Situação', filter_options.status, filters.status) }}
         {% endcall %}
     {% endif %}
@@ -148,4 +152,39 @@
         {{ empty_state('bi-laptop', 'Nenhuma máquina com agente ativo no Absolute.') }}
     {% endif %}
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Código de desbloqueio oculto: só aparece no clique e cada visualização fica registrada.
+document.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-code-url]');
+    if (!button) return;
+    const box = button.closest('[data-code-box]');
+    const value = box.querySelector('[data-code-value]');
+    if (box.dataset.shown === '1') {
+        value.textContent = '••••••••';
+        box.dataset.shown = '';
+        button.innerHTML = '<i class="bi bi-eye"></i>';
+        return;
+    }
+    if (!confirm('Mostrar o código de desbloqueio? A visualização fica registrada no histórico da solicitação.')) return;
+    button.disabled = true;
+    try {
+        const response = await fetch(button.dataset.codeUrl, {method: 'POST', headers: {'X-Requested-With': 'fetch'}});
+        const data = await response.json();
+        if (data.ok) {
+            value.textContent = data.code;
+            box.dataset.shown = '1';
+            button.innerHTML = '<i class="bi bi-eye-slash"></i>';
+        } else {
+            alert(data.message || 'Não foi possível obter o código.');
+        }
+    } catch (err) {
+        alert('Falha ao consultar o código. Tente de novo.');
+    } finally {
+        button.disabled = false;
+    }
+});
+</script>
 {% endblock %}

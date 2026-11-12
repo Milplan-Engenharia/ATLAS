@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_ui.html" import info_box, empty_state %}
+{% block title %}Início{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Olá, {{ current_user.first_name or current_user.username }}. Atalhos e números das suas obras ({{ current_user.obra_filiais|join(', ') or 'nenhuma cadastrada' }}).</p>
+{% endblock %}
+
+{% block content %}
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-lightning-charge me-1"></i>Acesso rápido</h3>
+        <div class="card-tools">
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="collapse" data-bs-target="#personalizar"
+                    aria-expanded="false" aria-controls="personalizar">
+                <i class="bi bi-sliders me-1"></i>Personalizar
+            </button>
+        </div>
+    </div>
+    <div class="collapse border-bottom" id="personalizar">
+        <form method="post" action="{{ url_for('dashboard.acesso_rapido') }}" class="card-body bg-body-tertiary">
+            <p class="small text-secondary mb-2">Escolha os botões que aparecem no acesso rápido:</p>
+            <div class="row g-2 mb-3">
+                {% set chosen = links|map(attribute='id')|list %}
+                {% for link in all_links %}
+                <div class="col-12 col-sm-6 col-lg-4">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" name="atalho" value="{{ link.id }}" id="atalho_{{ link.id }}"
+                               {{ 'checked' if link.id in chosen }}>
+                        <label class="form-check-label" for="atalho_{{ link.id }}">
+                            <i class="bi {{ link.icon }} me-1"></i>{{ link.label }}
+                            <div class="small text-secondary">{{ link.description }}</div>
+                        </label>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-check2 me-1"></i>Salvar</button>
+        </form>
+    </div>
+    <div class="card-body">
+        {% if links %}
+        <div class="row g-3">
+            {% for link in links %}
+            <div class="col-6 col-md-4 col-xl-3">
+                <a href="{{ url_for(link.endpoint) }}" class="btn btn-outline-{{ link.color }} w-100 h-100 py-3 d-flex flex-column align-items-center justify-content-center gap-1 text-wrap">
+                    <i class="bi {{ link.icon }} fs-2"></i>
+                    <span class="fw-semibold">{{ link.label }}</span>
+                    <span class="small d-none d-md-block opacity-75">{{ link.description }}</span>
+                </a>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="small text-secondary mb-0">Nenhum botão escolhido. Use <strong>Personalizar</strong> para montar o seu acesso rápido.</p>
+        {% endif %}
+    </div>
+</div>
+
+{% for s in stats %}
+<div class="mb-3">
+    <h2 class="h6 fw-semibold text-secondary text-uppercase mb-2"><i class="bi bi-buildings me-1"></i>Obra {{ s.filial }}</h2>
+    <div class="row g-3 row-cols-1 row-cols-sm-2 row-cols-lg-3 row-cols-xxl-5">
+        <div class="col"><a href="{{ s.links.absolute }}" class="text-reset text-decoration-none d-block h-100">
+            {{ info_box('bi-laptop', 'primary', 'Dispositivos no Absolute', s.absolute if absolute_sync and absolute_sync.last_synced_at else '—', 'agente ativo') }}</a></div>
+        <div class="col"><a href="{{ s.links.emc }}" class="text-reset text-decoration-none d-block h-100">
+            {{ info_box('bi-box-seam', 'info', 'Dispositivos ativos da EMC', s.emc if emc_sync and emc_sync.last_synced_at else '—', 'itens locados no contrato') }}</a></div>
+        <div class="col"><a href="{{ s.links.devolucoes }}" class="text-reset text-decoration-none d-block h-100">
+            {{ info_box('bi-truck', 'success' if not s.devolucoes else 'warning', 'Devoluções pendentes', s.devolucoes, 'ainda não concluídas') }}</a></div>
+        <div class="col"><a href="{{ s.links.termos }}" class="text-reset text-decoration-none d-block h-100">
+            {{ info_box('bi-file-earmark-check', 'secondary', 'Termos de desbloqueio', s.termos, 'enviados nos últimos ' ~ termos_days ~ ' dias') }}</a></div>
+        <div class="col">
+            {% if s.envio_pendente is none %}
+                {{ info_box('bi-send', 'secondary', 'Pendentes de envio à obra', '—', 'em breve') }}
+            {% else %}
+                {{ info_box('bi-send', 'warning' if s.envio_pendente else 'success', 'Pendentes de envio à obra', s.envio_pendente, 'itens aguardando envio') }}
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% else %}
+    {{ empty_state('bi-buildings', 'Nenhuma obra vinculada ao seu usuário. Peça à TI da sede para cadastrar as suas obras.') }}
+{% endfor %}
+{% endblock %}

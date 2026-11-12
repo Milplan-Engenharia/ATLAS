@@ -35,6 +35,17 @@ try {
     Get-ChildItem $Destino -Filter "atlas-*.db" | Sort-Object LastWriteTime -Descending |
         Select-Object -Skip $Manter | Remove-Item
     Log "OK $dest"
+
+    # Termos de desbloqueio anexados no formulário do ATLAS (instance\termos_desbloqueio): cópia
+    # incremental, sem apagar nada no destino (o banco guarda o caminho de cada termo).
+    $termos = Join-Path $root "instance\termos_desbloqueio"
+    if (Test-Path $termos) {
+        $termosDest = Join-Path $Destino "termos_desbloqueio"
+        robocopy $termos $termosDest /E /XO /R:2 /W:5 /NP /NFL /NDL /NJH /NJS | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy dos termos saiu com código $LASTEXITCODE" }
+        $global:LASTEXITCODE = 0
+        Log "OK termos -> $termosDest"
+    }
 } catch {
     Log "ERRO $_"
     exit 1

@@ -203,6 +203,23 @@ class AbsoluteClient:
 
         return self._request("POST", "/v3/actions/requests/freeze", payload=payload)
 
+    def freeze_request_actions(self, request_uid: str, max_pages: int = 20) -> list[dict]:
+        """Ações de uma requisição de bloqueio: uma por máquina, com `statuses` (histórico da
+        ação: FreezeRequested, RemoveRequested, Removed...) e `configuration.passcodeClear` (o
+        código de desbloqueio daquela máquina, em texto — dado sensível).
+
+        Caminho conferido no SRVTIRPA em 12/11/2026 (`/v3/actions/requests/freeze/{uid}` dá 404)."""
+        actions: list[dict] = []
+        next_page = None
+        for _ in range(max_pages):
+            params = {"nextPage": next_page} if next_page else {}
+            result = self._request("GET", f"/v3/actions/freeze/requests/{request_uid}", query_params=params)
+            actions.extend(result.get("data") or [])
+            next_page = ((result.get("metadata") or {}).get("pagination") or {}).get("nextPage")
+            if not next_page:
+                break
+        return actions
+
     def remove_freeze(self, device_uids: list[str]):
         payload = {
             "deviceUids": device_uids,

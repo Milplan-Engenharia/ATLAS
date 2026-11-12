@@ -4,9 +4,12 @@ Cadastro de usuários (atlas/blueprints/usuarios.py) define o perfil (Sede ou Ob
 Obra, as obras (filiais do de-para de contratos da EMC, ex.: "M.450") que o usuário acessa.
 
 Usuário de obra (`User.is_obra`; administrador nunca é):
-- só vê a seção Dispositivos (menu e tela Início) — Geral, Nome do Dispositivo, Windows 10
-  e Solicitar Devolução —, sem Registro e sem nada administrativo;
-- nunca bloqueia/desbloqueia máquinas nem dispara "Atualizar dados";
+- tem uma tela Início própria (atlas/inicio_obra.py): acesso rápido configurável e os
+  números de cada obra;
+- só vê a seção Dispositivos — Geral, Nome do Dispositivo, Windows 10, Solicitar Devolução e
+  Solicitar Desbloqueio —, sem Registro e sem nada administrativo;
+- nunca bloqueia/desbloqueia máquinas direto nem dispara "Atualizar dados" (o desbloqueio é
+  pelo formulário, que confere os dados e só aceita máquinas das obras dele);
 - só enxerga as máquinas das obras marcadas (filial pela EMC) e as devoluções delas.
 
 A regra de acesso é aplicada em todas as requisições (`enforce_obra_access`, registrado em
@@ -23,6 +26,8 @@ OBRA_ENDPOINTS = {
     "auth.login",
     "auth.logout",
     "auth.change_password",
+    "dashboard.index",
+    "dashboard.acesso_rapido",
     "geral.index",
     "geral.exportar_csv",
     "modulo1.index",
@@ -30,16 +35,17 @@ OBRA_ENDPOINTS = {
     "modulo4.index",
     "modulo4.exportar_csv",
     "devolucao.*",
+    "desbloqueio.*",
 }
 # Módulos de atlas/catalog.py visíveis no menu para o perfil Obra.
-OBRA_MODULES = {"geral", "modulo1", "modulo4", "devolucao"}
+OBRA_MODULES = {"geral", "modulo1", "modulo4", "devolucao", "desbloqueio"}
 OBRA_CATEGORIES = {"pc_lock"}
 # Rotas de devolução que só a sede faz (conferência manual dos status).
 SEDE_ONLY_ENDPOINTS = {"devolucao.atualizar_status", "devolucao.excluir"}
 
 
 def obra_home_url() -> str:
-    return url_for("devolucao.index")
+    return url_for("dashboard.index")
 
 
 def enforce_obra_access():
@@ -47,8 +53,6 @@ def enforce_obra_access():
     if not current_user.is_authenticated or not current_user.is_obra:
         return None
     endpoint = request.endpoint or ""
-    if endpoint == "dashboard.index":
-        return redirect(obra_home_url())
     blueprint = endpoint.split(".", 1)[0]
     allowed = endpoint in OBRA_ENDPOINTS or f"{blueprint}.*" in OBRA_ENDPOINTS
     if allowed and endpoint not in SEDE_ONLY_ENDPOINTS:

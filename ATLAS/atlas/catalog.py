@@ -106,6 +106,12 @@ _CATEGORIES = (
                 "Devolução de itens locados da EMC pelas obras à sede, com o andamento até a EMC.",
             ),
             ToolModule(
+                "desbloqueio",
+                "Solicitar Desbloqueio",
+                "desbloqueio.index",
+                "Formulário de desbloqueio de máquinas: confere os dados, desbloqueia e guarda o termo assinado.",
+            ),
+            ToolModule(
                 "modulo5",
                 "Envio à Obra",
                 "modulo5.index",

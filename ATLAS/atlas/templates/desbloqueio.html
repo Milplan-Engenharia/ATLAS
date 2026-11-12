@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% from "_ui.html" import empty_state %}
+{% from "_solicitacoes.html" import status_badge with context %}
+{% block title %}Solicitar desbloqueio{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Peça o desbloqueio de uma máquina bloqueada pela TI. Se os dados conferirem, o ATLAS desbloqueia na hora; a TI da sede confere o termo depois.</p>
+{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+    <div class="col-12 col-xl-7">
+        <form method="post" action="{{ url_for('desbloqueio.enviar') }}" enctype="multipart/form-data"
+              class="card card-outline card-primary mb-0" id="formulario" data-unlock-form>
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-unlock me-1"></i>Nova solicitação de desbloqueio</h3>
+            </div>
+            <div class="card-body">
+                {% if obras is not none %}
+                <p class="small text-secondary">Você pode pedir o desbloqueio de máquinas das suas obras: <strong>{{ obras|join(', ') or 'nenhuma cadastrada' }}</strong>.</p>
+                {% endif %}
+                <div class="row g-3">
+                    <div class="col-12 col-md-6">
+                        <label for="patrimonio" class="form-label">Número de patrimônio</label>
+                        <input type="text" class="form-control" id="patrimonio" name="patrimonio" required maxlength="50"
+                               inputmode="numeric" autocomplete="off" value="{{ form.get('patrimonio', '') }}" placeholder="Ex.: 204545">
+                        <div class="form-text">Etiqueta de patrimônio da EMC colada na máquina.</div>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="serie" class="form-label">Número de série</label>
+                        <input type="text" class="form-control text-uppercase" id="serie" name="serie" required maxlength="100"
+                               autocomplete="off" value="{{ form.get('serie', '') }}" placeholder="Ex.: 5CD1234ABC">
+                        <div class="form-text">Etiqueta do fabricante (embaixo do notebook ou atrás do desktop).</div>
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <label for="matricula" class="form-label">Matrícula do colaborador</label>
+                        <div class="input-group">
+                            <input type="text" class="form-control" id="matricula" name="matricula" required maxlength="20"
+                                   inputmode="numeric" autocomplete="off" value="{{ form.get('matricula', '') }}" data-matricula>
+                            <button type="button" class="btn btn-outline-secondary" data-matricula-buscar title="Buscar o nome pela matrícula">
+                                <i class="bi bi-search"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="col-12 col-md-8">
+                        <label for="colaborador_nome" class="form-label">Nome do colaborador</label>
+                        <input type="text" class="form-control" id="colaborador_nome" name="colaborador_nome" required maxlength="200"
+                               autocomplete="off" value="{{ form.get('colaborador_nome', '') }}" data-colaborador-nome
+                               placeholder="Preenchido pela matrícula">
+                        <div class="form-text" data-colaborador-hint>Ao informar a matrícula, o nome vem do cadastro de colaboradores (Protheus).</div>
+                        <select class="form-select form-select-sm mt-1 d-none" data-colaborador-opcoes aria-label="Colaboradores com esta matrícula"></select>
+                    </div>
+                    <div class="col-12">
+                        <label for="termo" class="form-label">Termo de responsabilidade assinado</label>
+                        <input type="file" class="form-control" id="termo" name="termo" required
+                               accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp">
+                        <div class="form-text">PDF ou foto legível do termo assinado (até {{ termo_max_mb }} MB). No celular, você pode tirar a foto na hora.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
+                <button type="submit" class="btn btn-primary" data-submit>
+                    <i class="bi bi-send me-1"></i>Enviar solicitação
+                </button>
+                <span class="small text-secondary ms-auto">Mantenha a máquina ligada e conectada à internet.</span>
+            </div>
+        </form>
+    </div>
+
+    <div class="col-12 col-xl-5">
+        <div class="card mb-0">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-info-circle me-1"></i>Como funciona</h3></div>
+            <div class="card-body small">
+                <ol class="mb-0 ps-3">
+                    <li class="mb-2">O ATLAS confere o patrimônio e o número de série com a EMC e com o Absolute.</li>
+                    <li class="mb-2">Conferindo, o desbloqueio é enviado na hora. Com a máquina ligada e na internet, ela sai do bloqueio em poucos minutos.</li>
+                    <li class="mb-2">Se em 5 minutos a máquina continuar bloqueada (por exemplo, sem internet), abra a solicitação e peça o <strong>código de desbloqueio</strong> para digitar na tela de bloqueio.</li>
+                    <li>A TI da sede confere o termo. Termo errado ou ilegível faz a máquina ser bloqueada de novo.</li>
+                </ol>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mt-3 mb-0">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Minhas solicitações</h3>
+        <div class="card-tools small text-secondary">últimos {{ history_days }} dias</div>
+    </div>
+    {% if mine %}
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Enviada em</th>
+                    <th>Patrimônio</th>
+                    <th>Máquina</th>
+                    <th>Colaborador</th>
+                    <th>Situação</th>
+                    <th class="text-end pe-3" data-no-sort></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in mine %}
+                <tr>
+                    <td class="ps-3 small text-nowrap">{{ r.submitted_at|brt('%d/%m/%Y %H:%M') }}</td>
+                    <td class="fw-semibold">{{ r.patrimonio }}</td>
+                    <td>{{ r.device_name or '—' }}{% if r.filial %}<div class="small text-secondary">{{ r.filial }}</div>{% endif %}</td>
+                    <td class="small">{{ r.colaborador_nome or '—' }}<div class="text-secondary">Mat. {{ r.matricula or '—' }}</div></td>
+                    <td>{{ status_badge(r) }}{% if r.reason and r.status in ('recusada', 'rebloqueada') %}<div class="small text-secondary text-wrap" style="max-width:22rem">{{ r.reason }}</div>{% endif %}</td>
+                    <td class="text-end pe-3"><a href="{{ url_for('desbloqueio.detalhe', request_id=r.id) }}" class="btn btn-outline-primary btn-sm py-0">Abrir</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="card-body small text-secondary">Nenhuma solicitação sua nos últimos {{ history_days }} dias.</div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+    const form = document.querySelector('[data-unlock-form]');
+    if (!form) return;
+    const matricula = form.querySelector('[data-matricula]');
+    const nome = form.querySelector('[data-colaborador-nome]');
+    const hint = form.querySelector('[data-colaborador-hint]');
+    const opcoes = form.querySelector('[data-colaborador-opcoes]');
+    const buscar = form.querySelector('[data-matricula-buscar]');
+    const lookupUrl = {{ url_for('desbloqueio.colaborador')|tojson }};
+    let last = '';
+
+    const label = (c) => `${c.nome}${c.filial ? ' — ' + c.filial : ''}${c.demitido ? ' (desligado)' : ''}`;
+    const setHint = (text, cls) => { hint.textContent = text; hint.className = 'form-text ' + (cls || ''); };
+
+    async function lookup(force) {
+        const value = matricula.value.trim();
+        if (!value || (value === last && !force)) return;
+        last = value;
+        opcoes.classList.add('d-none');
+        setHint('Buscando no cadastro de colaboradores...');
+        try {
+            const response = await fetch(`${lookupUrl}?matricula=${encodeURIComponent(value)}`, {headers: {'X-Requested-With': 'fetch'}});
+            const data = await response.json();
+            if (!data.ok) { setHint(data.message, 'text-warning-emphasis'); nome.focus(); return; }
+            const list = data.colaboradores;
+            const ativos = list.filter((c) => !c.demitido);
+            const escolhido = ativos.length === 1 ? ativos[0] : (list.length === 1 ? list[0] : null);
+            if (escolhido) {
+                nome.value = escolhido.nome;
+                setHint(`Encontrado: ${label(escolhido)}.`, escolhido.demitido ? 'text-warning-emphasis' : 'text-success');
+                return;
+            }
+            opcoes.innerHTML = '<option value="">Mais de um colaborador com esta matrícula: escolha...</option>' +
+                list.map((c, i) => `<option value="${i}">${label(c).replace(/</g, '&lt;')}</option>`).join('');
+            opcoes.classList.remove('d-none');
+            opcoes.onchange = () => { const c = list[Number(opcoes.value)]; if (c) nome.value = c.nome; };
+            setHint('A matrícula existe em mais de uma filial: escolha o colaborador.', 'text-warning-emphasis');
+        } catch (err) {
+            setHint('Não foi possível consultar o cadastro agora. Digite o nome do colaborador.', 'text-warning-emphasis');
+        }
+    }
+
+    matricula.addEventListener('change', () => lookup(false));
+    matricula.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lookup(true); } });
+    buscar.addEventListener('click', () => lookup(true));
+    form.addEventListener('submit', () => {
+        const button = form.querySelector('[data-submit]');
+        button.disabled = true;
+        button.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Enviando...';
+    });
+})();
+</script>
+{% endblock %}

@@ -13,7 +13,7 @@ que troca a lista de dispositivos pela lista de todas as solicitações (`?visao
 import csv
 import io
 
-from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from atlas.block_actions import (
@@ -30,7 +30,7 @@ from atlas.models import AbsoluteCredential, Device, SyncState, UnlockRequest
 from atlas.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from atlas.table_filters import apply_filters, choice_options, read_filters_from_args
 from atlas.timezone import format_brasilia
-from atlas.unlock_requests import approve, get_config, pending_requests, process_requests, reblock
+from atlas.unlock_requests import approve, get_config, pending_requests, process_requests, reblock, reveal_code
 
 bp = Blueprint("geral", __name__, url_prefix="/geral")
 
@@ -52,8 +52,8 @@ VISAO_DISPOSITIVOS = "dispositivos"
 VISAO_SOLICITACOES = "solicitacoes"
 
 # Filtros da visão "solicitações via formulário".
-REQUEST_FILTER_COLUMNS = ["patrimonio", "serie", "device_name", "submitted_by", "status"]
-REQUEST_CHOICE_COLUMNS = ("status",)
+REQUEST_FILTER_COLUMNS = ["patrimonio", "serie", "device_name", "colaborador", "submitted_by", "origem", "status"]
+REQUEST_CHOICE_COLUMNS = ("origem", "status")
 
 
 def _visao() -> str:
@@ -76,10 +76,15 @@ def _requests_listing():
         "patrimonio": lambda r: r.patrimonio,
         "serie": lambda r: r.serie,
         "device_name": lambda r: r.device_name,
+        "colaborador": lambda r: f"{r.matricula or ''}\n{r.colaborador_nome or ''}",
         "submitted_by": lambda r: r.submitted_by,
+        "origem": lambda r: r.origem_label,
         "status": lambda r: r.status_label,
     }
-    options = {"status": [(label, label) for label in UnlockRequest.STATUS_LABELS.values()]}
+    options = {
+        "status": [(label, label) for label in UnlockRequest.STATUS_LABELS.values()],
+        "origem": [(label, label) for label in UnlockRequest.ORIGEM_LABELS.values()],
+    }
     return requests_, apply_filters(requests_, filters, getters), filters, options
 
 
@@ -336,6 +341,18 @@ def rebloquear_solicitacao(request_id):
         )
         flash(notice, "success" if ok else "danger")
     return _back_to(request.form.get("visao"))
+
+
+@bp.route("/solicitacoes/<int:request_id>/codigo", methods=["POST"])
+@login_required
+def codigo_solicitacao(request_id):
+    """Código de desbloqueio da máquina para o analista da sede (fica oculto na tela até o
+    clique; cada visualização é registrada). Usuário de obra não chega aqui (atlas/obras.py)."""
+    req = db.session.get(UnlockRequest, request_id)
+    if req is None or current_user.is_obra:
+        return jsonify({"ok": False, "message": "Solicitação não encontrada."}), 404
+    code, message = reveal_code(req, current_user.username, as_requester=False)
+    return jsonify({"ok": code is not None, "code": code, "message": message})
 
 
 @bp.route("/exportar.csv")

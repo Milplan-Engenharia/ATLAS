@@ -28,7 +28,7 @@ from atlas.agendamento import claim, finish  # noqa: E402
 from atlas.config import BASE_DIR  # noqa: E402
 from atlas.extensions import db  # noqa: E402
 from atlas.timezone import BRASILIA  # noqa: E402
-from atlas.unlock_requests import get_config, process_requests  # noqa: E402
+from atlas.unlock_requests import get_config, process_requests, retry_form_errors  # noqa: E402
 
 LOG_PATH = os.path.join(BASE_DIR, "logs", "processar_solicitacoes.log")
 
@@ -56,6 +56,13 @@ def setup_logging() -> None:
 def run(agendado: bool) -> int:
     app = create_app()
     with app.app_context():
+        # Formulário do ATLAS: repete os desbloqueios que falharam no Absolute (independe do SharePoint).
+        retry = retry_form_errors()
+        if retry.read:
+            log.info("Formulário do ATLAS: %s nova(s) tentativa(s): %s desbloqueada(s), %s com erro.",
+                     retry.read, retry.unlocked, retry.errors)
+        for message in retry.messages:
+            log.warning(message)
         if not get_config().enabled:
             return 0  # função desativada em Configurações: nada a fazer, sem poluir o log
         if agendado and not claim("sharepoint"):

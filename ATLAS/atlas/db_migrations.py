@@ -69,6 +69,15 @@ _COLUMNS = [
     ("users", "access_decided_at", "DATETIME"),
     ("users", "access_decided_by", "VARCHAR(80)"),
     ("users", "last_login_at", "DATETIME"),
+    ("unlock_requests", "origem", "VARCHAR(20) NOT NULL DEFAULT 'sharepoint'"),
+    ("unlock_requests", "matricula", "VARCHAR(20)"),
+    ("unlock_requests", "colaborador_nome", "VARCHAR(200)"),
+    ("unlock_requests", "filial", "VARCHAR(120)"),
+    ("unlock_requests", "termo_file", "VARCHAR(255)"),
+    ("unlock_requests", "termo_original_name", "VARCHAR(255)"),
+    ("unlock_requests", "termo_content_type", "VARCHAR(100)"),
+    ("unlock_requests", "submitted_by_user_id", "INTEGER"),
+    ("unlock_requests", "freeze_request_uid", "VARCHAR(64)"),
 ]
 
 

@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% from "_solicitacoes.html" import status_badge, origem_badge with context %}
+{% block title %}Solicitação de desbloqueio{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Patrimônio {{ r.patrimonio }} · enviada em {{ r.submitted_at|brt('%d/%m/%Y %H:%M') }} por {{ r.submitted_by or '—' }}</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('desbloqueio.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
+{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+    <div class="col-12 col-lg-6">
+        <div class="card mb-0 h-100">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Dados enviados</h3>
+                <div class="card-tools">{{ origem_badge(r) }}</div>
+            </div>
+            <div class="card-body">
+                <dl class="row mb-0 small">
+                    <dt class="col-5">Situação</dt><dd class="col-7" data-status>{{ status_badge(r) }}</dd>
+                    {% if r.reason %}<dt class="col-5">Motivo</dt><dd class="col-7 text-danger">{{ r.reason }}</dd>{% endif %}
+                    <dt class="col-5">Patrimônio</dt><dd class="col-7 fw-semibold">{{ r.patrimonio }}</dd>
+                    <dt class="col-5">Número de série</dt><dd class="col-7"><code class="text-body">{{ r.serie }}</code></dd>
+                    <dt class="col-5">Máquina (Absolute)</dt><dd class="col-7">{{ r.device_name or '—' }}</dd>
+                    <dt class="col-5">Obra</dt><dd class="col-7">{{ r.filial or '—' }}</dd>
+                    <dt class="col-5">Colaborador</dt><dd class="col-7">{{ r.colaborador_nome or '—' }} <span class="text-secondary">(mat. {{ r.matricula or '—' }})</span></dd>
+                    <dt class="col-5">Termo</dt>
+                    <dd class="col-7">
+                        {% if r.termo_file %}
+                            <a href="{{ url_for('desbloqueio.termo', request_id=r.id) }}" target="_blank" rel="noopener">
+                                <i class="bi bi-file-earmark-text me-1"></i>{{ r.termo_original_name or 'termo' }}</a>
+                        {% else %}—{% endif %}
+                    </dd>
+                    {% if r.decided_by %}<dt class="col-5">Análise da TI</dt><dd class="col-7">{{ r.decided_by }} em {{ r.decided_at|brt('%d/%m/%Y %H:%M') }}</dd>{% endif %}
+                </dl>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-6">
+        {% if r.status == 'recusada' %}
+        <div class="card card-outline card-secondary mb-0 h-100">
+            <div class="card-body">
+                <h5><i class="bi bi-x-circle me-1"></i>A máquina não foi desbloqueada</h5>
+                <p class="mb-2">{{ r.reason }}</p>
+                <p class="small text-secondary mb-0">Confira os números nas etiquetas e
+                    <a href="{{ url_for('desbloqueio.index', patrimonio=r.patrimonio, serie=r.serie, matricula=r.matricula, colaborador_nome=r.colaborador_nome) }}#formulario">envie de novo</a>.</p>
+            </div>
+        </div>
+        {% elif r.status == 'rebloqueada' %}
+        <div class="card card-outline card-danger mb-0 h-100">
+            <div class="card-body">
+                <h5><i class="bi bi-lock-fill me-1"></i>Máquina bloqueada de novo pela TI</h5>
+                <p class="mb-0">{{ r.reason }} Envie uma nova solicitação com o termo correto.</p>
+            </div>
+        </div>
+        {% else %}
+        <div class="card card-outline card-primary mb-0 h-100" data-situacao-url="{{ url_for('desbloqueio.situacao', request_id=r.id) }}"
+             {% if is_requester %}data-codigo-url="{{ url_for('desbloqueio.codigo', request_id=r.id) }}"{% endif %}>
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-activity me-1"></i>Situação no Absolute</h3></div>
+            <div class="card-body">
+                <p class="mb-1" data-absolute-text><span class="spinner-border spinner-border-sm me-1"></span>Consultando o Absolute...</p>
+                <p class="small text-secondary mb-3" data-absolute-detail></p>
+
+                {% if is_requester %}
+                <div class="border rounded p-3 bg-body-tertiary" data-codigo-box>
+                    <h6 class="fw-semibold mb-1"><i class="bi bi-key me-1"></i>Código de desbloqueio</h6>
+                    <p class="small text-secondary mb-2" data-codigo-hint>
+                        Se a máquina continuar bloqueada {{ wait_minutes }} minutos depois do desbloqueio, peça aqui o código para digitar na tela de bloqueio.
+                    </p>
+                    <button type="button" class="btn btn-warning btn-sm" data-codigo-btn disabled>
+                        <i class="bi bi-key me-1"></i>Solicitar código de desbloqueio
+                    </button>
+                    <div class="mt-3 d-none" data-codigo-result>
+                        <div class="small text-secondary">Digite na tela de bloqueio da máquina e pressione Enter:</div>
+                        <div class="display-6 font-monospace fw-semibold user-select-all" data-codigo-value></div>
+                        <div class="small text-secondary">O código vale uma vez. A visualização fica registrada.</div>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+    const card = document.querySelector('[data-situacao-url]');
+    if (!card) return;
+    const text = card.querySelector('[data-absolute-text]');
+    const detail = card.querySelector('[data-absolute-detail]');
+    const btn = card.querySelector('[data-codigo-btn]');
+    const hint = card.querySelector('[data-codigo-hint]');
+    let secondsToCode = null;
+    let released = false;
+    let codePossible = false;
+
+    function renderCountdown() {
+        if (!btn) return;
+        if (released) {
+            btn.disabled = true;
+            hint.textContent = 'O Absolute já registrou a máquina como desbloqueada: reinicie a máquina se a tela de bloqueio ainda aparecer.';
+            return;
+        }
+        if (!codePossible) {
+            btn.disabled = true;
+            hint.textContent = 'O código não está disponível para esta solicitação. Procure a TI da sede.';
+            return;
+        }
+        if (secondsToCode > 0) {
+            const m = Math.floor(secondsToCode / 60), s = String(secondsToCode % 60).padStart(2, '0');
+            btn.disabled = true;
+            hint.textContent = `Aguarde o desbloqueio automático. O código pode ser pedido em ${m}:${s}.`;
+        } else {
+            btn.disabled = false;
+            hint.textContent = 'A máquina continua bloqueada? Peça o código e digite-o na tela de bloqueio.';
+        }
+    }
+
+    async function refresh() {
+        try {
+            const response = await fetch(card.dataset.situacaoUrl, {headers: {'X-Requested-With': 'fetch'}});
+            const data = await response.json();
+            codePossible = data.code_possible;
+            secondsToCode = data.seconds_to_code;
+            released = !!data.released;
+            if (data.absolute_ok === false) {
+                text.innerHTML = '<i class="bi bi-question-circle me-1"></i>Situação no Absolute indisponível.';
+                detail.textContent = data.absolute_error || '';
+            } else if (data.released) {
+                text.innerHTML = '<i class="bi bi-unlock-fill text-success me-1"></i><strong>Máquina desbloqueada no Absolute.</strong>';
+                detail.textContent = data.absolute_at ? `Registrado em ${data.absolute_at}.` : '';
+            } else if (data.absolute_status) {
+                text.innerHTML = '<i class="bi bi-hourglass-split text-warning me-1"></i>Desbloqueio enviado; aguardando a máquina se conectar.';
+                detail.textContent = `Último status no Absolute: ${data.absolute_status}${data.absolute_at ? ' (' + data.absolute_at + ')' : ''}.`;
+            } else if (data.status === 'erro') {
+                text.innerHTML = '<i class="bi bi-exclamation-triangle text-danger me-1"></i>O Absolute não aceitou o desbloqueio ainda; o ATLAS tenta de novo sozinho.';
+                detail.textContent = data.reason || '';
+            }
+            renderCountdown();
+        } catch (err) {
+            text.textContent = 'Não foi possível consultar a situação agora.';
+        }
+    }
+
+    refresh();
+    setInterval(refresh, 30000);
+    setInterval(() => { if (secondsToCode > 0) { secondsToCode -= 1; renderCountdown(); } }, 1000);
+
+    if (btn) {
+        btn.addEventListener('click', async () => {
+            if (!confirm('Pedir o código de desbloqueio? A visualização fica registrada.')) return;
+            btn.disabled = true;
+            try {
+                const response = await fetch(card.dataset.codigoUrl, {method: 'POST', headers: {'X-Requested-With': 'fetch'}});
+                const data = await response.json();
+                if (data.ok) {
+                    card.querySelector('[data-codigo-value]').textContent = data.code;
+                    card.querySelector('[data-codigo-result]').classList.remove('d-none');
+                } else {
+                    alert(data.message || 'Não foi possível obter o código.');
+                    btn.disabled = false;
+                }
+            } catch (err) {
+                alert('Falha ao pedir o código. Tente de novo.');
+                btn.disabled = false;
+            }
+        });
+    }
+})();
+</script>
+{% endblock %}

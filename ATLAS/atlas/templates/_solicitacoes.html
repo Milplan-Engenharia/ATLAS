@@ -7,8 +7,40 @@
     <span class="badge {{ colors.get(r.status, 'text-bg-secondary') }}">{{ r.status_label }}</span>
 {% endmacro %}
 
-{# Link para o termo: o arquivo fica no SharePoint (no item da lista ou no link da coluna do termo). #}
+{# Origem da solicitação: formulário do ATLAS ou lista do SharePoint. #}
+{% macro origem_badge(r) %}
+    <span class="badge {{ 'text-bg-primary' if r.is_atlas else 'text-bg-light border' }} fw-normal">{{ r.origem_label }}</span>
+{% endmacro %}
+
+{# Colaborador que recebe a máquina (matrícula + nome). #}
+{% macro colaborador(r) %}
+    {% if r.colaborador_nome or r.matricula %}
+        <div>{{ r.colaborador_nome or '—' }}</div><div class="small text-secondary">Mat. {{ r.matricula or '—' }}</div>
+    {% else %}—{% endif %}
+{% endmacro %}
+
+{# Código de desbloqueio do Absolute: oculto até o clique; cada visualização é registrada
+   (POST geral.codigo_solicitacao — script em geral.html). #}
+{% macro codigo_cell(r) %}
+    {% if r.device_uid and r.freeze_request_uid %}
+        <span class="text-nowrap" data-code-box>
+            <code class="text-body me-1" data-code-value>••••••••</code>
+            <button type="button" class="btn btn-outline-secondary btn-sm py-0" data-code-url="{{ url_for('geral.codigo_solicitacao', request_id=r.id) }}"
+                    title="Mostrar o código de desbloqueio (a visualização fica registrada)"><i class="bi bi-eye"></i></button>
+        </span>
+    {% elif r.device_uid %}
+        <span class="small text-secondary" title="Bloqueio feito fora do ATLAS: o código está no console do Absolute">no console</span>
+    {% else %}—{% endif %}
+{% endmacro %}
+
+{# Link para o termo: no ATLAS (formulário do ATLAS) ou no SharePoint (item da lista ou link da coluna do termo). #}
 {% macro termo_link(r) %}
+    {% if r.termo_file %}
+        <a href="{{ url_for('desbloqueio.termo', request_id=r.id) }}" target="_blank" rel="noopener"
+           class="btn btn-outline-primary btn-sm py-0 text-nowrap mb-1" title="{{ r.termo_original_name or '' }}">
+            <i class="bi bi-file-earmark-text me-1"></i>Ver termo
+        </a>
+    {% endif %}
     {% for url in r.termo_links %}
         <a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-sm py-0 text-nowrap mb-1">
             <i class="bi bi-file-earmark-text me-1"></i>Termo{{ (' ' ~ loop.index) if r.termo_links|length > 1 }}
@@ -33,8 +65,10 @@
             <th>Patrimônio</th>
             <th>Número de série</th>
             <th>Máquina (Absolute)</th>
+            <th>Colaborador</th>
             <th>Enviada por</th>
             <th data-no-sort>Termo</th>
+            {% if actions %}<th data-no-sort>Código</th>{% endif %}
             {% if actions %}<th class="text-end pe-3" data-no-sort>Validação do termo</th>{% else %}<th>Situação</th>{% endif %}
         </tr>
     </thead>
@@ -44,9 +78,11 @@
             <td class="ps-3 small text-nowrap">{{ (r.unlocked_at or r.processed_at)|brt('%d/%m/%Y %H:%M') }}</td>
             <td class="fw-semibold">{{ r.patrimonio }}</td>
             <td><code class="text-body">{{ r.serie }}</code></td>
-            <td>{{ r.device_name or '—' }}</td>
-            <td class="small">{{ r.submitted_by or '—' }}<div class="text-secondary">{{ r.submitted_at|brt('%d/%m %H:%M') }}</div></td>
+            <td>{{ r.device_name or '—' }}{% if r.filial %}<div class="small text-secondary">{{ r.filial }}</div>{% endif %}</td>
+            <td class="small">{{ colaborador(r) }}</td>
+            <td class="small">{{ r.submitted_by or '—' }}<div class="text-secondary">{{ r.submitted_at|brt('%d/%m %H:%M') }} · {{ origem_badge(r) }}</div></td>
             <td>{{ termo_link(r) }}</td>
+            {% if actions %}<td>{{ codigo_cell(r) }}</td>{% endif %}
             {% if actions %}
             <td class="text-end pe-3 text-nowrap">
                 {% if r.status == 'aguardando_aprovacao' %}
@@ -85,24 +121,28 @@
             <th>Patrimônio</th>
             <th>Número de série</th>
             <th>Máquina (Absolute)</th>
+            <th>Colaborador</th>
             <th>Situação</th>
             <th data-no-sort>Termo</th>
+            <th data-no-sort>Código</th>
             <th>Analista</th>
         </tr>
     </thead>
     <tbody>
         {% for r in rows %}
         <tr>
-            <td class="ps-3 small text-nowrap">{{ r.submitted_at|brt('%d/%m/%Y %H:%M') }}</td>
+            <td class="ps-3 small text-nowrap">{{ r.submitted_at|brt('%d/%m/%Y %H:%M') }}<div>{{ origem_badge(r) }}</div></td>
             <td class="small">{{ r.submitted_by or '—' }}</td>
             <td class="fw-semibold">{{ r.patrimonio or '—' }}</td>
             <td><code class="text-body">{{ r.serie or '—' }}</code></td>
-            <td>{{ r.device_name or '—' }}</td>
+            <td>{{ r.device_name or '—' }}{% if r.filial %}<div class="small text-secondary">{{ r.filial }}</div>{% endif %}</td>
+            <td class="small">{{ colaborador(r) }}</td>
             <td>
                 {{ status_badge(r) }}
                 {% if r.reason %}<div class="small text-secondary text-wrap" style="max-width: 22rem;">{{ r.reason }}</div>{% endif %}
             </td>
             <td>{{ termo_link(r) }}</td>
+            <td>{{ codigo_cell(r) }}</td>
             <td class="small">
                 {% if r.decided_by %}{{ r.decided_by }}<div class="text-secondary">{{ r.decided_at|brt('%d/%m %H:%M') }}</div>{% else %}—{% endif %}
             </td>

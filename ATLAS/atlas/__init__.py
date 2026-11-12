@@ -37,6 +37,7 @@ def create_app(config_class=Config):
     from atlas.blueprints import (
         contratados,
         dashboard,
+        desbloqueio,
         devolucao,
         faturamento,
         geral,
@@ -62,6 +63,7 @@ def create_app(config_class=Config):
     app.register_blueprint(modulo4.bp)
     app.register_blueprint(modulo5.bp)
     app.register_blueprint(devolucao.bp)
+    app.register_blueprint(desbloqueio.bp)
     app.register_blueprint(modulo6.bp)
     app.register_blueprint(contratados.bp)
     app.register_blueprint(m365.bp)

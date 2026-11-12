@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 
-from flask_login import login_required
-from flask import Blueprint, current_app, redirect, render_template, url_for
+from flask_login import current_user, login_required
+from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
 from atlas.models import AbsoluteCredential, AuditLog, EmcCredential, ProtheusCredential, SyncState
 from atlas.extensions import db
@@ -16,6 +16,8 @@ bp = Blueprint("dashboard", __name__)
 @bp.route("/")
 @login_required
 def index():
+    if current_user.is_obra:
+        return _inicio_obra()
     absolute_cred = db.session.get(AbsoluteCredential, 1)
     protheus_cred = db.session.get(ProtheusCredential, 1)
     emc_cred = db.session.get(EmcCredential, 1)
@@ -43,6 +45,32 @@ def index():
         licencas_dias=EXPIRING_DAYS,
         today_brt=today_brasilia(),
     )
+
+
+def _inicio_obra():
+    """Início do perfil Obra: acesso rápido configurável + indicadores por obra (atlas/inicio_obra.py)."""
+    from atlas import inicio_obra
+
+    return render_template(
+        "inicio_obra.html",
+        links=inicio_obra.selected_links(current_user),
+        all_links=inicio_obra.QUICK_LINKS,
+        stats=inicio_obra.obra_stats(current_user.obra_filiais),
+        termos_days=inicio_obra.TERMOS_DAYS,
+        absolute_sync=SyncState.query.filter_by(source="absolute").first(),
+        emc_sync=SyncState.query.filter_by(source="emc").first(),
+    )
+
+
+@bp.route("/acesso-rapido", methods=["POST"])
+@login_required
+def acesso_rapido():
+    """Botões do acesso rápido escolhidos pelo usuário (tela Início do perfil Obra)."""
+    from atlas import inicio_obra
+
+    inicio_obra.save_links(current_user, request.form.getlist("atalho"))
+    flash("Acesso rápido atualizado.", "success")
+    return redirect(url_for("dashboard.index"))
 
 
 @bp.route("/sincronizar", methods=["POST"])
