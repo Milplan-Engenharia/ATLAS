@@ -184,8 +184,8 @@
                             <td class="text-end pe-3">{{ configured_badge(absolute_configured) }}</td>
                         </tr>
                         <tr>
-                            <td class="ps-3"><div class="fw-semibold">Softwares instalados (Absolute)</div><div class="small text-secondary">{{ synced_at(softwares_sync) }}{% if softwares_sync and softwares_sync.last_synced_at %} — {{ softwares_sync.device_count }} instalação(ões){% endif %} · atualização automática de madrugada</div></td>
-                            <td class="text-end pe-3">{{ configured_badge(absolute_configured) }}</td>
+                            <td class="ps-3"><div class="fw-semibold">Softwares instalados (Easy Inventory)</div><div class="small text-secondary">{{ synced_at(softwares_sync) }}{% if softwares_sync and softwares_sync.last_synced_at %} — {{ softwares_sync.device_count }} instalação(ões){% endif %} · atualização automática de madrugada</div></td>
+                            <td class="text-end pe-3">{{ configured_badge(ei_configured) }}</td>
                         </tr>
                         <tr>
                             <td class="ps-3"><div class="fw-semibold">EMC (API Itens Contrato)</div><div class="small text-secondary">{{ synced_at(emc_sync) }}</div></td>

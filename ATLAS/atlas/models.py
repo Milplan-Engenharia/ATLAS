@@ -699,13 +699,49 @@ class EmcReceipt(db.Model):
         return self.STATUS_LABELS.get(self.status, self.status)
 
 
-class InstalledSoftware(db.Model):
-    """Cache local dos softwares instalados por dispositivo, retornados pelo Absolute
-    (GET /v3/reporting/applications) — Módulo 6.
+class EasyInventoryCredential(db.Model):
+    """Acesso à API do Easy Inventory (fonte dos softwares instalados — tela Softwares,
+    blacklist/whitelist). Linha única (id=1). Ver atlas/easy_inventory_client.py."""
 
-    Mesma lógica de cache dos dispositivos: upsert por chave estável da fonte
-    (`deviceAppId`, uma linha por dispositivo x aplicativo) + poda do que não veio mais
-    (`data_sync.sync_softwares`).
+    __tablename__ = "easy_inventory_credential"
+
+    id = db.Column(db.Integer, primary_key=True)
+    base_url = db.Column(db.String(255), nullable=False, default="https://api.easyinventory.com.br/v1")
+    token_encrypted = db.Column(db.Text, nullable=False, default="")
+    id_company = db.Column(db.Integer, nullable=True)  # filtro idCompany (opcional)
+    # Campo do computador (ou campo personalizado) com o número de série; vazio = automático.
+    serial_field = db.Column(db.String(120), nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.token_encrypted)
+
+
+class EasyInventoryComputer(db.Model):
+    """Computadores do Easy Inventory (API.004): só o id, o número de série — que liga o
+    computador à máquina do Absolute (`device_uid`) e ao resto do ATLAS — e a data do último
+    inventário. Recriada a cada sincronização de softwares (`data_sync.sync_softwares`)."""
+
+    __tablename__ = "easy_inventory_computers"
+
+    id = db.Column(db.Integer, primary_key=True)  # id do computador no Easy Inventory
+    serial_number = db.Column(db.String(120), nullable=True)
+    last_inventory = db.Column(db.Date, nullable=True)  # lastInventory
+    device_uid = db.Column(db.String(64), nullable=True, index=True)  # máquina do Absolute (pelo número de série)
+    last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class InstalledSoftware(db.Model):
+    """Cache local dos softwares instalados por dispositivo, retornados pelo Easy Inventory
+    (API.005 computer/software + catálogo API.027 software) — tela Softwares.
+
+    Upsert por chave estável (`ei:<idComputer>:<idSoftware>`, uma linha por computador x
+    software) + poda do que não veio mais (`data_sync.sync_softwares`). `device_uid` é a
+    máquina do Absolute com o mesmo número de série; computador do Easy Inventory sem máquina
+    correspondente fica com `ei:<idComputer>` (não aparece nas listagens, que partem das
+    máquinas com agente ativo no Absolute). `last_scan_at` = último inventário do computador.
+    Até 11/2026 a fonte era o Absolute (GET /v3/reporting/applications).
     """
 
     __tablename__ = "installed_software"

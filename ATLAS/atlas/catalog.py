@@ -124,13 +124,13 @@ _CATEGORIES = (
     _category(
         "softwares",
         "Softwares",
-        "Softwares instalados nas máquinas (Absolute) x blacklist/whitelist definidas pela TI.",
+        "Softwares instalados nas máquinas (Easy Inventory) x blacklist/whitelist definidas pela TI.",
         (
             ToolModule(
                 "modulo6",
                 "Geral",
                 "modulo6.index",
-                "Softwares instalados nas máquinas (Absolute) x blacklist/whitelist definidas pela TI.",
+                "Softwares instalados nas máquinas (Easy Inventory) x blacklist/whitelist definidas pela TI.",
                 first=True,
                 log_label="Softwares",
             ),

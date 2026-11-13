@@ -53,7 +53,7 @@
 </table>
 {% else %}
 <p class="small text-secondary mb-1">
-    {{ 'Todos os softwares desta máquina estão na whitelist.' if hidden else 'O Absolute ainda não reportou softwares desta máquina.' }}
+    {{ 'Todos os softwares desta máquina estão na whitelist.' if hidden else ('O Easy Inventory não reportou softwares desta máquina.' if ei_computer else 'Máquina não encontrada no Easy Inventory pelo número de série.') }}
 </p>
 {% endif %}
 <div class="small text-secondary">

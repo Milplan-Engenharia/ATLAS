@@ -574,6 +574,8 @@ Depois de validar o servidor:
 - [ ] Configurações → Conexões → Comprovantes EMC: **Testar conexão** acessa a caixa
       `automation@milplan.com.br` (aplicativo com Mail.Read); **Ler comprovantes da EMC** no
       Envio à Obra registra os desktops dos comprovantes
+- [ ] Configurações → Easy Inventory: token salvo, **Testar conexão** mostra computadores com número de
+      série ligados a máquinas do Absolute (se não, informar o "Campo do número de série")
 - [ ] Tarefa "ATLAS - Softwares" executa com código 0 (`logs\sync_softwares.log`); para rodar
       fora do horário: `Start-ScheduledTask "ATLAS - Softwares"`
 - [ ] Backup gerou um arquivo em `\\fileserver\backup\ATLAS`

@@ -4,14 +4,14 @@
 {% from "_listagem.html" import sync_info, device_table with context %}
 {% block title %}Softwares{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">Softwares instalados nas máquinas (Absolute), conferidos contra a blacklist e a whitelist definidas pela TI.</p>
+<p class="text-secondary mb-0 small">Softwares instalados nas máquinas (Easy Inventory), conferidos contra a blacklist e a whitelist definidas pela TI. Bloqueio e desbloqueio pelo Absolute.</p>
 {% endblock %}
 {% block page_actions %}
 <div class="d-flex gap-2">
     <form method="post" action="{{ url_for('modulo6.sincronizar') }}">
         <input type="hidden" name="visao" value="{{ visao }}">
         <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if not can_sync or not absolute_configured }}
-                title="Absolute (dispositivos) + EMC. O inventário de softwares é atualizado automaticamente toda madrugada.">
+                title="Absolute (dispositivos) + EMC. O inventário de softwares (Easy Inventory) é atualizado automaticamente toda madrugada.">
             <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
         </button>
     </form>
@@ -25,6 +25,12 @@
 
 {% block content %}
 {{ absolute_hint(absolute_configured) }}
+{% if not ei_configured %}
+<div class="callout callout-warning mb-3">
+    <i class="bi bi-pc-display me-1"></i>Os softwares instalados vêm do <strong>Easy Inventory</strong>, que ainda não está configurado.
+    {% if current_user.is_admin %}<a href="{{ url_for('settings.index') }}#tab-easy-inventory">Informe o token em Configurações › Easy Inventory</a>.{% else %}Peça a um administrador do ATLAS.{% endif %}
+</div>
+{% endif %}
 {% set software_synced = software_sync_state and software_sync_state.last_synced_at %}
 
 <div class="row g-3 mb-3">
@@ -43,8 +49,8 @@
         {{ sync_info() }}
         <div class="small text-secondary">
             {% if software_synced %}
-                <i class="bi bi-app-indicator me-1"></i>Softwares: {{ software_sync_state.last_synced_at|brt }} por {{ software_sync_state.last_synced_by }}
-                — {{ software_sync_state.device_count }} instalação(ões)
+                <i class="bi bi-app-indicator me-1"></i>Softwares (Easy Inventory): {{ software_sync_state.last_synced_at|brt }} por {{ software_sync_state.last_synced_by }}
+                — {{ software_sync_state.device_count }} instalação(ões){% if ei_computers %}, {{ ei_matched }} de {{ ei_computers }} computador(es) ligados às máquinas pelo número de série{% endif %}
             {% else %}
                 <i class="bi bi-cloud-slash me-1"></i>Softwares: dados ainda não atualizados
             {% endif %}
@@ -105,7 +111,7 @@
                         {% if item.versions %}<div class="small text-secondary fw-normal">{{ item.versions|sort|join(', ')|truncate(80) }}</div>{% endif %}
                     </td>
                     <td>{{ item.first_seen.publisher or '—' }}</td>
-                    <td class="small">{{ item.first_seen.first_seen_at|brt('%d/%m/%Y %H:%M') }}</td>
+                    <td class="small" data-sort="{{ item.first_seen.first_seen_at.isoformat() }}">{{ item.first_seen.first_seen_at|brt('%d/%m/%Y') }}</td>
                     <td class="text-end">{{ item.devices|length }}</td>
                     <td>
                         {% if item.status == 'blacklist' %}
@@ -168,7 +174,7 @@
         {% endif %}
     </div>
     <div class="card-footer small text-secondary">
-        Data da primeira detecção do software em qualquer máquina do parque (Absolute). Clique em um software para ver as máquinas.
+        Data em que o software apareceu pela primeira vez em uma máquina do parque (inclusão no Easy Inventory). Clique em um software para ver as máquinas.
         {% if recent_hidden %} {{ recent_hidden }} novo(s) escondido(s) pela whitelist.{% endif %}
     </div>
 </div>
@@ -196,7 +202,7 @@
     {{ empty_state('bi-cloud-download', 'Atualize os dados para carregar a lista de máquinas do Absolute.') }}
 
 {% elif not software_synced %}
-    {{ empty_state('bi-moon-stars', 'O inventário de softwares ainda não foi carregado. Ele é atualizado automaticamente toda madrugada pela tarefa agendada "ATLAS - Softwares" do servidor.') }}
+    {{ empty_state('bi-moon-stars', 'O inventário de softwares do Easy Inventory ainda não foi carregado. Ele é atualizado automaticamente toda madrugada pela tarefa agendada "ATLAS - Softwares" do servidor (ou em Configurações › Easy Inventory › Executar agora).') }}
 
 {% elif visao == 'inconformidades' %}
     {% if devices %}
@@ -206,7 +212,7 @@
     {% elif total_count %}
         {{ empty_state('bi-search', 'Nenhuma máquina encontrada com os filtros aplicados.') }}
     {% elif not blacklist_count %}
-        {{ empty_state('bi-list-check', 'Nenhum software cadastrado na blacklist ainda (Configurações > Absolute > Softwares).') }}
+        {{ empty_state('bi-list-check', 'Nenhum software cadastrado na blacklist ainda (Configurações › Easy Inventory).') }}
     {% else %}
         {{ empty_state('bi-check2-circle', 'Nenhuma máquina com software em blacklist no momento.') }}
     {% endif %}
@@ -234,7 +240,7 @@
                         <th>Patrimônio</th>
                         <th class="text-end">Softwares</th>
                         <th>Situação</th>
-                        <th>Última verificação</th>
+                        <th title="Data do último inventário da máquina no Easy Inventory">Último inventário</th>
                         <th>Última ação</th>
                     </tr>
                 </thead>
@@ -261,10 +267,15 @@
                             {% elif s.total %}
                                 <span class="badge text-bg-success"><i class="bi bi-check-lg me-1"></i>Conforme</span>
                             {% else %}
-                                <span class="badge text-bg-secondary" title="O Absolute ainda não reportou softwares desta máquina">Sem inventário</span>
+                                {% if d.device_uid in ei_by_device %}
+                                <span class="badge text-bg-secondary" title="O Easy Inventory não reportou softwares desta máquina">Sem inventário</span>
+                                {% else %}
+                                <span class="badge text-bg-warning" title="Nenhum computador do Easy Inventory com o número de série desta máquina">Fora do Easy Inventory</span>
+                                {% endif %}
                             {% endif %}
                         </td>
-                        <td class="small">{{ s.last_scan_at|brt or '—' }}</td>
+                        {% set inv = ei_by_device.get(d.device_uid) %}
+                        <td class="small" data-sort="{{ inv.isoformat() if inv else '' }}">{{ inv.strftime('%d/%m/%Y') if inv else '—' }}</td>
                         <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
                     </tr>
                     <tr class="m6-detail-row d-none" id="m6-detail-{{ loop.index }}">

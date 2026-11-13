@@ -1,8 +1,9 @@
 """Módulo 6 — Softwares.
 
-Softwares instalados em cada máquina (Absolute, GET /v3/reporting/applications, cache
-`installed_software`) conferidos contra a blacklist/whitelist cadastrada em
-Configurações > Absolute > Softwares (`atlas/software_rules.py`):
+Softwares instalados em cada máquina (Easy Inventory — computadores ligados às máquinas do
+Absolute pelo número de série, cache `installed_software`, `data_sync.sync_softwares`)
+conferidos contra a blacklist/whitelist cadastrada em Configurações > Easy Inventory
+(`atlas/software_rules.py`):
 
 - blacklist: software que não deveria estar instalado — a máquina vira inconformidade;
 - whitelist: software que não precisa ser exibido aqui.
@@ -16,8 +17,9 @@ Duas visões, alternadas por uma chave na tela (`?visao=`):
   blacklist/whitelist; "Confirmar" leva a uma tela de confirmação (`/softwares/confirmar`)
   antes de gravar (`/softwares/aplicar`), com log em Registro > Listas de softwares.
 
-Mesmas regras de listagem do resto do ATLAS: só máquinas com agente ativo no Absolute;
-Filial/Patrimônio pela EMC.
+Mesmas regras de listagem do resto do ATLAS: só máquinas com agente ativo no Absolute
+(bloqueio/desbloqueio continuam pelo Absolute); Filial/Patrimônio pela EMC. "Último
+inventário" = data do último inventário do computador no Easy Inventory.
 """
 import csv
 import io
@@ -40,6 +42,8 @@ from atlas.extensions import db
 from atlas.models import (
     AbsoluteCredential,
     Device,
+    EasyInventoryComputer,
+    EasyInventoryCredential,
     InstalledSoftware,
     SoftwareFirstSeen,
     SoftwareRule,
@@ -111,6 +115,18 @@ class DeviceSoftware:
         if self.blacklisted:
             return SITUACAO_INCONFORME
         return SITUACAO_OK if self.total else SITUACAO_SEM_INVENTARIO
+
+
+def _ei_by_device() -> dict:
+    """device_uid -> data do último inventário no Easy Inventory (máquinas ligadas pelo
+    número de série; com mais de um computador, o inventário mais recente)."""
+    result = {}
+    for uid, last in db.session.query(EasyInventoryComputer.device_uid, EasyInventoryComputer.last_inventory).filter(
+        EasyInventoryComputer.device_uid.isnot(None)
+    ):
+        if uid not in result or (last and (result[uid] is None or last > result[uid])):
+            result[uid] = last
+    return result
 
 
 def _visao() -> str:
@@ -198,6 +214,7 @@ def _build_listing(visao: str):
         "filial_by_device": filial_by_device,
         "imobilizado_by_device": imobilizado_by_device,
         "classifier": classifier,
+        "ei_by_device": _ei_by_device(),
     }
 
 
@@ -336,6 +353,7 @@ def index():
 
     visao = _visao()
     absolute_cred = db.session.get(AbsoluteCredential, 1)
+    ei_cred = db.session.get(EasyInventoryCredential, 1)
     sync_states = {s.source: s for s in SyncState.query.all()}
     listing = _build_listing(visao)
     summaries = listing["summaries"]
@@ -370,6 +388,9 @@ def index():
         secoes=get_pref(current_user.id, PREF_SECOES, {}) or {},
         switch_url_inconformidades=_switch_url(VISAO_INCONFORMIDADES),
         absolute_configured=bool(absolute_cred and absolute_cred.is_configured()),
+        ei_configured=bool(ei_cred and ei_cred.is_configured()),
+        ei_computers=EasyInventoryComputer.query.count(),
+        ei_matched=EasyInventoryComputer.query.filter(EasyInventoryComputer.device_uid.isnot(None)).count(),
         sync_state=sync_states.get("absolute"),
         emc_sync_state=sync_states.get("emc"),
         software_sync_state=sync_states.get("softwares"),
@@ -402,7 +423,8 @@ def dispositivo(device_uid):
     if device is None:
         abort(404)
     items, hidden = _device_softwares(device_uid, SoftwareClassifier())
-    return render_template("_modulo6_softwares.html", device=device, items=items, hidden=hidden)
+    ei_computer = EasyInventoryComputer.query.filter_by(device_uid=device_uid).first()
+    return render_template("_modulo6_softwares.html", device=device, items=items, hidden=hidden, ei_computer=ei_computer)
 
 
 def _marked_from_form() -> list[tuple[str, str]]:
@@ -643,8 +665,8 @@ def exportar_csv():
             "versao",
             "situacao",
             "regra_blacklist",
-            "data_instalacao",
-            "ultima_verificacao",
+            "data_inclusao_easy_inventory",
+            "ultimo_inventario",
         ]
     )
 
@@ -672,8 +694,8 @@ def exportar_csv():
                 row.app_version,
                 "Blacklist" if result.status == STATUS_BLACKLIST else "",
                 result.rule if result.status == STATUS_BLACKLIST else "",
-                format_brasilia(row.installed_at, "%Y-%m-%d %H:%M:%S"),
-                format_brasilia(row.last_scan_at, "%Y-%m-%d %H:%M:%S"),
+                format_brasilia(row.installed_at, "%Y-%m-%d"),
+                format_brasilia(row.last_scan_at, "%Y-%m-%d"),
             ]
         )
 

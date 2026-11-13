@@ -2,6 +2,8 @@ import csv
 import io
 import os
 import re
+import subprocess
+import sys
 from datetime import datetime
 
 from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
@@ -11,12 +13,18 @@ from atlas.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
 from atlas.agendamento import SOURCES, get_schedule, last_sync_at, next_run, read_schedule_form, schedule_summary
 from atlas.auth import require_admin
 from atlas.blueprints.notificacoes import settings_context as notificacoes_context
+from atlas.config import BASE_DIR
+from atlas.data_sync import device_by_serial, softwares_running_since
+from atlas.easy_inventory_client import BASE_URL as EI_BASE_URL
+from atlas.easy_inventory_client import EasyInventoryApiError, EasyInventoryClient, serial_from
 from atlas.emc_client import EmcApiError, EmcClient
 from atlas.emc_lookup import build_emc_info_by_serial, normalize_serial_key
 from atlas.extensions import db
 from atlas.models import (
     AbsoluteCredential,
     Device,
+    EasyInventoryComputer,
+    EasyInventoryCredential,
     EmcContractBranch,
     EmcCredential,
     EmcReceipt,
@@ -124,6 +132,7 @@ def index():
         **notificacoes_context(),
         **m365_settings_context(),
         **login_settings_context(),
+        **_ei_context(),
     )
 
 
@@ -302,12 +311,12 @@ def add_software_rule():
     problem = rule_conflict(list_type, name, SoftwareRule.query.all())
     if problem:
         flash(f"\"{name}\" não adicionado: {problem}." if name else "Informe o nome do software.", "warning")
-        return redirect(url_for("settings.index"))
+        return redirect(url_for("settings.index") + SOFTWARES_ANCHOR)
 
     add_rule(list_type, name, current_user.username, SoftwareRuleLog.ORIGIN_SETTINGS)
     db.session.commit()
     flash(f"\"{name}\" adicionado à {LIST_LABELS[list_type]}.", "success")
-    return redirect(url_for("settings.index"))
+    return redirect(url_for("settings.index") + SOFTWARES_ANCHOR)
 
 
 @bp.route("/absolute/softwares/<int:rule_id>/excluir", methods=["POST"])
@@ -319,7 +328,126 @@ def delete_software_rule(rule_id):
         remove_rule(rule, current_user.username, SoftwareRuleLog.ORIGIN_SETTINGS)
         db.session.commit()
         flash(f"\"{name}\" removido da {label}.", "success")
-    return redirect(url_for("settings.index"))
+    return redirect(url_for("settings.index") + SOFTWARES_ANCHOR)
+
+
+# ---------------------------------------------------------------------------
+# Easy Inventory (fonte dos softwares instalados — tela Softwares e blacklist/whitelist)
+# ---------------------------------------------------------------------------
+EI_TAB = "#tab-easy-inventory"
+SOFTWARES_ANCHOR = "#softwares"  # blacklist/whitelist, na aba do Easy Inventory
+
+
+def _get_ei_credential() -> EasyInventoryCredential:
+    cred = db.session.get(EasyInventoryCredential, 1)
+    if cred is None:
+        cred = EasyInventoryCredential(id=1)
+        db.session.add(cred)
+        db.session.commit()
+    return cred
+
+
+def _ei_context() -> dict:
+    computers = EasyInventoryComputer.query.count()
+    return {
+        "ei_cred": _get_ei_credential(),
+        "ei_computers": computers,
+        "ei_matched": EasyInventoryComputer.query.filter(EasyInventoryComputer.device_uid.isnot(None)).count(),
+        "ei_without_serial": EasyInventoryComputer.query.filter(EasyInventoryComputer.serial_number.is_(None)).count(),
+        "ei_running_since": softwares_running_since(),
+    }
+
+
+@bp.route("/easy-inventory", methods=["POST"])
+@login_required
+def save_easy_inventory():
+    cred = _get_ei_credential()
+    base_url = request.form.get("base_url", "").strip().rstrip("/") or EI_BASE_URL
+    if not base_url.startswith("https://"):
+        flash("O endereço da API do Easy Inventory deve começar com https://.", "danger")
+        return redirect(url_for("settings.index") + EI_TAB)
+    id_company = request.form.get("id_company", "").strip()
+    if id_company and not id_company.isdigit():
+        flash("O id da empresa deve ser um número (ou fique em branco para todas).", "danger")
+        return redirect(url_for("settings.index") + EI_TAB)
+    cred.base_url = base_url
+    cred.id_company = int(id_company) if id_company else None
+    cred.serial_field = " ".join(request.form.get("serial_field", "").split()) or None
+    token = request.form.get("token", "").strip()
+    # Só sobrescreve o token se o analista digitou um novo (o campo é exibido em branco).
+    if token:
+        cred.token_encrypted = encrypt_secret(token)
+    cred.updated_at = datetime.utcnow()
+    cred.updated_by = current_user.username
+    db.session.commit()
+    flash("Configuração do Easy Inventory salva.", "success")
+    return redirect(url_for("settings.index") + EI_TAB)
+
+
+@bp.route("/easy-inventory/sincronizar", methods=["POST"])
+@login_required
+def sync_easy_inventory():
+    """Roda scripts/sync_softwares.py em segundo plano (o mesmo da tarefa "ATLAS - Softwares"):
+    leva alguns minutos; o resultado fica em logs/sync_softwares.log e na linha "Softwares" da
+    tela Softwares. Funciona também no modo de teste (a tarefa agendada não roda nele)."""
+    if not _get_ei_credential().is_configured():
+        flash("Informe e salve o token do Easy Inventory antes de atualizar.", "warning")
+        return redirect(url_for("settings.index") + EI_TAB)
+    since = softwares_running_since()
+    if since:
+        flash(f"Já há uma atualização de softwares em andamento (desde {format_brasilia(since, '%H:%M')}).", "warning")
+        return redirect(url_for("settings.index") + EI_TAB)
+    script = os.path.join(BASE_DIR, "scripts", "sync_softwares.py")
+    flags = 0
+    if os.name == "nt":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    subprocess.Popen([sys.executable, script, "--por", current_user.username], cwd=BASE_DIR, creationflags=flags,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    flash("Atualização dos softwares iniciada em segundo plano (leva alguns minutos). Acompanhe na tela Softwares "
+          "(linha \"Softwares (Easy Inventory)\") ou no log logs/sync_softwares.log.", "success")
+    return redirect(url_for("settings.index") + EI_TAB)
+
+
+@bp.route("/easy-inventory/testar", methods=["POST"])
+@login_required
+def test_easy_inventory():
+    """Lê a 1ª página de computadores: confirma o token e mostra de onde sai o número de
+    série (a documentação da API não traz esse campo explicitamente)."""
+    cred = _get_ei_credential()
+    if not cred.is_configured():
+        flash("Informe e salve o token do Easy Inventory antes de testar.", "warning")
+        return redirect(url_for("settings.index") + EI_TAB)
+    try:
+        client = EasyInventoryClient(decrypt_secret(cred.token_encrypted), cred.id_company, cred.base_url)
+        pages = client.total_pages("computer")
+        computers = client.page("computer", 1) if pages else []
+    except EasyInventoryApiError as exc:
+        flash(f"Falha ao conectar no Easy Inventory: {exc}", "danger")
+        return redirect(url_for("settings.index") + EI_TAB)
+    except Exception as exc:  # cifra corrompida etc.
+        flash(f"Erro inesperado ao testar o Easy Inventory: {exc}", "danger")
+        return redirect(url_for("settings.index") + EI_TAB)
+    if not computers:
+        flash(f"Token aceito, mas o Easy Inventory não devolveu computadores ({pages} página(s)).", "warning")
+        return redirect(url_for("settings.index") + EI_TAB)
+    serials = [serial_from(c, cred.serial_field) for c in computers]
+    found = [s for s in serials if s]
+    find_device = device_by_serial()
+    matched = sum(1 for s in found if find_device(s))
+    keys = sorted({k for c in computers for k, v in c.items() if not isinstance(v, (dict, list))})
+    custom = sorted({f.get("name") for c in computers for f in (c.get("fields") or []) if isinstance(f, dict) and f.get("name")})
+    flash(
+        f"Conexão com o Easy Inventory validada: {pages} página(s) de computadores. Na 1ª página, "
+        f"{len(found)} de {len(computers)} computador(es) com número de série "
+        f"({'campo ' + repr(cred.serial_field) if cred.serial_field else 'detecção automática'}"
+        f"{', ex.: ' + ', '.join(found[:3]) if found else ''}); {matched} ligado(s) a máquinas do Absolute.",
+        "success" if found else "warning",
+    )
+    if len(found) < len(computers):
+        flash("Campos do computador: " + ", ".join(keys)
+              + (". Campos personalizados: " + ", ".join(custom) if custom else ". Nenhum campo personalizado.")
+              + " Se o número de série estiver em outro campo, informe-o em \"Campo do número de série\".", "info")
+    return redirect(url_for("settings.index") + EI_TAB)
 
 
 # ---------------------------------------------------------------------------

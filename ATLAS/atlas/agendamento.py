@@ -194,7 +194,7 @@ SOURCES: dict[str, Source] = {
         ),
         Source(
             "softwares",
-            "Inventário de softwares do Absolute",
+            "Inventário de softwares do Easy Inventory",
             "ATLAS - Softwares",
             60,
             {"enabled": True, "frequency": SourceSchedule.FREQ_DAILY, "weekdays": "0,1,2,3,4,5,6", "send_time": "03:00"},

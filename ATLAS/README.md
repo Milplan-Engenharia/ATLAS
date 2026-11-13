@@ -359,30 +359,46 @@ os notebooks e os comprovantes de entrega da EMC (e-mail) para os desktops.
 Objetivo: acompanhar os softwares instalados em cada máquina e apontar os que não
 deveriam estar instalados.
 
-- **Dados** — tabela `installed_software` (`InstalledSoftware`), cache de
-  `GET /v3/reporting/applications` do Absolute (`AbsoluteClient.list_applications`), uma
-  linha por dispositivo x aplicativo. `atlas/data_sync.py::sync_softwares` segue o padrão
-  dos outros caches: upsert pela chave da API (`deviceAppId`) + poda do que não veio mais
-  (nunca apaga se a resposta vier vazia). Volume medido em 05/10/2026: ~60 mil instalações
-  em 837 máquinas, ~60 s só de API (páginas de 10.000 levam 7–15 s; por isso o cliente usa
-  timeout de 120 s nessa consulta). O token do Absolute precisa ter permissão de leitura de
-  softwares (Software reporting).
-- **Atualização** — só pela tarefa agendada **"ATLAS - Softwares"** (diária, 03:00, criada
-  pelo instalador; `-SoftwaresAt` muda o horário), que roda `scripts/sync_softwares.py`
-  (log em `logs/sync_softwares.log`, novas tentativas em falha passageira do Absolute). O
-  botão **Atualizar dados** das telas não atualiza mais os softwares — é a integração mais
-  pesada (~90 s de API em 07/10/2026). Para rodar fora do horário: `Start-ScheduledTask
-  "ATLAS - Softwares"` no servidor (ou `scripts\sync_softwares.bat`).
+- **Fonte: Easy Inventory** (desde 13/11/2026; antes, o Absolute) — mais confiável para
+  softwares instalados. Configurações → Conexões → **Easy Inventory**: token da API
+  (`EasyInventoryCredential`, cifrado), id da empresa (opcional) e campo do número de série.
+  Cliente em `atlas/easy_inventory_client.py` (documentação em "Documentação
+  Geral/API_Easy_Inventory.pdf"; GET `https://api.easyinventory.com.br/v1/<recurso>?token=`,
+  `page=0` devolve `totalPages`, dados nas páginas 1..N). O bloqueio/desbloqueio continua
+  pelo Absolute, e a lista de máquinas da tela continua sendo a do Absolute (agente ativo).
+- **Dados** — `atlas/data_sync.py::sync_softwares`:
+  1. `computer` (API.004) → tabela `easy_inventory_computers` (`EasyInventoryComputer`): só
+     id, número de série e `lastInventory`; cada computador é ligado à máquina do Absolute
+     pelo número de série (série inteira, sem diferenciar maiúsculas/espaços; senão os
+     últimos 8 caracteres, como com a EMC — `device_by_serial`);
+  2. `software` (API.027, catálogo: nome/fornecedor/versão) + `computer/software` (API.005,
+     computador x software) → cache `installed_software` (`InstalledSoftware`), chave
+     `ei:<idComputer>:<idSoftware>`, upsert + poda do que não veio mais (nunca apaga se a
+     API não devolver computadores). Computador sem máquina correspondente fica com
+     `device_uid = ei:<id>` (fora das listagens). Datas do Easy Inventory não têm hora:
+     gravadas às 12:00 UTC para não mudarem de dia no horário de Brasília.
+  - **Número de série**: a documentação não traz o campo. Automático: campo
+    serialNumber/serial/série do computador ou campo personalizado (`fields`) com
+    "série"/"serial" no nome; ou o campo informado em Configurações. O **Testar conexão**
+    lê a 1ª página de computadores, diz quantos têm série e quantos casam com máquinas do
+    Absolute e, se faltar série, lista os campos disponíveis.
+- **Atualização** — tarefa agendada **"ATLAS - Softwares"** (diária, 03:00, criada pelo
+  instalador; `-SoftwaresAt` muda o horário; agenda em Configurações → Easy Inventory), que
+  roda `scripts/sync_softwares.py` (log em `logs/sync_softwares.log`, novas tentativas em
+  falha passageira). **Atualizar softwares agora** (Configurações → Easy Inventory) roda o
+  mesmo script em segundo plano (`--por <usuário>`; trava `instance/sync_softwares.running`
+  impede duas execuções) — funciona também no modo de teste, em que a tarefa não roda. O
+  botão **Atualizar dados** das telas não atualiza os softwares.
 - **Instalados recentemente pela primeira vez no parque** — seção no topo da tela (períodos
   de 7 a 90 dias, padrão 30): softwares cuja primeira detecção em qualquer máquina caiu no
   período, com as máquinas que os têm e os mesmos botões **Blacklist**/**Whitelist**. A data
   vem da tabela `software_first_seen` (`SoftwareFirstSeen`), mantida pelo `sync_softwares`:
   uma linha por nome normalizado, com a detecção mais antiga já vista
-  (`firstDetectDateTimeUtc`, ou a data de instalação). Não é podada — software desinstalado
+  (data de inclusão no Easy Inventory). Não é podada — software desinstalado
   de todo o parque e reinstalado depois não volta a aparecer como novo. Softwares da
   whitelist não aparecem (só a contagem no rodapé).
 - **Regras** — tabela `software_rules` (`SoftwareRule`), editada em Configurações →
-  Absolute → Softwares (só administradores). O nome cadastrado é procurado *dentro* do nome
+  Easy Inventory (só administradores). O nome cadastrado é procurado *dentro* do nome
   do software, sem diferenciar maiúsculas (`atlas/software_rules.py`). **Blacklist**: não
   deveria estar instalado → inconformidade. **Whitelist**: não é exibido no módulo. Se casar
   com as duas, a blacklist prevalece. A tela mostra, por regra, quantos nomes de software do

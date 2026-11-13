@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from flask_login import current_user, login_required
 from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
-from atlas.models import AbsoluteCredential, AuditLog, EmcCredential, ProtheusCredential, SyncState
+from atlas.models import AbsoluteCredential, AuditLog, EasyInventoryCredential, EmcCredential, ProtheusCredential, SyncState
 from atlas.extensions import db
 from atlas.licencas import EXPIRING_DAYS, expiring
 from atlas.timezone import today_brasilia
@@ -21,6 +21,7 @@ def index():
     absolute_cred = db.session.get(AbsoluteCredential, 1)
     protheus_cred = db.session.get(ProtheusCredential, 1)
     emc_cred = db.session.get(EmcCredential, 1)
+    ei_cred = db.session.get(EasyInventoryCredential, 1)
     sync_states = {s.source: s for s in SyncState.query.all()}
 
     return render_template(
@@ -28,6 +29,7 @@ def index():
         absolute_configured=bool(absolute_cred and absolute_cred.is_configured()),
         protheus_configured=bool(protheus_cred and protheus_cred.is_configured()),
         emc_configured=bool(emc_cred and emc_cred.is_configured()),
+        ei_configured=bool(ei_cred and ei_cred.is_configured()),
         absolute_sync=sync_states.get("absolute"),
         emc_sync=sync_states.get("emc"),
         despachos_sync=sync_states.get("despachos"),

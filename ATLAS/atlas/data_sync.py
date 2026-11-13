@@ -6,10 +6,13 @@ Compartilhado entre módulos — todo módulo cujo "Atualizar dados" precise des
 dados deve chamar `sync_all`, em vez de duplicar a lógica de sincronização.
 """
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, time
 
 from atlas.absolute_client import AbsoluteApiError, AbsoluteClient, parse_absolute_datetime
+from atlas.config import INSTANCE_DIR
+from atlas.easy_inventory_client import EasyInventoryApiError, EasyInventoryClient, serial_from
 from atlas.emc_client import EmcApiError, EmcClient
 from atlas.emc_lookup import normalize_serial_key
 from atlas.extensions import db
@@ -18,6 +21,8 @@ from atlas.models import (
     AbsoluteCredential,
     DispatchItem,
     Device,
+    EasyInventoryComputer,
+    EasyInventoryCredential,
     EmcContractItem,
     EmcCredential,
     InstalledSoftware,
@@ -211,9 +216,12 @@ def sync_emc(performed_by: str) -> tuple[int | None, int, str | None]:
 
 @dataclass
 class SoftwaresResult:
-    count: int | None = None  # instalações (dispositivo x software) gravadas
+    count: int | None = None  # instalações (computador x software) gravadas
     removed: int = 0
     error: str | None = None
+    computers: int = 0  # computadores do Easy Inventory
+    matched: int = 0  # ligados a uma máquina do Absolute pelo número de série
+    without_serial: int = 0  # sem número de série no Easy Inventory
 
 
 def _clip(value, size: int) -> str | None:
@@ -226,8 +234,8 @@ def _update_first_seen(rows, now: datetime) -> None:
     """Mantém `software_first_seen` (primeira aparição de cada software no parque).
 
     Para cada nome normalizado, a data é a detecção mais antiga entre as instalações
-    atuais (firstDetectDateTimeUtc; sem ela, a data de instalação; sem as duas, agora).
-    Uma data já gravada nunca avança — só recua, se o Absolute informar uma mais antiga.
+    atuais (data de inclusão no Easy Inventory; sem ela, agora). Uma data já gravada nunca
+    avança — só recua, se a fonte informar uma mais antiga.
     """
     current: dict[str, dict] = {}
     for row in rows:
@@ -262,28 +270,87 @@ def _update_first_seen(rows, now: datetime) -> None:
     db.session.bulk_insert_mappings(SoftwareFirstSeen, inserts)
 
 
-def sync_softwares(performed_by: str) -> SoftwaresResult:
-    """Softwares instalados por dispositivo (Absolute) — Módulo 6.
+# O Easy Inventory só informa datas (sem hora). Gravadas às 12:00 UTC (09:00 de Brasília) para
+# a data não mudar ao ser exibida no horário de Brasília (filtro |brt).
+EI_DATE_TIME = time(12)
 
-    Mesma lógica de cache de sync_absolute: upsert por `deviceAppId` + poda do que a API
-    não retornou mais (desinstalado, dispositivo removido etc.), com a mesma salvaguarda
-    de não apagar nada quando a resposta vem vazia. O volume (dispositivos x softwares)
-    é bem maior que o dos dispositivos, então o upsert é feito em lote (bulk_*_mappings).
-    Não faz commit — quem chama decide (igual a sync_absolute/sync_emc).
+
+def _ei_date(value) -> date | None:
+    """Datas do Easy Inventory: "YYYY-MM-DD" (às vezes com hora depois)."""
+    try:
+        return date.fromisoformat(str(value)[:10]) if value else None
+    except ValueError:
+        return None
+
+
+def device_by_serial() -> Callable[[str | None], str | None]:
+    """Número de série -> device_uid da máquina do Absolute: série inteira (sem diferenciar
+    maiúsculas/espaços) e, sem ela, a chave de 8 caracteres usada com a EMC
+    (`normalize_serial_key`). Máquina com agente ativo tem preferência."""
+    full, short = {}, {}
+    devices = Device.query.with_entities(Device.device_uid, Device.serial_number, Device.agent_status).all()
+    # Ativos por último: sobrescrevem um registro desativado com a mesma série.
+    for uid, serial, status in sorted(devices, key=lambda d: d.agent_status == Device.AGENT_STATUS_ACTIVE):
+        if serial and serial.strip():
+            full["".join(serial.split()).upper()] = uid
+            short[normalize_serial_key("".join(serial.split()))] = uid
+
+    def find(serial: str | None) -> str | None:
+        if not serial:
+            return None
+        compact = "".join(serial.split()).upper()
+        return full.get(compact) or short.get(normalize_serial_key(compact))
+
+    return find
+
+
+# Marca de execução do scripts/sync_softwares.py (impede duas atualizações ao mesmo tempo
+# pelo botão "Atualizar softwares agora"); mais velha que isso = execução que morreu.
+SOFTWARES_RUNNING_PATH = os.path.join(INSTANCE_DIR, "sync_softwares.running")
+SOFTWARES_RUNNING_MAX_AGE = 3 * 3600
+
+
+def softwares_running_since() -> datetime | None:
+    try:
+        mtime = os.path.getmtime(SOFTWARES_RUNNING_PATH)
+    except OSError:
+        return None
+    if datetime.now().timestamp() - mtime > SOFTWARES_RUNNING_MAX_AGE:
+        return None
+    return datetime.utcfromtimestamp(mtime)
+
+
+def easy_inventory_client() -> EasyInventoryClient | None:
+    cred = db.session.get(EasyInventoryCredential, 1)
+    if not cred or not cred.is_configured():
+        return None
+    return EasyInventoryClient(decrypt_secret(cred.token_encrypted), cred.id_company, cred.base_url, timeout=120)
+
+
+def sync_softwares(performed_by: str) -> SoftwaresResult:
+    """Softwares instalados por máquina (Easy Inventory) — tela Softwares, blacklist/whitelist.
+
+    1. computadores (API.004): grava `easy_inventory_computers` (id, número de série, último
+       inventário) e liga cada um à máquina do Absolute pelo número de série;
+    2. catálogo (API.027) + softwares por computador (API.005): cache `installed_software`,
+       uma linha por computador x software (upsert + poda do que não veio mais, com a mesma
+       salvaguarda de não apagar nada quando a resposta vem vazia).
+    O bloqueio/desbloqueio continua pelo Absolute. Não faz commit — quem chama decide.
     """
     result = SoftwaresResult()
-    cred = db.session.get(AbsoluteCredential, 1)
-    if not cred or not cred.is_configured():
-        result.error = "credenciais não configuradas."
-        return result
-
+    cred = db.session.get(EasyInventoryCredential, 1)
     try:
-        secret_key = decrypt_secret(cred.secret_key_encrypted)
-        # Páginas de 10000 linhas levam 7-15 s no Absolute (medido com ~60 mil instalações):
-        # timeout maior que o padrão de 30 s para uma página lenta não derrubar o sync.
-        client = AbsoluteClient(cred.token_id, secret_key, cred.region, timeout=120)
-        applications = client.list_applications()
-    except AbsoluteApiError as exc:
+        client = easy_inventory_client()
+        if client is None:
+            result.error = "credenciais do Easy Inventory não configuradas."
+            return result
+        computers = client.list_computers()
+        if not computers:
+            result.error = "o Easy Inventory não devolveu nenhum computador (nada foi alterado)."
+            return result
+        catalog = {item.get("id"): item for item in client.list_software() if item.get("id") is not None}
+        installs = client.list_computer_software()
+    except EasyInventoryApiError as exc:
         result.error = str(exc)
         return result
     except Exception as exc:
@@ -291,26 +358,52 @@ def sync_softwares(performed_by: str) -> SoftwaresResult:
         return result
 
     now = datetime.utcnow()
-    rows: dict[str, dict] = {}
-    for item in applications:
-        device_uid = item.get("deviceUid")
-        app_name = item.get("appName") or item.get("appOriginalName")
-        if not device_uid or not app_name:
+    find_device = device_by_serial()
+    serial_field = cred.serial_field if cred else None
+    computer_rows = {}
+    for item in computers:
+        ei_id = _int_or_none(item.get("id"))
+        if ei_id is None:
             continue
-        # deviceAppId é a chave da própria API; o fallback só existe por segurança.
-        key = item.get("deviceAppId") or f"{device_uid}|{item.get('appId') or app_name}|{item.get('appVersion') or ''}"
-        key = str(key)[:128]
+        serial = _clip(serial_from(item, serial_field), 120)
+        computer_rows[ei_id] = {
+            "id": ei_id,
+            "serial_number": serial,
+            "last_inventory": _ei_date(item.get("lastInventory")),
+            "device_uid": find_device(serial),
+            "last_synced_at": now,
+        }
+    EasyInventoryComputer.query.delete()
+    db.session.bulk_insert_mappings(EasyInventoryComputer, list(computer_rows.values()))
+    result.computers = len(computer_rows)
+    result.matched = sum(1 for c in computer_rows.values() if c["device_uid"])
+    result.without_serial = sum(1 for c in computer_rows.values() if not c["serial_number"])
+
+    rows: dict[str, dict] = {}
+    for item in installs:
+        ei_id, software_id = _int_or_none(item.get("idComputer")), _int_or_none(item.get("idSoftware"))
+        computer = computer_rows.get(ei_id)
+        software = catalog.get(software_id) or catalog.get(item.get("idSoftware"))
+        if computer is None or software is None:
+            continue
+        app_name = " ".join(str(software.get("name") or software.get("product") or "").split())
+        if not app_name:
+            continue
+        included = _ei_date(item.get("inclusionDate"))
+        included_at = datetime.combine(included, EI_DATE_TIME) if included else None
+        key = f"ei:{ei_id}:{software_id}"
         rows[key] = {
             "device_app_id": key,
-            "device_uid": device_uid,
-            "app_id": _clip(item.get("appId"), 128),
-            "app_name": str(app_name).strip()[:500],
-            "app_publisher": _clip(item.get("appPublisher"), 255),
-            "app_version": _clip(item.get("appVersion"), 100),
-            "install_path": _clip(item.get("installPath"), 1000),
-            "installed_at": parse_absolute_datetime(item.get("installDateTimeUtc")),
-            "first_detected_at": parse_absolute_datetime(item.get("firstDetectDateTimeUtc")),
-            "last_scan_at": parse_absolute_datetime(item.get("lastScanDateTimeUtc")),
+            "device_uid": computer["device_uid"] or f"ei:{ei_id}",
+            "app_id": str(software_id),
+            "app_name": app_name[:500],
+            "app_publisher": _clip(software.get("vendor"), 255),
+            "app_version": _clip(software.get("version"), 100),
+            "install_path": None,
+            "installed_at": included_at,
+            "first_detected_at": included_at,
+            "last_scan_at": (datetime.combine(computer["last_inventory"], EI_DATE_TIME)
+                             if computer["last_inventory"] else None),
             "last_synced_at": now,
         }
 

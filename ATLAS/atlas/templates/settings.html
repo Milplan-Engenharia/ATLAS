@@ -39,6 +39,7 @@
                     {{ menu_item('tab-login', 'bi-person-lock', 'Login Microsoft') }}
                     <div class="settings-menu-group"><i class="bi bi-plug"></i>Conexões</div>
                     {{ menu_item('tab-absolute', 'bi-shield-lock', 'Absolute') }}
+                    {{ menu_item('tab-easy-inventory', 'bi-pc-display', 'Easy Inventory') }}
                     {{ menu_item('tab-emc', 'bi-file-earmark-text', 'EMC') }}
                     {{ menu_item('tab-protheus', 'bi-database', 'Protheus') }}
                     {{ menu_item('tab-sharepoint', 'bi-microsoft', 'SharePoint') }}
@@ -111,12 +112,80 @@
         </div>
 
         {{ source_schedule_card(source_schedules['absolute']) }}
+
+    </div>
+
+    {# ---------------- Easy Inventory ---------------- #}
+    <div class="tab-pane fade" id="tab-easy-inventory" role="tabpanel">
+        {{ pane_title('Conexões', 'Easy Inventory') }}
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Easy Inventory (API)</h3>
+                <div class="card-tools">{{ configured_note(ei_cred) }}</div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_easy_inventory') }}" autocomplete="off">
+                <div class="card-body">
+                    <p class="small text-secondary">
+                        Fonte dos <strong>softwares instalados</strong> (tela Softwares, blacklist e whitelist). O ATLAS lê os computadores
+                        (só id, número de série e data do último inventário) e os softwares de cada um, e liga cada computador à máquina
+                        do Absolute pelo número de série. Bloqueio e desbloqueio continuam pelo Absolute.
+                    </p>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="ei_token" class="form-label">Token da API</label>
+                            <input type="password" class="form-control" id="ei_token" name="token"
+                                   placeholder="{{ keep_placeholder if ei_cred.is_configured() else '' }}" {{ '' if ei_cred.is_configured() else 'required' }}>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="ei_base_url" class="form-label">Endereço da API</label>
+                            <input type="url" class="form-control" id="ei_base_url" name="base_url" value="{{ ei_cred.base_url or '' }}"
+                                   placeholder="https://api.easyinventory.com.br/v1">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="ei_company" class="form-label">Id da empresa (opcional)</label>
+                            <input type="text" class="form-control" id="ei_company" name="id_company" inputmode="numeric"
+                                   value="{{ ei_cred.id_company if ei_cred.id_company is not none else '' }}" placeholder="todas">
+                            <div class="form-text">Filtro idCompany da API; em branco, todas as empresas do token.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="ei_serial" class="form-label">Campo do número de série</label>
+                            <input type="text" class="form-control" id="ei_serial" name="serial_field" maxlength="120"
+                                   value="{{ ei_cred.serial_field or '' }}" placeholder="automático">
+                            <div class="form-text">Em branco: campo serialNumber/serial/série do computador ou campo personalizado com
+                                "série"/"serial" no nome. O "Testar conexão" mostra os campos disponíveis.</div>
+                        </div>
+                    </div>
+                    {% if ei_computers %}
+                    <p class="small mb-0 mt-3">
+                        <i class="bi bi-pc-display me-1"></i>Última sincronização: <strong>{{ ei_computers }}</strong> computador(es),
+                        <strong>{{ ei_matched }}</strong> ligado(s) a máquinas do Absolute pelo número de série{% if ei_without_serial %},
+                        <span class="text-danger">{{ ei_without_serial }} sem número de série</span>{% endif %}.
+                    </p>
+                    {% endif %}
+                </div>
+                <div class="card-footer d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar configuração do Easy Inventory</button>
+                    {% if ei_cred.is_configured() %}
+                        <button type="submit" form="test-easy-inventory" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+                        <button type="submit" form="sync-easy-inventory" class="btn btn-outline-primary" {{ 'disabled' if ei_running_since }}
+                                title="Lê agora os computadores e softwares do Easy Inventory (leva alguns minutos, em segundo plano)">
+                            <i class="bi bi-arrow-repeat me-1"></i>{{ 'Atualizando softwares…' if ei_running_since else 'Atualizar softwares agora' }}
+                        </button>
+                    {% endif %}
+                </div>
+            </form>
+            {% if ei_cred.is_configured() %}
+                <form method="post" action="{{ url_for('settings.test_easy_inventory') }}" id="test-easy-inventory"></form>
+                <form method="post" action="{{ url_for('settings.sync_easy_inventory') }}" id="sync-easy-inventory"></form>
+            {% endif %}
+        </div>
+
         {{ source_schedule_card(source_schedules['softwares']) }}
 
         {# ---------------- Softwares (Módulo 6) ---------------- #}
         <h5 class="fw-semibold mt-4 mb-2" id="softwares"><i class="bi bi-app-indicator me-1"></i>Softwares</h5>
         <p class="small text-secondary">
-            Regras da tela Dispositivos > Softwares (inventário de softwares do Absolute). O nome informado é procurado
+            Regras da tela Softwares › Geral (inventário de softwares do Easy Inventory). O nome informado é procurado
             <strong>dentro</strong> do nome do software instalado, sem diferenciar maiúsculas — "utorrent" pega
             "uTorrent 3.6" e "uTorrent Web". Se um software casar com as duas listas, a blacklist prevalece.
         </p>
