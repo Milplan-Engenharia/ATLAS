@@ -331,6 +331,101 @@ def delete_software_rule(rule_id):
     return redirect(url_for("settings.index") + SOFTWARES_ANCHOR)
 
 
+# Arquivo das listas (exportar/importar): CSV ";" em UTF-8 com BOM (abre direto no Excel).
+RULES_CSV_HEADER = ["lista", "software"]
+RULES_IMPORT_MAX_BYTES = 2_000_000
+
+
+def rules_csv(rules) -> str:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";")
+    writer.writerow(RULES_CSV_HEADER)
+    for rule in rules:
+        writer.writerow([rule.list_type, rule.name])
+    return "﻿" + buffer.getvalue()
+
+
+def parse_rules_csv(raw: bytes) -> list[tuple[int, str, str]]:
+    """[(linha, lista, nome)] do arquivo exportado (aceita ";" ou "," e UTF-8 ou Windows-1252)."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", errors="replace")
+    first = text.splitlines()[0] if text else ""
+    reader = csv.reader(io.StringIO(text), delimiter=";" if first.count(";") >= first.count(",") else ",")
+    rows = []
+    for number, row in enumerate(reader, start=1):
+        if not row or not any(cell.strip() for cell in row):
+            continue
+        if number == 1 and [c.strip().casefold() for c in row[:2]] == RULES_CSV_HEADER:
+            continue
+        list_type = (row[0] if row else "").strip().casefold()
+        name = clean_rule_name(row[1] if len(row) > 1 else "")
+        rows.append((number, list_type, name))
+    return rows
+
+
+@bp.route("/softwares/listas.csv")
+@login_required
+def export_software_rules():
+    """Blacklist e whitelist num CSV — para levar as listas de um ATLAS a outro (ex.: teste -> produção)."""
+    rules = SoftwareRule.query.order_by(SoftwareRule.list_type, db.func.lower(SoftwareRule.name)).all()
+    return Response(
+        rules_csv(rules),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=atlas_listas_softwares.csv"},
+    )
+
+
+@bp.route("/softwares/importar", methods=["POST"])
+@login_required
+def import_software_rules():
+    """Importa o CSV de listas: só ADICIONA o que falta (nunca remove), com log de cada
+    inclusão no Registro (origem "Importação"). Linhas já cadastradas são ignoradas; nome
+    que já está na outra lista não é movido — aparece no resumo para decidir à mão."""
+    upload = request.files.get("arquivo")
+    raw = upload.read(RULES_IMPORT_MAX_BYTES + 1) if upload and upload.filename else b""
+    if not raw:
+        flash("Selecione o arquivo CSV das listas de softwares.", "warning")
+        return redirect(url_for("settings.index") + SOFTWARES_ANCHOR)
+    if len(raw) > RULES_IMPORT_MAX_BYTES:
+        flash("Arquivo grande demais para uma lista de softwares.", "warning")
+        return redirect(url_for("settings.index") + SOFTWARES_ANCHOR)
+
+    rules = SoftwareRule.query.all()
+    added = {SoftwareRule.BLACKLIST: 0, SoftwareRule.WHITELIST: 0}
+    existing, conflicts, invalid = 0, [], []
+    for number, list_type, name in parse_rules_csv(raw):
+        problem = rule_conflict(list_type, name, rules)
+        if problem is None:
+            rules.append(add_rule(list_type, name, current_user.username, SoftwareRuleLog.ORIGIN_IMPORT))
+            added[list_type] += 1
+        elif problem.startswith("já está na") and "remova" not in problem:
+            existing += 1
+        elif "remova" in problem:
+            conflicts.append(f"\"{name}\" ({problem.split(' — ')[0]})")
+        else:
+            invalid.append(f"linha {number}: {problem}")
+    db.session.commit()
+
+    total = sum(added.values())
+    flash(
+        f"Importação concluída: {total} regra(s) adicionada(s) "
+        f"({added[SoftwareRule.WHITELIST]} na whitelist, {added[SoftwareRule.BLACKLIST]} na blacklist); "
+        f"{existing} já cadastrada(s).",
+        "success" if total or existing else "warning",
+    )
+    if conflicts:
+        flash(
+            f"{len(conflicts)} nome(s) não importado(s) por estarem na outra lista: "
+            + "; ".join(conflicts[:10]) + ("; …" if len(conflicts) > 10 else ""),
+            "warning",
+        )
+    if invalid:
+        flash(f"{len(invalid)} linha(s) inválida(s): " + "; ".join(invalid[:10]) + ("; …" if len(invalid) > 10 else ""), "warning")
+    return redirect(url_for("settings.index") + SOFTWARES_ANCHOR)
+
+
 # ---------------------------------------------------------------------------
 # Easy Inventory (fonte dos softwares instalados — tela Softwares e blacklist/whitelist)
 # ---------------------------------------------------------------------------

@@ -814,13 +814,14 @@ class SoftwareRuleLog(db.Model):
     ORIGIN_MODULO6 = "modulo6"
     ORIGIN_SETTINGS = "configuracoes"
     ORIGIN_REGISTRO = "registro"  # "Desfazer" na tela Registro
+    ORIGIN_IMPORT = "importacao"  # arquivo importado em Configurações (ex.: listas do ATLAS de teste)
 
     id = db.Column(db.Integer, primary_key=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
     action = db.Column(db.String(10), nullable=False)  # "add" | "remove"
     list_type = db.Column(db.String(20), nullable=False)  # SoftwareRule.BLACKLIST | WHITELIST
     name = db.Column(db.String(255), nullable=False)
-    origin = db.Column(db.String(20), nullable=False)  # "modulo6" | "configuracoes" | "registro"
+    origin = db.Column(db.String(20), nullable=False)  # "modulo6" | "configuracoes" | "registro" | "importacao"
     performed_by = db.Column(db.String(80), nullable=False)
     # Preenchido quando esta linha desfaz outra (tela Registro > Desfazer). O registro
     # original nunca é apagado nem alterado: o "desfeito" é derivado desta referência.

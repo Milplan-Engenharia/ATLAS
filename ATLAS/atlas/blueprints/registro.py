@@ -386,6 +386,7 @@ SOFTWARE_ORIGIN_LABELS = {
     SoftwareRuleLog.ORIGIN_MODULO6: MODULE_LABELS.get("modulo6", "Módulo 6"),
     SoftwareRuleLog.ORIGIN_SETTINGS: "Configurações",
     SoftwareRuleLog.ORIGIN_REGISTRO: "Registro (desfazer)",
+    SoftwareRuleLog.ORIGIN_IMPORT: "Importação (arquivo)",
 }
 SOFTWARE_FILTER_COLUMNS = ["name", "list_type", "action", "origin", "performed_by"]
 SOFTWARE_CHOICE_COLUMNS = ("list_type", "action", "origin", "performed_by")

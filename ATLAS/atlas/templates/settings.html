@@ -189,6 +189,21 @@
             <strong>dentro</strong> do nome do software instalado, sem diferenciar maiúsculas — "utorrent" pega
             "uTorrent 3.6" e "uTorrent Web". Se um software casar com as duas listas, a blacklist prevalece.
         </p>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+            <a href="{{ url_for('settings.export_software_rules') }}" class="btn btn-outline-secondary btn-sm"
+               title="Baixa a blacklist e a whitelist num CSV (para levar a outro ATLAS)">
+                <i class="bi bi-download me-1"></i>Exportar listas
+            </a>
+            <form method="post" action="{{ url_for('settings.import_software_rules') }}" enctype="multipart/form-data"
+                  class="d-flex align-items-center gap-2">
+                <input type="file" name="arquivo" accept=".csv,text/csv" class="form-control form-control-sm" required
+                       aria-label="Arquivo CSV das listas de softwares" style="max-width: 280px;">
+                <button type="submit" class="btn btn-outline-primary btn-sm text-nowrap"
+                        title="Adiciona as regras do arquivo que ainda não existem; não remove nenhuma regra">
+                    <i class="bi bi-upload me-1"></i>Importar listas
+                </button>
+            </form>
+        </div>
         <datalist id="known-software">
             {% for name in known_software %}<option value="{{ name }}">{% endfor %}
         </datalist>
