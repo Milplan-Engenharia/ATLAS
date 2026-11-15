@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{# Fim do login Microsoft iniciado pelo Widget de Licenças (atlas/blueprints/m365_api.py). #}
+{% block title %}Widget de Licenças — login{% endblock %}
+{% block anonymous %}
+<main class="login-box">
+    <div class="text-center mb-2 header-logo">
+        <img src="{{ url_for('static', filename='adminlte/img/milplan-logo.png') }}" alt="Milplan Engenharia" class="logo-light" style="height:64px">
+        <img src="{{ url_for('static', filename='adminlte/img/milplan-logo-dark.png') }}" alt="Milplan Engenharia" class="logo-dark" style="height:64px">
+    </div>
+    <h1 class="login-logo mb-1"><b>ATLAS</b></h1>
+    <p class="text-center text-secondary small mb-3">Widget de Licenças</p>
+    <div class="card card-outline {{ 'card-success' if ok else 'card-danger' }}">
+        <div class="card-body login-card-body text-center">
+            {% if ok %}
+                <i class="bi bi-check-circle-fill text-success fs-1" aria-hidden="true"></i>
+                <p class="fw-semibold mt-2 mb-1">Login concluído{% if user %}, {{ user.first_name or user.full_name or user.username }}{% endif %}.</p>
+                <p class="text-secondary small mb-0">Pode fechar esta aba e voltar ao widget: ele entra sozinho em alguns segundos.</p>
+            {% else %}
+                <i class="bi bi-x-circle-fill text-danger fs-1" aria-hidden="true"></i>
+                <p class="fw-semibold mt-2 mb-1">Não foi possível entrar no widget.</p>
+                <p class="small mb-0">{{ message or 'Login recusado.' }}</p>
+            {% endif %}
+        </div>
+    </div>
+</main>
+{% endblock %}

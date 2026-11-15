@@ -166,6 +166,7 @@ def login_microsoft():
     if current_user.is_authenticated:
         return redirect(url_for("dashboard.index"))
     next_url = request.args.get("next")
+    session.pop("ms_widget", None)  # login da própria tela: não é mais o do widget
     try:
         if entra_login.login_method() == entra_login.METHOD_REDIRECT:
             url = entra_login.start_redirect(session)
@@ -181,6 +182,17 @@ def login_microsoft():
 
 @bp.route(entra_login.CALLBACK_PATH)
 def login_microsoft_callback():
+    widget_pid = session.pop("ms_widget", None)
+    if widget_pid:
+        # Login iniciado pelo Widget de Licenças (atlas/widget_login.py): o resultado vai para o
+        # widget; este navegador não fica logado no ATLAS.
+        from atlas.blueprints import m365_api
+
+        try:
+            profile = entra_login.finish_redirect(session, request.args)
+        except entra_login.EntraLoginError as exc:
+            return m365_api.microsoft_callback(widget_pid, error=f"Não foi possível entrar com a conta Microsoft: {exc}.")
+        return m365_api.microsoft_callback(widget_pid, outcome=entra_login.resolve_user(profile))
     try:
         profile = entra_login.finish_redirect(session, request.args)
     except entra_login.EntraLoginError as exc:

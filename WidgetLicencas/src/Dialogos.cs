@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
+using System.Net;
 using System.Windows.Forms;
 
 namespace WidgetLicencas
@@ -99,33 +101,163 @@ namespace WidgetLicencas
         protected abstract void Confirmar();
     }
 
+    // Login no ATLAS: conta Microsoft (pelo navegador) e/ou usuário e senha, conforme o ATLAS permite
+    // (com "Exigir conta Microsoft" ligado no ATLAS, só a conta Microsoft aparece).
     class LoginForm : Dialogo
     {
+        const string TextoBotaoMicrosoft = "Entrar com conta Microsoft";
+
         readonly AtlasClient atlas;
         readonly TextBox usuario, senha;
+        readonly Button botaoMicrosoft;
+        readonly Label rotuloAguardando;
+        readonly Timer consulta;
+        readonly bool senhaVale;
+        string urlMicrosoft, usuarioMicrosoft;
+        bool aguardandoMicrosoft, consultando;
         public Dictionary<string, object> Resposta;
 
         public LoginForm(AtlasClient atlas, string usuarioAnterior, string aviso) : base(WidgetForm.AppNome + " — Entrar", "Entrar")
         {
             this.atlas = atlas;
-            Rotulo("Entre com seu usuário e senha do ATLAS.");
+            var opcoes = atlas.OpcoesLogin();
+            // Sem resposta (ATLAS fora do ar): mostra as duas formas; o erro aparece ao tentar.
+            senhaVale = opcoes == null || Json.Booleano(opcoes, "senha", true);
+            bool microsoftVale = opcoes == null || Json.Booleano(opcoes, "microsoft", false);
+
+            Rotulo(senhaVale ? "Entre com a sua conta Microsoft da Milplan ou com o usuário e a senha do ATLAS."
+                             : "Entre com a sua conta Microsoft da Milplan.");
             Rotulo(atlas.BaseUrl, true).Margin = new Padding(0, 0, 0, 4);
-            Rotulo("Usuário");
-            usuario = Campo(new TextBox { Text = usuarioAnterior ?? "" });
-            Rotulo("Senha");
-            senha = Campo(new TextBox { UseSystemPasswordChar = true });
+
+            botaoMicrosoft = Campo(new Button { Text = TextoBotaoMicrosoft, Height = 34 });
+            botaoMicrosoft.Margin = new Padding(0, 6, 0, 2);
+            botaoMicrosoft.Click += delegate { if (aguardandoMicrosoft) AbrirNavegador(); else IniciarMicrosoft(); };
+            if (!microsoftVale)
+            {
+                botaoMicrosoft.Enabled = false;
+                Rotulo(Json.Texto(opcoes, "motivo_microsoft") ?? "Login com conta Microsoft indisponível.", true);
+            }
+            rotuloAguardando = Rotulo("", true);
+            rotuloAguardando.Visible = false;
+
+            if (senhaVale)
+            {
+                Rotulo("Ou com usuário e senha do ATLAS").Margin = new Padding(0, 14, 0, 3);
+                Rotulo("Usuário");
+                usuario = Campo(new TextBox { Text = usuarioAnterior ?? "" });
+                Rotulo("Senha");
+                senha = Campo(new TextBox { UseSystemPasswordChar = true });
+            }
+            else
+            {
+                usuario = new TextBox();
+                senha = new TextBox();
+                botaoOk.Visible = false;
+                AcceptButton = botaoMicrosoft;
+            }
             Finalizar();
             if (!string.IsNullOrEmpty(aviso)) MostrarErro(aviso);
-            Shown += delegate { (string.IsNullOrEmpty(usuario.Text) ? usuario : senha).Focus(); };
+
+            consulta = new Timer { Interval = 2000 };
+            consulta.Tick += delegate { ConsultarMicrosoft(); };
+            FormClosed += delegate
+            {
+                consulta.Stop();
+                consulta.Dispose();
+                if (aguardandoMicrosoft) atlas.CancelarLoginMicrosoft();
+            };
+            Shown += delegate
+            {
+                if (!senhaVale) botaoMicrosoft.Focus();
+                else (string.IsNullOrEmpty(usuario.Text) ? usuario : senha).Focus();
+            };
         }
 
-        public string Usuario { get { return usuario.Text.Trim(); } }
+        public string Usuario { get { return usuarioMicrosoft ?? usuario.Text.Trim(); } }
 
         protected override void Confirmar()
         {
-            if (Usuario.Length == 0 || senha.Text.Length == 0) { MostrarErro("Informe o usuário e a senha."); return; }
-            Executar(delegate { Resposta = atlas.Entrar(Usuario, senha.Text); });
+            if (!senhaVale) return;
+            if (usuario.Text.Trim().Length == 0 || senha.Text.Length == 0) { MostrarErro("Informe o usuário e a senha."); return; }
+            PararMicrosoft();
+            Executar(delegate { Resposta = atlas.Entrar(usuario.Text.Trim(), senha.Text); });
             senha.Text = "";
+        }
+
+        void IniciarMicrosoft()
+        {
+            MostrarErro(null);
+            UseWaitCursor = true;
+            botaoMicrosoft.Enabled = false;
+            Application.DoEvents();
+            try
+            {
+                urlMicrosoft = atlas.IniciarLoginMicrosoft();
+            }
+            catch (Exception ex)
+            {
+                MostrarErro(ex.Message);
+                botaoMicrosoft.Enabled = true;
+                return;
+            }
+            finally
+            {
+                UseWaitCursor = false;
+            }
+            aguardandoMicrosoft = true;
+            botaoMicrosoft.Text = "Abrir o navegador de novo";
+            botaoMicrosoft.Enabled = true;
+            rotuloAguardando.Text = "Aguardando o login no navegador… Entre com a sua conta da Milplan; o widget continua sozinho.";
+            rotuloAguardando.Visible = true;
+            AbrirNavegador();
+            consulta.Start();
+        }
+
+        void AbrirNavegador()
+        {
+            try { Process.Start(urlMicrosoft); }
+            catch (Exception ex) { MostrarErro("Não foi possível abrir o navegador: " + ex.Message + " Endereço: " + urlMicrosoft); }
+        }
+
+        void ConsultarMicrosoft()
+        {
+            if (consultando || !aguardandoMicrosoft) return;
+            consultando = true;
+            try
+            {
+                var r = atlas.ConsultarLoginMicrosoft();
+                if (r == null) return;
+                consulta.Stop();
+                aguardandoMicrosoft = false;
+                Resposta = r;
+                usuarioMicrosoft = Json.Texto(Json.SubObjeto(r, "usuario"), "login");
+                DialogResult = DialogResult.OK;
+                Close();
+            }
+            catch (AtlasException ex)
+            {
+                if (ex.InnerException is WebException)
+                {
+                    rotuloAguardando.Text = "Sem conexão com o ATLAS; tentando de novo…";
+                    return;
+                }
+                PararMicrosoft();
+                MostrarErro(ex.Message);
+                Activate();
+            }
+            finally
+            {
+                consultando = false;
+            }
+        }
+
+        void PararMicrosoft()
+        {
+            consulta.Stop();
+            if (aguardandoMicrosoft) atlas.CancelarLoginMicrosoft();
+            aguardandoMicrosoft = false;
+            botaoMicrosoft.Text = TextoBotaoMicrosoft;
+            rotuloAguardando.Visible = false;
         }
     }
 

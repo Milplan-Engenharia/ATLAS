@@ -20,7 +20,8 @@ namespace WidgetLicencas
     }
 
     // Cliente da API do Widget de Licenças no ATLAS (atlas/blueprints/m365_api.py).
-    // O login é com o usuário e a senha do ATLAS; a senha não fica guardada — só o token de
+    // O login é com o usuário e a senha do ATLAS ou com a conta Microsoft (pelo navegador); a senha
+    // não fica guardada — só o token de
     // sessão devolvido pelo ATLAS, cifrado com DPAPI (só o usuário Windows atual consegue ler).
     class AtlasClient
     {
@@ -51,6 +52,74 @@ namespace WidgetLicencas
             if (string.IsNullOrEmpty(token)) throw new AtlasException("O ATLAS não devolveu a sessão.");
             SalvarSessao(token);
             return r;
+        }
+
+        // Formas de login que valem agora ({senha, microsoft, motivo_microsoft}); null se o ATLAS não
+        // respondeu (ou é anterior ao login Microsoft no widget).
+        public Dictionary<string, object> OpcoesLogin()
+        {
+            try { return Requisitar("GET", "/api/m365/login/opcoes", null, false, 10000); }
+            catch (AtlasException) { return null; }
+        }
+
+        // ---------- Login com conta Microsoft (pelo navegador; atlas/widget_login.py no ATLAS) ----------
+        // O widget gera uma chave secreta e manda só o hash; o login acontece no navegador e o widget
+        // busca o resultado com a chave. Quem vir o link do navegador não consegue o token sem ela.
+        string pedidoMicrosoft, chaveMicrosoft;
+
+        // Inicia e devolve o endereço a abrir no navegador.
+        public string IniciarLoginMicrosoft()
+        {
+            byte[] aleatorio = new byte[32];
+            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(aleatorio);
+            string chave = Convert.ToBase64String(aleatorio).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            string hash;
+            using (var sha = SHA256.Create())
+                hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(chave))).Replace("-", "").ToLowerInvariant();
+
+            var corpo = new Dictionary<string, object>();
+            corpo["chave_hash"] = hash;
+            corpo["maquina"] = Environment.MachineName;
+            var r = Requisitar("POST", "/api/m365/login/microsoft", corpo, false);
+            string pedido = Json.Texto(r, "pedido"), url = Json.Texto(r, "url");
+            if (string.IsNullOrEmpty(pedido) || string.IsNullOrEmpty(url))
+                throw new AtlasException("O ATLAS não devolveu o endereço do login.");
+            pedidoMicrosoft = pedido;
+            chaveMicrosoft = chave;
+            return url;
+        }
+
+        // Resultado do login no navegador: null enquanto a pessoa não terminou; a resposta do ATLAS
+        // (com o token, já guardado) quando terminou. Erro de login vira AtlasException e encerra o pedido;
+        // falta de conexão (InnerException = WebException) mantém o pedido para tentar de novo.
+        public Dictionary<string, object> ConsultarLoginMicrosoft()
+        {
+            if (pedidoMicrosoft == null) throw new AtlasException("Nenhum login em andamento.");
+            var corpo = new Dictionary<string, object>();
+            corpo["chave"] = chaveMicrosoft;
+            Dictionary<string, object> r;
+            try
+            {
+                r = Requisitar("POST", "/api/m365/login/microsoft/" + Uri.EscapeDataString(pedidoMicrosoft) + "/resultado",
+                               corpo, false, 15000);
+            }
+            catch (AtlasException ex)
+            {
+                if (!(ex.InnerException is WebException)) CancelarLoginMicrosoft();
+                throw;
+            }
+            if (Json.Booleano(r, "pendente", false)) return null;
+            CancelarLoginMicrosoft();
+            token = Json.Texto(r, "token");
+            if (string.IsNullOrEmpty(token)) throw new AtlasException("O ATLAS não devolveu a sessão.");
+            SalvarSessao(token);
+            return r;
+        }
+
+        public void CancelarLoginMicrosoft()
+        {
+            pedidoMicrosoft = null;
+            chaveMicrosoft = null;
         }
 
         public void Sair()
@@ -97,14 +166,15 @@ namespace WidgetLicencas
             Requisitar("POST", "/api/m365/solicitacoes/" + id + "/atender", corpo, true);
         }
 
-        Dictionary<string, object> Requisitar(string metodo, string caminho, Dictionary<string, object> corpo, bool autenticado)
+        Dictionary<string, object> Requisitar(string metodo, string caminho, Dictionary<string, object> corpo, bool autenticado,
+                                              int tempoLimite = 30000)
         {
             if (autenticado && token == null) throw new LoginNecessarioException();
 
             var req = (HttpWebRequest)WebRequest.Create(baseUrl + caminho);
             req.Method = metodo;
-            req.Timeout = 30000;
-            req.ReadWriteTimeout = 30000;
+            req.Timeout = tempoLimite;
+            req.ReadWriteTimeout = tempoLimite;
             req.Accept = "application/json";
             req.UserAgent = "WidgetLicencasM365/2.0";
             if (autenticado) req.Headers[HttpRequestHeader.Authorization] = "Bearer " + token;

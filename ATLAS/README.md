@@ -547,7 +547,12 @@ widget em `atlas/blueprints/m365_api.py` (`/api/m365/...`); configurações em
   preciso provisionar); no portal, só administradores, em qualquer situação (o solicitante é
   avisado). Exclusão lógica: status `excluida` + `deleted_by`/`deleted_at` e evento `excluida`;
   some das listas e indicadores, e só administradores a veem (filtro "Excluída" do histórico e CSV).
-- **Login do widget** — usuário e senha do ATLAS (`POST /api/m365/login`), token devolvido guardado
+- **Login do widget** — usuário e senha do ATLAS (`POST /api/m365/login`) ou conta Microsoft pelo
+  navegador (`atlas/widget_login.py`: o widget manda o hash de uma chave secreta, abre o navegador em
+  `/api/m365/login/microsoft/<pedido>`, que segue o mesmo redirecionamento da tela de login, e busca o
+  resultado em `.../<pedido>/resultado` com a chave; exige o ATLAS em HTTPS; o navegador não fica logado).
+  `GET /api/m365/login/opcoes` diz ao widget quais formas valem; com **Exigir conta Microsoft** a senha
+  é recusada também no widget (`codigo: so_microsoft`). Token devolvido guardado
   com DPAPI na máquina; no banco só o hash (`m365_api_tokens`). Token sem uso por 30 dias expira;
   sessões podem ser encerradas em Configurações > Microsoft > Widget de Licenças. Só usuários
   ativos marcados como **solicitante** e/ou **responsável pelo provisionamento** (mesma tela,
@@ -929,8 +934,8 @@ aplicativo de Conexões > SharePoint ou um próprio):
   `venv\Scripts\python -m flask --app run.py login-microsoft --desligar`.
 - Administradores iniciais (ajuste único `admins_login_microsoft_2026_11` em
   `atlas/db_migrations.py`): luis.kara@milplan.com.br e maikon.bonomi@milplan.com.br.
-- O Widget de Licenças (`POST /api/m365/login`) continua com usuário e senha: quem foi criado
-  pelo login Microsoft não tem senha e ainda não entra no widget.
+- O Widget de Licenças também entra com a conta Microsoft (pelo navegador — ver "Login do widget"
+  em Microsoft > Movimentações de Licenças); com **Exigir conta Microsoft**, só por ela.
 
 ### Verificação em duas etapas (código por e-mail)
 
@@ -951,7 +956,7 @@ aplicativo de Conexões > SharePoint ou um próprio):
   Todo envio fica no log de e-mails (tipo "Código de verificação (login)"; o código não vai no assunto).
 - Recuperação (conta de envio parou e ninguém entra):
   `venv\Scripts\python -m flask --app run.py mfa --desligar` (sem `--desligar`, mostra o estado).
-- Não vale para o Widget de Licenças (`POST /api/m365/login`), que continua só com senha.
+- Não vale para o Widget de Licenças: no widget, a proteção extra é o login com conta Microsoft.
 
 ## Filtros das listagens
 

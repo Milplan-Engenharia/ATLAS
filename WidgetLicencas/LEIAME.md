@@ -19,7 +19,9 @@ no mesmo formato do card "Quantidade de Licenças em Uso" do MSLicenses.pbix.
 ## Login (ATLAS)
 
 O widget é o cliente do módulo **Microsoft > Movimentações de Licenças** do ATLAS: não fala mais com a Microsoft.
-Cada analista entra com o **usuário e a senha do ATLAS**; a senha não fica guardada — só o token de sessão
+Cada analista entra com a **conta Microsoft da Milplan** ("Entrar com conta Microsoft": o widget abre o
+navegador, a pessoa entra na tela da Microsoft e o widget continua sozinho — exige o ATLAS em HTTPS) ou com o
+**usuário e a senha do ATLAS** (some quando o ATLAS exige conta Microsoft). A senha não fica guardada — só o token de sessão
 devolvido pelo ATLAS, criptografado (DPAPI) em `%LOCALAPPDATA%\WidgetLicencasM365\sessao-atlas.dat`.
 "Sair da conta" (menu da bandeja) encerra a sessão. Sessões abertas aparecem (e podem ser encerradas) em
 Configurações > Microsoft > Widget de Licenças, no ATLAS.
