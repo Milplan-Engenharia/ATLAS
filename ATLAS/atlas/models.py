@@ -88,9 +88,17 @@ class User(UserMixin, db.Model):
         "faturamento": ("Faturamento", "Microsoft > Faturamento e as próximas telas de faturamento."),
         "licencas": (
             "Licenças de software",
-            "Softwares > Contratados: cadastrar, renovar, trocar colaborador e ver chaves de ativação.",
+            "Softwares > Contratados: cadastrar, renovar, trocar colaborador e ver chaves de ativação; "
+            "Softwares > Geral: adicionar softwares à blacklist/whitelist.",
         ),
     }
+
+    @property
+    def can_edit_software_lists(self) -> bool:
+        """Adicionar softwares à blacklist/whitelist pela tela Softwares > Geral: administradores
+        e quem tem a permissão "Licenças de software". Remover regras continua só em
+        Configurações (administradores)."""
+        return self.has_permission("licencas")
 
     def granted(self, permission: str) -> bool:
         """Permissão marcada no cadastro (sem contar o perfil de administrador)."""

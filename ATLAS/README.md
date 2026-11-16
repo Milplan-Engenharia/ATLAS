@@ -452,13 +452,15 @@ deveriam estar instalados.
   bloqueio/marcação) restaura o último estado. Links da tela que levam ao estado padrão
   usam `?padrao=1` para não restaurar o antigo. Seções Filtros e Instalados recentemente
   abertas/recolhidas são gravadas a cada clique (`POST /modulo6/preferencias/secao`).
-- **Marcar softwares (administradores)** — na linha expandida, cada software tem os botões
+- **Marcar softwares (administradores e permissão "Licenças de software")** — na linha expandida, cada software tem os botões
   **Blacklist**/**Whitelist**. As marcações valem pelo nome (marcado em uma máquina, aparece
   marcado em todas) e ficam guardadas na aba do navegador (`sessionStorage`) até confirmar
   ou limpar. **Confirmar** abre `/modulo6/softwares/confirmar`: o que vai para cada lista,
   quantas máquinas cada regra afeta, conflitos (já está em alguma lista) e avisos (ex.:
   whitelist que não esconde nada porque a blacklist prevalece). Só depois de confirmar é
-  gravado (`/modulo6/softwares/aplicar`, que revalida tudo).
+  gravado (`/modulo6/softwares/aplicar`, que revalida tudo). Quem pode: `User.can_edit_software_lists`
+  (administradores e a permissão **Licenças de software**). Remover regras e importar/exportar as
+  listas continua só em Configurações (administradores).
 - **Log** — tabela `software_rule_log` (`SoftwareRuleLog`): toda inclusão/remoção nas
   listas, pelo Módulo 6 ou por Configurações. Tela **Registro → aba "Listas de softwares"**
   (`/registro/softwares`), com filtros e CSV próprios, separada do log de bloqueios.
@@ -871,8 +873,9 @@ usam normalmente Início, Ferramentas e Registro.
 ### Permissões por tela
 
 Além do perfil, o cadastro tem **Permissões** (`User.PERMISSIONS`, uma coluna `can_<id>` cada).
-Hoje só **Faturamento** (`users.can_faturamento`): Microsoft > Faturamento e as próximas telas
-de faturamento. Administradores têm todas as permissões (`User.has_permission`); a marcação vale
+**Faturamento** (`users.can_faturamento`): Microsoft > Faturamento e as próximas telas
+de faturamento. **Licenças de software** (`users.can_licencas`): Softwares > Contratados e adicionar
+softwares à blacklist/whitelist em Softwares > Geral. Administradores têm todas as permissões (`User.has_permission`); a marcação vale
 para os demais usuários.
 
 - A trava é por blueprint: `bp.before_request(require_permission("faturamento"))` (`atlas/auth.py`).

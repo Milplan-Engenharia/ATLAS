@@ -462,9 +462,11 @@ def _inventory_matches(names: list[str]) -> dict[str, tuple[int, list[str]]]:
 
 
 def _require_admin_redirect():
-    """As listas são editáveis só por administradores (como em Configurações)."""
-    if not current_user.is_admin:
-        flash("Só administradores do ATLAS podem alterar a blacklist/whitelist.", "danger")
+    """Adicionar às listas: administradores e quem tem a permissão "Licenças de software"
+    (User.can_edit_software_lists). Remover regras continua só em Configurações."""
+    if not current_user.can_edit_software_lists:
+        flash("Só administradores e usuários com a permissão \"Licenças de software\" podem adicionar "
+              "softwares à blacklist/whitelist.", "danger")
         return redirect(url_for("modulo6.index"))
     return None
 
