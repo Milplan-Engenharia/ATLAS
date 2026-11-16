@@ -56,15 +56,23 @@
         <table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas">
             <thead class="table-light">
                 <tr>
-                    <th class="ps-3">Patrimônio</th>
-                    <th>N. Série</th>
-                    <th>Nome da máquina</th>
-                    <th>Filial</th>
-                    <th>Solicitação</th>
-                    <th>Data da solicitação</th>
-                    <th>Solicitante</th>
-                    <th>Status</th>
-                    <th>Desde</th>
+                    <th class="ps-3" rowspan="2">Patrimônio</th>
+                    <th rowspan="2">N. Série</th>
+                    <th rowspan="2">Nome da máquina</th>
+                    <th rowspan="2">Filial</th>
+                    <th rowspan="2">Solicitação</th>
+                    <th rowspan="2">Data da solicitação</th>
+                    <th rowspan="2">Solicitante</th>
+                    <th rowspan="2">Status</th>
+                    <th rowspan="2">Desde</th>
+                    <th colspan="4" class="text-center border-start"
+                        title="Dias que o dispositivo ficou em cada etapa (a etapa atual conta até hoje)">Dias em cada etapa</th>
+                </tr>
+                <tr>
+                    <th class="text-center border-start small" title="{{ status_labels['entregue_logistica'] }}">1. Logística</th>
+                    <th class="text-center small" title="{{ status_labels['nf_sede'] }}">2. Nota Sede</th>
+                    <th class="text-center small" title="{{ status_labels['nf_emc'] }}">3. Nota EMC</th>
+                    <th class="text-center small" title="Da solicitação até a conclusão (ou até hoje)">Total</th>
                 </tr>
             </thead>
             <tbody>
@@ -83,6 +91,13 @@
                     <td>{{ r.requested_by_name or r.requested_by }}</td>
                     <td><span class="badge text-bg-{{ i.status_color }}">{{ i.status_label }}</span></td>
                     <td class="small text-secondary">{{ i.status_since|brt }}</td>
+                    {% set days = i.stage_days() %}
+                    {% for s in ['entregue_logistica', 'nf_sede', 'nf_emc'] %}
+                    <td class="text-center {{ 'border-start' if loop.first }} {{ 'fw-semibold' if i.status == s else 'text-secondary' }}"
+                        {% if i.status == s %}title="Etapa atual: contando até hoje"{% endif %}>
+                        {{ days[s] if days[s] is not none else '—' }}</td>
+                    {% endfor %}
+                    <td class="text-center fw-semibold">{{ days.total if days.total is not none else '—' }}</td>
                 </tr>
                 {% endfor %}
             </tbody>

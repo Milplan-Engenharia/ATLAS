@@ -385,9 +385,10 @@ def item_timeline(item: ReturnRequestItem) -> list[dict]:
         if e.item_id == item.id and e.item_id is not None:
             reached.setdefault(e.status, e.at)
     current = _rank(item.status)
+    days = item.stage_days()
     return [
         {"status": s, "label": ReturnRequest.STATUS_LABELS[s], "at": reached.get(s),
-         "done": _rank(s) <= current, "current": _rank(s) == current}
+         "done": _rank(s) <= current, "current": _rank(s) == current, "days": days.get(s)}
         for s in ReturnRequest.STATUS_ORDER
     ]
 

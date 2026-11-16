@@ -913,6 +913,11 @@ o status de cada um, o histórico e o **mapa de movimentação** (LOG.FP-25) em 
 Ao abrir a tela, o filtro de Status vem com todos os status menos "Devolução Concluída", para
 todos os usuários (o formulário manda `filtrado=1`; desmarcar tudo mostra todos).
 
+**Dias em cada etapa** (lista e pop-up; `ReturnRequestItem.stage_days`): para cada dispositivo,
+quantos dias ele ficou em Logística, Nota Sede e Nota EMC, do dia em que chegou à etapa até o
+dia em que chegou à seguinte; a etapa atual conta até hoje, e o total vai da solicitação até a
+conclusão (ou hoje). As etapas de nota usam a data da nota (`C6_DATFAT`); etapa pulada fica "—".
+
 Status de cada dispositivo (só avança):
 
 1. **Entregue na logística - Obra** — ao registrar a solicitação.

@@ -2086,6 +2086,50 @@ class ReturnRequestItem(db.Model):
 
     request = db.relationship("ReturnRequest", back_populates="items")
 
+    def stage_starts(self) -> dict:
+        """Dia (Brasília) em que o item chegou a cada etapa; etapa pulada ou futura fica de fora.
+        Notas usam a data da nota (C6_DATFAT); as demais, a data registrada no ATLAS."""
+        from atlas.timezone import to_brasilia
+
+        req = self.request
+        events = {}
+        for e in (req.events if req else []):
+            if e.item_id is not None and e.item_id == self.id:
+                events.setdefault(e.status, e.at)
+
+        def day(value):
+            return to_brasilia(value).date() if isinstance(value, datetime) else value
+
+        starts = {
+            ReturnRequest.STATUS_ENTREGUE: day(req.requested_at) if req else None,
+            ReturnRequest.STATUS_NF_SEDE: self.nf_sede_data or day(events.get(ReturnRequest.STATUS_NF_SEDE)),
+            ReturnRequest.STATUS_NF_EMC: self.nf_emc_data or day(events.get(ReturnRequest.STATUS_NF_EMC)),
+            ReturnRequest.STATUS_CONCLUIDA: day(self.concluded_at or events.get(ReturnRequest.STATUS_CONCLUIDA)),
+        }
+        rank = ReturnRequest.STATUS_ORDER.index(self.status)
+        return {s: d for s, d in starts.items() if d and ReturnRequest.STATUS_ORDER.index(s) <= rank}
+
+    def stage_days(self, today=None) -> dict:
+        """Dias que o item ficou em cada etapa (contador da tela Solicitar Devolução):
+        do dia em que chegou à etapa até o dia em que chegou à seguinte; a etapa atual conta
+        até hoje. "Devolução Concluída" é o fim (sem contador). Etapa pulada: None.
+        `total` = da solicitação até a conclusão (ou hoje, se ainda em andamento)."""
+        from atlas.timezone import today_brasilia
+
+        today = today or today_brasilia()
+        starts = self.stage_starts()
+        order = [s for s in ReturnRequest.STATUS_ORDER if s in starts]
+        result = {s: None for s in ReturnRequest.STATUS_ORDER if s != ReturnRequest.STATUS_CONCLUIDA}
+        for idx, status in enumerate(order):
+            if status == ReturnRequest.STATUS_CONCLUIDA:
+                continue
+            end = starts[order[idx + 1]] if idx + 1 < len(order) else today
+            result[status] = max((end - starts[status]).days, 0)
+        first = starts.get(ReturnRequest.STATUS_ENTREGUE)
+        end = starts.get(ReturnRequest.STATUS_CONCLUIDA) or today
+        result["total"] = max((end - first).days, 0) if first else None
+        return result
+
     @property
     def status_since(self):
         """Desde quando o item está no status atual (itens antigos, sem a coluna: pelo histórico)."""

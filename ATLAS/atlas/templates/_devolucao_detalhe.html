@@ -30,6 +30,13 @@
                     <i class="bi {{ 'bi-check-circle-fill text-success' if step.done else 'bi-circle' }} me-1"></i>{{ loop.index }}. {{ step.label }}
                 </div>
                 <div class="small text-secondary">{{ step.at|brt if step.at else ('—' if not step.done else '') }}</div>
+                {% if step.days is not none %}
+                <div class="small {{ 'fw-semibold' if step.current else 'text-secondary' }}">
+                    <i class="bi bi-hourglass-split me-1"></i>{{ step.days }} dia{{ 's' if step.days != 1 }}{{ ' (em andamento)' if step.current }}
+                </div>
+                {% elif step.done and step.status != 'concluida' %}
+                <div class="small text-secondary"><i class="bi bi-skip-forward me-1"></i>etapa pulada</div>
+                {% endif %}
             </div>
         </div>
         {% endfor %}
@@ -44,6 +51,7 @@
                 <tr>
                     <th>Patrimônio</th><th>N. Série</th><th>Nome da máquina</th><th>Modelo</th><th>Observação</th>
                     <th>Status</th><th>Nota para a sede</th><th>Nota devolução EMC</th><th>Concluída</th>
+                    <th class="text-nowrap" title="Dias em cada etapa: 1. Logística · 2. Nota Sede · 3. Nota EMC (a etapa atual conta até hoje)">Dias por etapa</th>
                 </tr>
             </thead>
             <tbody>
@@ -62,6 +70,11 @@
                     <td class="small">{% if i.nf_sede_data %}{{ i.nf_sede_numero or 's/n' }}<div class="text-secondary">{{ i.nf_sede_data.strftime('%d/%m/%Y') }}</div>{% else %}—{% endif %}</td>
                     <td class="small">{% if i.nf_emc_data %}{{ i.nf_emc_numero or 's/n' }}<div class="text-secondary">{{ i.nf_emc_data.strftime('%d/%m/%Y') }}</div>{% else %}—{% endif %}</td>
                     <td class="small">{{ i.concluded_at|brt or '—' }}</td>
+                    {% set days = i.stage_days() %}
+                    <td class="small text-nowrap">
+                        {% for s in ['entregue_logistica', 'nf_sede', 'nf_emc'] %}{% if not loop.first %} · {% endif %}<span class="{{ 'fw-semibold' if i.status == s }}" title="{{ req.STATUS_LABELS[s] }}">{{ days[s] if days[s] is not none else '—' }}</span>{% endfor %}
+                        <div class="text-secondary">total {{ days.total if days.total is not none else '—' }} dia{{ 's' if days.total != 1 }}</div>
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
