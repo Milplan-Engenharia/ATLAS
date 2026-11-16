@@ -167,6 +167,41 @@ processador (modelo, núcleos, threads, frequência) e memória RAM. Esses dados
 `totalPhysicalRamBytes` e `geoData`, gravados em colunas novas de `devices`). Filtro extra
 por IP; CSV com todos os detalhes.
 
+A coluna **Última ação** desta tela mostra a última ação de bloqueio/desbloqueio da máquina
+feita em **qualquer** tela do ATLAS (módulos, Envio à Obra, Registro → Desfazer, formulários),
+com o nome da tela de origem — não só as feitas pela própria Geral. As telas dos módulos
+continuam mostrando só as ações do próprio módulo.
+
+### Bloqueio/Desbloqueio (Dispositivos → Bloqueio/Desbloqueio)
+
+Antigo "Solicitar Desbloqueio". A mesma tela tem as duas operações (botões no topo,
+`?operacao=bloqueio`):
+
+- **Conferência imediata** — nas duas operações, assim que patrimônio e número de série são
+  preenchidos a tela confere com a base do ATLAS (`GET /desbloqueio/conferir`: patrimônio na EMC,
+  série do patrimônio, máquina com agente ativo no Absolute e, para usuário de obra, obra dele) e
+  mostra na hora se confere. Dados que não batem **não são registrados** — nem solicitação, nem
+  termo, nem log (`unlock_requests.check_machine`, conferido de novo no envio).
+- **Desbloqueio** — os mesmos campos e regras de antes (seção abaixo): conferindo os dados,
+  o ATLAS desbloqueia na hora e a TI da sede valida o termo depois.
+- **Bloqueio** — patrimônio, número de série e **observação** (justificativa). O ATLAS confere
+  os dados como no desbloqueio (EMC + Absolute; usuário de obra só pede máquinas das obras
+  dele; uma solicitação pendente por máquina) e a solicitação fica **Aguardando aprovação** —
+  nada é bloqueado sozinho (`atlas/block_requests.py`, tabela `block_requests`).
+  Os analistas da sede veem as pendentes no **Início** (card e indicador "Bloqueios a aprovar")
+  e no topo de **Dispositivos → Geral**, onde **Aprovar e bloquear** passa pela tela de
+  confirmação (mensagem exibida na máquina; `audit_log` `module="geral"`) e **Recusar** pede o
+  motivo, que o solicitante vê em "Minhas solicitações". Falha no Absolute mantém a solicitação
+  pendente para tentar de novo. O solicitante pode **cancelar** enquanto estiver pendente.
+  Log em `unlock_request_log` (eventos `bloqueio_*`, Registro → Solicitações).
+- **Aviso no widget** — analistas da sede (perfil Sede) podem entrar no Widget de Licenças
+  mesmo sem papel de licenças; cada nova solicitação de bloqueio gera um aviso do Windows (o
+  clique abre a aprovação no ATLAS) e o ícone da bandeja ganha um ponto vermelho enquanto houver
+  pendentes. O aviso é ligado/desligado no menu do widget ("Avisar solicitações de bloqueio"),
+  preferência gravada no ATLAS por usuário (`widget.notificar_bloqueios`). API:
+  `GET /api/m365/estado?desde_bloqueio=<id>` (bloco `bloqueios`) e
+  `POST /api/m365/bloqueios/notificacoes`.
+
 ### Solicitações de desbloqueio pelo formulário das filiais
 
 Os analistas das obras/filiais não acessam o ATLAS: eles preenchem um formulário (Microsoft

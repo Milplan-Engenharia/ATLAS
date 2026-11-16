@@ -349,7 +349,7 @@ class UnlockRequest(db.Model):
     Duas origens (`origem`):
     - "sharepoint": item da lista do SharePoint (formulário antigo). O termo não é guardado,
       só o link para o item no SharePoint.
-    - "atlas": formulário do próprio ATLAS (Dispositivos > Solicitar Desbloqueio, atlas/
+    - "atlas": formulário do próprio ATLAS (Dispositivos > Bloqueio/Desbloqueio, atlas/
       blueprints/desbloqueio.py). O termo fica em instance/termos_desbloqueio (`termo_file`),
       que entra no backup (scripts/backup.ps1).
     """
@@ -437,9 +437,53 @@ class UnlockRequest(db.Model):
         return url
 
 
+class BlockRequest(db.Model):
+    """Solicitação de bloqueio de máquina (Dispositivos > Bloqueio/Desbloqueio, atlas/block_requests.py).
+
+    Diferente do desbloqueio, nada é automático: o ATLAS confere patrimônio x número de série
+    (EMC e Absolute) e a solicitação fica "Aguardando aprovação" até um analista da sede
+    aprovar (o bloqueio vai ao Absolute pela tela de confirmação, com audit_log) ou recusar.
+    O log fica em `unlock_request_log` (eventos "bloqueio_*"; `request_id` = id desta tabela).
+    """
+
+    __tablename__ = "block_requests"
+
+    STATUS_PENDING = "aguardando_aprovacao"
+    STATUS_BLOCKED = "bloqueada"  # aprovada: bloqueio enviado ao Absolute
+    STATUS_REJECTED = "recusada"  # recusada pelo analista
+    STATUS_CANCELLED = "cancelada"  # cancelada pelo solicitante antes da análise
+    STATUS_LABELS = {
+        STATUS_PENDING: "Aguardando aprovação",
+        STATUS_BLOCKED: "Bloqueada",
+        STATUS_REJECTED: "Recusada",
+        STATUS_CANCELLED: "Cancelada",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    submitted_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    submitted_by = db.Column(db.String(255), nullable=True)  # e-mail/login de quem pediu
+    submitted_by_user_id = db.Column(db.Integer, nullable=True, index=True)
+    patrimonio = db.Column(db.String(50), nullable=False)
+    serie = db.Column(db.String(100), nullable=False)
+    observacao = db.Column(db.Text, nullable=False)  # justificativa do solicitante
+    filial = db.Column(db.String(120), nullable=True, index=True)
+    device_uid = db.Column(db.String(64), nullable=True, index=True)
+    device_name = db.Column(db.String(255), nullable=True)
+    serial_number = db.Column(db.String(255), nullable=True)  # da máquina no Absolute
+    status = db.Column(db.String(30), nullable=False, default=STATUS_PENDING, index=True)
+    reason = db.Column(db.Text, nullable=True)  # motivo da recusa / última falha no Absolute
+    decided_at = db.Column(db.DateTime, nullable=True)
+    decided_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+
 class UnlockRequestLog(db.Model):
-    """Toda movimentação das solicitações de desbloqueio (tela Registro > Solicitações).
-    Os bloqueios/desbloqueios em si também ficam no AuditLog (aba de bloqueios)."""
+    """Toda movimentação das solicitações de desbloqueio e de bloqueio (tela Registro >
+    Solicitações). Os bloqueios/desbloqueios em si também ficam no AuditLog (aba de bloqueios).
+    Eventos "bloqueio_*": `request_id` aponta para `block_requests`; os demais, para `unlock_requests`."""
 
     __tablename__ = "unlock_request_log"
 
@@ -449,7 +493,19 @@ class UnlockRequestLog(db.Model):
     EVENT_APPROVED = "aprovada"
     EVENT_REBLOCKED = "rebloqueada"
     EVENT_CODE_VIEWED = "codigo_visto"
+    EVENT_BLOCK_REQUESTED = "bloqueio_solicitado"
+    EVENT_BLOCK_APPROVED = "bloqueio_aprovado"
+    EVENT_BLOCK_REJECTED = "bloqueio_recusado"
+    EVENT_BLOCK_CANCELLED = "bloqueio_cancelado"
+    EVENT_BLOCK_ERROR = "bloqueio_erro"
+    BLOCK_EVENTS = (EVENT_BLOCK_REQUESTED, EVENT_BLOCK_APPROVED, EVENT_BLOCK_REJECTED, EVENT_BLOCK_CANCELLED,
+                    EVENT_BLOCK_ERROR)
     EVENT_LABELS = {
+        EVENT_BLOCK_REQUESTED: "Bloqueio solicitado",
+        EVENT_BLOCK_APPROVED: "Bloqueio aprovado",
+        EVENT_BLOCK_REJECTED: "Bloqueio recusado",
+        EVENT_BLOCK_CANCELLED: "Bloqueio cancelado pelo solicitante",
+        EVENT_BLOCK_ERROR: "Falha ao bloquear",
         EVENT_UNLOCKED: "Desbloqueada pelo formulário",
         EVENT_REJECTED: "Recusada (dados não conferem)",
         EVENT_ERROR: "Falha ao desbloquear",

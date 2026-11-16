@@ -107,9 +107,9 @@ _CATEGORIES = (
             ),
             ToolModule(
                 "desbloqueio",
-                "Solicitar Desbloqueio",
+                "Bloqueio/Desbloqueio",
                 "desbloqueio.index",
-                "Formulário de desbloqueio de máquinas: confere os dados, desbloqueia e guarda o termo assinado.",
+                "Pedidos de desbloqueio (confere os dados, desbloqueia e guarda o termo assinado) e de bloqueio de máquinas (aprovados pela TI da sede).",
             ),
             ToolModule(
                 "modulo5",

@@ -4,7 +4,9 @@ O widget entra com usuário e senha do ATLAS (`POST /api/m365/login`) ou com a c
 pelo navegador (atlas/widget_login.py) e recebe um token, que
 guarda cifrado na máquina (DPAPI) e manda em `Authorization: Bearer <token>`. No banco fica
 só o hash do token (`m365_api_tokens`); sessões podem ser encerradas em Configurações >
-Microsoft. Só usuários ativos com papel no widget (solicitante e/ou responsável) entram.
+Microsoft. Entram usuários ativos com papel no widget (solicitante e/ou responsável) e os
+analistas da sede (perfil Sede), que recebem o aviso das solicitações de bloqueio das obras
+(atlas/block_requests.py) — aviso que cada um liga/desliga no menu do widget.
 
 Rotas (JSON):
     GET  /api/m365/login/opcoes                  quais formas de login valem agora
@@ -18,6 +20,8 @@ Rotas (JSON):
     POST /api/m365/solicitacoes/<id>/reenviar
     POST /api/m365/solicitacoes/<id>/atender     {observacao}
     POST /api/m365/solicitacoes/<id>/ciente
+    POST /api/m365/bloqueios/notificacoes        {ativo}  liga/desliga o aviso de bloqueios
+    (em /estado, `desde_bloqueio=<id>`: solicitações de bloqueio novas depois desse id)
 Datas em UTC, ISO 8601 com "Z".
 """
 import hashlib
@@ -28,13 +32,27 @@ from functools import wraps
 from flask import Blueprint, current_app, g, jsonify, redirect, render_template, request, session, url_for
 
 from atlas import entra_login, login_throttle, m365, widget_login
+from atlas.block_requests import last_block_request_id, pending_block_requests
 from atlas.extensions import db
-from atlas.models import M365ApiToken, M365LicenseRequest, M365RequestEvent, M365Sku, User
+from atlas.models import BlockRequest, M365ApiToken, M365LicenseRequest, M365RequestEvent, M365Sku, User
+from atlas.preferencias import get_pref, set_pref
 
 bp = Blueprint("m365_api", __name__, url_prefix="/api/m365")
 
 # Token sem uso por mais que isso deixa de valer (widget pede login de novo).
 TOKEN_IDLE_DAYS = 30
+# Preferência do analista: aviso de novas solicitações de bloqueio no widget (padrão: ligado).
+BLOCK_ALERTS_PREF = "widget.notificar_bloqueios"
+
+
+def approves_blocks(user: User) -> bool:
+    """Analista da sede: aprova as solicitações de bloqueio das obras (Dispositivos > Geral)."""
+    return bool(user.is_active and not user.is_obra)
+
+
+def widget_allowed(user: User) -> bool:
+    requester, provisioner = m365.roles(user)
+    return requester or provisioner or approves_blocks(user)
 
 
 def _hash(token: str) -> str:
@@ -56,6 +74,7 @@ def _user_payload(user: User) -> dict:
         "nome": user.full_name or user.username,
         "solicitante": requester,
         "responsavel": provisioner,
+        "aprovaBloqueios": approves_blocks(user),
     }
 
 
@@ -74,7 +93,7 @@ def token_required(view):
         if not user.is_active:
             return _error("Usuário desativado no ATLAS.", 401, "login")
         requester, provisioner = m365.roles(user)
-        if not (requester or provisioner):
+        if not widget_allowed(user):
             return _error("Seu usuário não está habilitado no Widget de Licenças (Configurações > Microsoft do ATLAS).", 403, "sem_papel")
         if not row.last_used_at or now - row.last_used_at > timedelta(minutes=5):
             row.last_used_at = now  # grava no máximo a cada 5 min (o widget consulta a cada 30 s)
@@ -134,8 +153,7 @@ def login():
     if not user.is_active:
         return _error("Usuário desativado. Procure um administrador do ATLAS.", 403)
     login_throttle.clear(username)
-    requester, provisioner = m365.roles(user)
-    if not (requester or provisioner):
+    if not widget_allowed(user):
         return _error(NO_ROLE_MESSAGE, 403, "sem_papel")
     return jsonify(_issue_token(user, data.get("maquina")))
 
@@ -185,10 +203,8 @@ def microsoft_callback(pid: str, outcome=None, error: str | None = None):
     user, message = None, error
     if outcome is not None:
         user, message = outcome.user, outcome.message
-    if user is not None:
-        requester, provisioner = m365.roles(user)
-        if not (requester or provisioner):
-            user, message = None, NO_ROLE_MESSAGE
+    if user is not None and not widget_allowed(user):
+        user, message = None, NO_ROLE_MESSAGE
     if not widget_login.finish(pid, user.id if user else None, message):
         return _result_page(False, f"Este login expirou (mais de {widget_login.PENDING_MINUTES} minutos). " + RETRY_HINT)
     return _result_page(user is not None, message, user)
@@ -308,7 +324,53 @@ def estado():
         "eventos": events,
         "ultimoEvento": m365.last_event_id(),
         "urlModulo": url_for("m365.index", _external=True),
+        "bloqueios": _blocks_payload(user),
     })
+
+
+def _block_item(req: BlockRequest) -> dict:
+    return {
+        "id": req.id,
+        "patrimonio": req.patrimonio,
+        "serie": req.serie,
+        "maquina": req.device_name,
+        "obra": req.filial,
+        "observacao": req.observacao,
+        "solicitante": req.submitted_by,
+        "solicitadoEm": _iso(req.submitted_at),
+    }
+
+
+def _blocks_payload(user: User) -> dict | None:
+    """Solicitações de bloqueio para o aviso do widget (só analistas da sede). Sem
+    `desde_bloqueio` (widget acabou de abrir): nenhuma "nova", só o último id para acompanhar."""
+    if not approves_blocks(user):
+        return None
+    try:
+        since = int(request.args["desde_bloqueio"]) if "desde_bloqueio" in request.args else None
+    except ValueError:
+        since = None
+    pending = pending_block_requests()
+    return {
+        "notificar": bool(get_pref(user.id, BLOCK_ALERTS_PREF, True)),
+        "pendentes": len(pending),
+        "novas": [_block_item(r) for r in pending if since is not None and r.id > since],
+        "ultimo": last_block_request_id(),
+        "url": url_for("geral.index", _external=True) + "#bloqueios-pendentes",
+    }
+
+
+@bp.route("/bloqueios/notificacoes", methods=["POST"])
+@token_required
+def notificacoes_bloqueio():
+    """Liga/desliga o aviso de novas solicitações de bloqueio (menu do widget). Fica no ATLAS,
+    por usuário: vale em qualquer máquina em que o analista use o widget."""
+    if not approves_blocks(g.m365_user):
+        return _error("Só analistas da sede recebem o aviso de solicitações de bloqueio.", 403)
+    data = request.get_json(silent=True) or {}
+    ativo = bool(data.get("ativo"))
+    set_pref(g.m365_user.id, BLOCK_ALERTS_PREF, ativo)
+    return jsonify({"ok": True, "notificar": ativo})
 
 
 def _get_request(request_id: int) -> M365LicenseRequest | None:

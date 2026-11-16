@@ -1,4 +1,4 @@
-{# Peças das solicitações de desbloqueio pelo formulário (telas Geral e Início).
+{# Peças das solicitações de desbloqueio e de bloqueio (telas Geral e Início).
    Importar "with context" (usa current_user). #}
 
 {% macro status_badge(r) %}
@@ -146,6 +146,52 @@
             <td class="small">
                 {% if r.decided_by %}{{ r.decided_by }}<div class="text-secondary">{{ r.decided_at|brt('%d/%m %H:%M') }}</div>{% else %}—{% endif %}
             </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endmacro %}
+
+{# Solicitações de bloqueio das obras aguardando um analista (atlas/block_requests.py).
+   actions=False: só leitura (tela Início), com link para a Geral. #}
+{% macro block_pending_table(blocks, actions=True, limit=None, visao='') %}
+<table class="table table-hover table-sm align-middle mb-0 table-atlas">
+    <thead class="table-light">
+        <tr>
+            <th class="ps-3">Enviada em</th>
+            <th>Patrimônio</th>
+            <th>Número de série</th>
+            <th>Máquina (Absolute)</th>
+            <th>Observação</th>
+            <th>Enviada por</th>
+            {% if actions %}<th class="text-end pe-3" data-no-sort>Decisão</th>{% endif %}
+        </tr>
+    </thead>
+    <tbody>
+        {% for b in (blocks[:limit] if limit else blocks) %}
+        <tr>
+            <td class="ps-3 small text-nowrap">{{ b.submitted_at|brt('%d/%m/%Y %H:%M') }}<div class="text-secondary">nº {{ b.id }}</div></td>
+            <td class="fw-semibold">{{ b.patrimonio }}</td>
+            <td><code class="text-body">{{ b.serie }}</code></td>
+            <td>{{ b.device_name or '—' }}{% if b.filial %}<div class="small text-secondary">{{ b.filial }}</div>{% endif %}</td>
+            <td class="small text-wrap" style="min-width: 14rem; max-width: 26rem;">{{ b.observacao }}
+                {% if b.reason %}<div class="text-danger mt-1"><i class="bi bi-exclamation-triangle me-1"></i>Última tentativa: {{ b.reason }}</div>{% endif %}
+            </td>
+            <td class="small">{{ b.submitted_by or '—' }}</td>
+            {% if actions %}
+            <td class="text-end pe-3 text-nowrap">
+                <form method="post" action="{{ url_for('geral.confirmar_bloqueio_solicitado', request_id=b.id) }}" class="d-inline">
+                    <input type="hidden" name="visao" value="{{ visao }}">
+                    <button type="submit" class="btn btn-danger btn-sm"><i class="bi bi-lock-fill me-1"></i>Aprovar e bloquear</button>
+                </form>
+                <form method="post" action="{{ url_for('geral.recusar_bloqueio', request_id=b.id) }}" class="d-inline"
+                      onsubmit="const m = prompt('Motivo da recusa (aparece para quem pediu o bloqueio):'); if (!m || !m.trim()) return false; this.motivo.value = m; return true;">
+                    <input type="hidden" name="visao" value="{{ visao }}">
+                    <input type="hidden" name="motivo" value="">
+                    <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-x-circle me-1"></i>Recusar</button>
+                </form>
+            </td>
+            {% endif %}
         </tr>
         {% endfor %}
     </tbody>

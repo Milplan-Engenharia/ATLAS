@@ -41,11 +41,12 @@
 {% endmacro %}
 
 {# Selo da última ação de bloqueio/desbloqueio de uma máquina. #}
-{% macro last_action(audit, label) %}
+{# show_module: mostra em qual tela do ATLAS foi a ação (Dispositivos > Geral, que reúne todas). #}
+{% macro last_action(audit, label, show_module=False) %}
     {% if audit %}
         <span class="badge {{ 'text-bg-success' if audit.status == 'success' else 'text-bg-danger' }}"
-              title="{{ audit.error_message or '' }}">{{ label }}</span>
-        <div class="small text-secondary">{{ audit.created_at|brt('%d/%m %H:%M') }}</div>
+              title="{{ audit.error_message or ('por ' ~ audit.performed_by ~ ' em ' ~ module_label(audit.module)) }}">{{ label }}</span>
+        <div class="small text-secondary">{{ audit.created_at|brt('%d/%m %H:%M') }}{% if show_module %} · {{ module_label(audit.module) }}{% endif %}</div>
     {% else %}
         <span class="text-secondary">—</span>
     {% endif %}

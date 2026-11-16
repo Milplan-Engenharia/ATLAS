@@ -5,6 +5,7 @@ from flask import Blueprint, current_app, flash, redirect, render_template, requ
 
 from atlas.models import AbsoluteCredential, AuditLog, EasyInventoryCredential, EmcCredential, ProtheusCredential, SyncState
 from atlas.extensions import db
+from atlas.block_requests import pending_block_requests
 from atlas.licencas import EXPIRING_DAYS, expiring
 from atlas.timezone import today_brasilia
 from atlas.sync_ui import flash_sync_wait, run_sync_all, run_sync_despachos, sync_blocked_until
@@ -42,6 +43,8 @@ def index():
         # Solicitações de desbloqueio pelo formulário aguardando a validação do termo.
         pending=pending_requests(),
         pending_analises=pending_count(),
+        # Solicitações de bloqueio das obras aguardando aprovação (atlas/block_requests.py).
+        pending_blocks=pending_block_requests(),
         # Licenças de software (Softwares > Contratados) que vencem nos próximos 30 dias.
         licencas_vencendo=expiring(EXPIRING_DAYS),
         licencas_dias=EXPIRING_DAYS,

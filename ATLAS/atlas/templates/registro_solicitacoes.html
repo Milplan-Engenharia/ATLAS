@@ -3,7 +3,7 @@
 {% from "_ui.html" import filter_card, empty_state, registro_tabs with context %}
 {% block title %}Registro{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">Histórico das solicitações de desbloqueio enviadas pelo formulário das filiais: desbloqueios automáticos, recusas, aprovações de termo e rebloqueios. Os bloqueios e desbloqueios em si também aparecem na aba "Bloqueios e desbloqueios".</p>
+<p class="text-secondary mb-0 small">Histórico das solicitações de bloqueio e desbloqueio enviadas pelas filiais: desbloqueios automáticos, recusas, aprovações de termo, rebloqueios e pedidos de bloqueio com a decisão da sede. Os bloqueios e desbloqueios em si também aparecem na aba "Bloqueios e desbloqueios".</p>
 {% endblock %}
 {% block page_actions %}
 <a href="{{ url_for('registro.exportar_solicitacoes_csv') }}{% if request.query_string %}?{{ request.query_string.decode() }}{% endif %}"
@@ -34,7 +34,10 @@
 {% if logs %}
 {% set event_style = {'desbloqueada': ('bi-unlock', 'text-success'), 'recusada': ('bi-x-circle', 'text-secondary'),
                       'erro': ('bi-exclamation-triangle', 'text-danger'), 'aprovada': ('bi-check2-circle', 'text-success'),
-                      'rebloqueada': ('bi-lock-fill', 'text-danger'), 'codigo_visto': ('bi-key', 'text-warning')} %}
+                      'rebloqueada': ('bi-lock-fill', 'text-danger'), 'codigo_visto': ('bi-key', 'text-warning'),
+                      'bloqueio_solicitado': ('bi-lock', 'text-warning'), 'bloqueio_aprovado': ('bi-lock-fill', 'text-success'),
+                      'bloqueio_recusado': ('bi-x-circle', 'text-secondary'), 'bloqueio_cancelado': ('bi-x-circle', 'text-secondary'),
+                      'bloqueio_erro': ('bi-exclamation-triangle', 'text-danger')} %}
 <div class="card">
     <div class="card-header">
         <h3 class="card-title fw-semibold">Registros</h3>

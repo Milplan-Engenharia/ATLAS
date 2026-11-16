@@ -151,7 +151,7 @@
                         {% set situacao = situacao_by_device.get(d.device_uid) %}
                         <td><span class="badge {{ 'text-bg-success' if situacao == 'Conforme' else 'text-bg-danger' }}">{{ situacao }}</span></td>
                         {% endif %}
-                        <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
+                        <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid), show_module=(module == 'geral')) }}</td>
                     </tr>
                     {% if details %}
                     <tr class="device-detail-row d-none" id="device-detail-{{ loop.index }}">

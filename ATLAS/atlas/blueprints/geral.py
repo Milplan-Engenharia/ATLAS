@@ -9,6 +9,11 @@ no cache `devices` pelo mesmo "Atualizar dados" (`data_sync.sync_absolute`).
 Também é a tela oficial das solicitações de desbloqueio enviadas pelo formulário das
 filiais (`atlas/unlock_requests.py`): seção "Pendentes de aprovação" no topo e uma chave
 que troca a lista de dispositivos pela lista de todas as solicitações (`?visao=solicitacoes`).
+As solicitações de bloqueio das obras (`atlas/block_requests.py`) também ficam nessa seção:
+o analista aprova (tela de confirmação -> bloqueio no Absolute) ou recusa.
+
+Coluna "Última ação": última ação de bloqueio/desbloqueio da máquina feita por qualquer
+tela do ATLAS (módulos, Registro > Desfazer, formulários) — não só por esta tela.
 """
 import csv
 import io
@@ -16,6 +21,7 @@ import io
 from flask import Blueprint, Response, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
+from atlas.block_requests import approve_block, pending_block_requests, reject_block
 from atlas.block_actions import (
     LAST_ACTION_LABELS,
     freeze_devices,
@@ -26,7 +32,7 @@ from atlas.block_actions import (
 from atlas.emc_lookup import branch_names, build_emc_columns_by_device
 from atlas.extensions import db
 from atlas.obras import devices_for_user, filial_choices
-from atlas.models import AbsoluteCredential, Device, SyncState, UnlockRequest
+from atlas.models import AbsoluteCredential, BlockRequest, Device, SyncState, UnlockRequest
 from atlas.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from atlas.table_filters import apply_filters, choice_options, read_filters_from_args
 from atlas.timezone import format_brasilia
@@ -102,6 +108,7 @@ def index():
     common = {
         "visao": visao,
         "pending": [] if current_user.is_obra else pending_requests(),
+        "pending_blocks": [] if current_user.is_obra else pending_block_requests(),
         "sp_config": get_config(),
         "switch_url_on": _switch_url(VISAO_SOLICITACOES),
         "switch_url_off": _switch_url(VISAO_DISPOSITIVOS),
@@ -128,7 +135,7 @@ def index():
         )
 
     devices = _devices()
-    latest_audit = latest_audit_by_device(MODULE_ID)
+    latest_audit = latest_audit_by_device()  # qualquer módulo do ATLAS, não só esta tela
     total_count = len(devices)
 
     filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
@@ -258,10 +265,13 @@ def desbloquear():
 # ---------------------------------------------------------------------------
 
 
-def _back_to(visao: str | None):
+BLOCKS_ANCHOR = "#bloqueios-pendentes"
+
+
+def _back_to(visao: str | None, anchor: str = "#pendentes"):
     """Volta para a visão de onde a ação partiu, já na seção de pendências."""
     base = url_for("geral.index", visao=VISAO_SOLICITACOES) if visao == VISAO_SOLICITACOES else url_for("geral.index")
-    return redirect(base + "#pendentes")
+    return redirect(base + anchor)
 
 
 @bp.route("/solicitacoes/buscar", methods=["POST"])
@@ -341,6 +351,67 @@ def rebloquear_solicitacao(request_id):
         )
         flash(notice, "success" if ok else "danger")
     return _back_to(request.form.get("visao"))
+
+
+# --- Solicitações de bloqueio das obras (atlas/block_requests.py) ---------------------
+
+
+def _pending_block_or_none(request_id: int):
+    req = db.session.get(BlockRequest, request_id)
+    if current_user.is_obra or req is None or req.status != BlockRequest.STATUS_PENDING or not req.device_uid:
+        flash("Solicitação de bloqueio não encontrada ou que não está mais aguardando aprovação.", "warning")
+        return None
+    return req
+
+
+@bp.route("/bloqueios/<int:request_id>/confirmar", methods=["POST"])
+@login_required
+def confirmar_bloqueio_solicitado(request_id):
+    """Aprovar o pedido de bloqueio de uma obra — sempre pela tela de confirmação."""
+    req = _pending_block_or_none(request_id)
+    if req is None:
+        return _back_to(request.form.get("visao"), BLOCKS_ANCHOR)
+    devices = Device.query.filter_by(device_uid=req.device_uid).all()
+    filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
+    return render_template(
+        "confirmar_acao.html",
+        acao="bloqueio",
+        devices=devices,
+        filial_by_device=filial_by_device,
+        imobilizado_by_device=imobilizado_by_device,
+        mostrar_mensagem=True,
+        aviso=(
+            f"Solicitação de bloqueio nº {req.id} enviada por {req.submitted_by or 'obra'} para o patrimônio "
+            f"{req.patrimonio} (série {req.serie}). Observação: {req.observacao}"
+        ),
+        form_action=url_for("geral.aprovar_bloqueio", request_id=req.id),
+        voltar_url=url_for("geral.index") + BLOCKS_ANCHOR,
+        hidden_fields={"visao": request.form.get("visao", "")},
+    )
+
+
+@bp.route("/bloqueios/<int:request_id>/aprovar", methods=["POST"])
+@login_required
+def aprovar_bloqueio(request_id):
+    req = _pending_block_or_none(request_id)
+    if req is not None:
+        ok, notice = approve_block(req, request.form.get("message", "").strip(), current_user.username)
+        flash(notice if ok else f"{notice} A solicitação continua aguardando aprovação.", "success" if ok else "danger")
+    return _back_to(request.form.get("visao"), BLOCKS_ANCHOR)
+
+
+@bp.route("/bloqueios/<int:request_id>/recusar", methods=["POST"])
+@login_required
+def recusar_bloqueio(request_id):
+    req = _pending_block_or_none(request_id)
+    if req is not None:
+        motivo = request.form.get("motivo", "").strip()
+        if not motivo:
+            flash("Informe o motivo da recusa: ele aparece para quem pediu o bloqueio.", "warning")
+        else:
+            reject_block(req, motivo, current_user.username)
+            flash(f"Solicitação de bloqueio nº {req.id} recusada. A máquina não foi bloqueada.", "success")
+    return _back_to(request.form.get("visao"), BLOCKS_ANCHOR)
 
 
 @bp.route("/solicitacoes/<int:request_id>/codigo", methods=["POST"])

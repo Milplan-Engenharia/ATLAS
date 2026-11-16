@@ -21,9 +21,11 @@ LAST_ACTION_FAILED = "Falha — repetir"
 LAST_ACTION_LABELS = (LAST_ACTION_FREEZE, LAST_ACTION_REMOVE, LAST_ACTION_FAILED)
 
 
-def latest_audit_by_device(module: str) -> dict:
-    """Última linha do audit_log de cada dispositivo, só do módulo informado."""
-    rows = AuditLog.query.filter_by(module=module).order_by(AuditLog.created_at.desc()).all()
+def latest_audit_by_device(module: str | None = None) -> dict:
+    """Última linha do audit_log de cada dispositivo: só do módulo informado ou, sem módulo,
+    de qualquer tela do ATLAS (Dispositivos > Geral mostra a última ação feita em qualquer lugar)."""
+    query = AuditLog.query if module is None else AuditLog.query.filter_by(module=module)
+    rows = query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).all()
     latest = {}
     for row in rows:
         latest.setdefault(row.device_uid, row)

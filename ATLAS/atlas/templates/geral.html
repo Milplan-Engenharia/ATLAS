@@ -2,10 +2,10 @@
 {% from "_filters.html" import text_filter, choice_filter %}
 {% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state with context %}
 {% from "_listagem.html" import sync_info, device_table with context %}
-{% from "_solicitacoes.html" import pending_table, requests_table with context %}
+{% from "_solicitacoes.html" import pending_table, requests_table, block_pending_table with context %}
 {% block title %}Dispositivos{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">{% if current_user.is_obra %}Dispositivos com agente ativo no Absolute das suas obras ({{ current_user.obra_filiais|join(', ') }}).{% else %}Todos os dispositivos com agente ativo no Absolute, para bloqueio e desbloqueio, e as solicitações de desbloqueio enviadas pelo formulário das filiais.{% endif %}</p>
+<p class="text-secondary mb-0 small">{% if current_user.is_obra %}Dispositivos com agente ativo no Absolute das suas obras ({{ current_user.obra_filiais|join(', ') }}).{% else %}Todos os dispositivos com agente ativo no Absolute, para bloqueio e desbloqueio, e as solicitações de bloqueio e de desbloqueio enviadas pelas filiais.{% endif %}</p>
 {% endblock %}
 {% block page_actions %}
 <div class="d-flex gap-2">
@@ -35,6 +35,11 @@
                         pending|selectattr('status', 'equalto', 'aguardando_aprovacao')|list|length) }}
         </a>
     </div>
+    <div class="col">
+        <a href="#bloqueios-pendentes" class="text-reset text-decoration-none d-block h-100">
+            {{ info_box('bi-lock', 'danger' if pending_blocks else 'secondary', 'Bloqueios a aprovar', pending_blocks|length) }}
+        </a>
+    </div>
     {% endif %}
     <div class="col">{{ info_box('bi-funnel', 'secondary', 'Exibidas com os filtros atuais',
                                  (requests_shown|length) if visao == 'solicitacoes' else devices|length) }}</div>
@@ -42,6 +47,32 @@
 
 {# ---------- Solicitações pendentes de aprovação (formulário das filiais) ---------- #}
 {% if not current_user.is_obra %}
+<div class="card card-outline card-danger mb-3 {{ '' if pending_blocks else 'collapsed-card' }}" id="bloqueios-pendentes">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-lock me-1"></i>Solicitações de bloqueio aguardando aprovação
+            <span class="badge {{ 'text-bg-danger' if pending_blocks else 'text-bg-secondary' }} ms-1">{{ pending_blocks|length }}</span>
+        </h3>
+        <div class="card-tools">
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Recolher">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        {% if pending_blocks %}
+            {{ block_pending_table(pending_blocks, visao=visao) }}
+        {% else %}
+            <p class="small text-secondary px-3 py-3 mb-0">Nenhuma solicitação de bloqueio aguardando aprovação.</p>
+        {% endif %}
+    </div>
+    <div class="card-footer small text-secondary">
+        Pedidos das obras (<a href="{{ url_for('desbloqueio.index', operacao='bloqueio') }}">Bloqueio/Desbloqueio</a>): patrimônio e número de série
+        já conferidos com a EMC e o Absolute. Confira a observação e clique em <strong>Aprovar e bloquear</strong> (tela de confirmação, com a
+        mensagem exibida na máquina) ou <strong>Recusar</strong>, com o motivo para quem pediu. Analistas com o widget recebem o aviso na hora.
+    </div>
+</div>
+
 <div class="card card-outline card-warning mb-3 {{ '' if pending else 'collapsed-card' }}" id="pendentes">
     <div class="card-header">
         <h3 class="card-title fw-semibold"><i class="bi bi-hourglass-split me-1"></i>Solicitações de desbloqueio pendentes de aprovação
@@ -75,7 +106,7 @@
         <i class="bi bi-eye"></i>, e cada visualização é registrada.
         {% if not sp_config.enabled %}
             <i class="bi bi-pause-circle ms-1 me-1"></i>Leitura do formulário do SharePoint desativada: as solicitações chegam pelo formulário do ATLAS
-            (<a href="{{ url_for('desbloqueio.index') }}">Solicitar Desbloqueio</a>).
+            (<a href="{{ url_for('desbloqueio.index') }}">Bloqueio/Desbloqueio</a>).
         {% else %}
             Formulário do SharePoint em paralelo.
             {% if sp_config.last_checked_at %} Última leitura do formulário: {{ sp_config.last_checked_at|brt }}.{% endif %}

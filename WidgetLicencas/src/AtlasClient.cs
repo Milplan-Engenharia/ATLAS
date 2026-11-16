@@ -139,11 +139,22 @@ namespace WidgetLicencas
 
         // atualizar = pede ao ATLAS para reler as licenças na Microsoft (se a última leitura tiver mais de 1 min).
         // desde = id do último evento já visto (null na primeira consulta: o ATLAS só devolve o id atual).
-        public Dictionary<string, object> Estado(bool atualizar, long? desde)
+        // desdeBloqueio = id da última solicitação de bloqueio já vista (mesma ideia; só analistas da sede).
+        public Dictionary<string, object> Estado(bool atualizar, long? desde, long? desdeBloqueio)
         {
             string q = "/api/m365/estado?atualizar=" + (atualizar ? "1" : "0");
             if (desde.HasValue) q += "&desde=" + desde.Value;
+            if (desdeBloqueio.HasValue) q += "&desde_bloqueio=" + desdeBloqueio.Value;
             return Requisitar("GET", q, null, true);
+        }
+
+        // Liga/desliga o aviso de novas solicitações de bloqueio (preferência do usuário no ATLAS).
+        public bool AvisarBloqueios(bool ativo)
+        {
+            var corpo = new Dictionary<string, object>();
+            corpo["ativo"] = ativo;
+            var r = Requisitar("POST", "/api/m365/bloqueios/notificacoes", corpo, true);
+            return Json.Booleano(r, "notificar", ativo);
         }
 
         public Dictionary<string, object> Solicitar(string sku, int quantidade, string observacao)

@@ -33,8 +33,8 @@ class QuickLink:
 
 
 QUICK_LINKS: tuple[QuickLink, ...] = (
-    QuickLink("desbloqueio", "Solicitar desbloqueio", "bi-unlock", "desbloqueio.index",
-              "Formulário para desbloquear uma máquina bloqueada.", "warning"),
+    QuickLink("desbloqueio", "Bloqueio/Desbloqueio", "bi-unlock", "desbloqueio.index",
+              "Pedir o desbloqueio ou o bloqueio de uma máquina.", "warning"),
     QuickLink("devolucao_nova", "Nova devolução", "bi-box-arrow-in-left", "devolucao.nova",
               "Devolver à sede itens locados da EMC.", "success"),
     QuickLink("devolucao", "Acompanhar devoluções", "bi-truck", "devolucao.index",

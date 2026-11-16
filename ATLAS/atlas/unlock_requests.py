@@ -1,7 +1,7 @@
 """Solicitações de desbloqueio enviadas pelas filiais.
 
 Duas entradas, mesmas conferências e mesma aprovação:
-- formulário do próprio ATLAS (Dispositivos > Solicitar Desbloqueio — `create_form_request`),
+- formulário do próprio ATLAS (Dispositivos > Bloqueio/Desbloqueio — `create_form_request`),
   com o termo guardado no servidor;
 - formulário antigo do SharePoint (`process_requests`), mantido em paralelo até ser desligado
   em Configurações > SharePoint.
@@ -13,7 +13,9 @@ Fluxo:
      mesma regra do resto do ATLAS);
    - existe máquina com agente ativo no Absolute com esse número de série;
    - o termo de responsabilidade foi anexado (se exigido em Configurações).
-   Qualquer divergência: a solicitação é "Recusada" e nada é desbloqueado.
+   Qualquer divergência: a solicitação é "Recusada" e nada é desbloqueado (SharePoint). No
+   formulário do ATLAS a divergência nem chega a ser registrada: a tela avisa na hora
+   (`check_machine`, também usado pelo pedido de bloqueio).
 2. Dados ok: o ATLAS desbloqueia a máquina (remove-freeze, com audit_log como qualquer
    desbloqueio) e a solicitação fica "Aguardando aprovação".
 3. Um analista abre o termo (link para o item no SharePoint — o ATLAS não guarda o
@@ -405,12 +407,31 @@ def termo_path(request: UnlockRequest) -> str | None:
     return path
 
 
+def check_machine(patrimonio: str, serie: str, allowed_filiais: list[str] | None):
+    """(device, filial) quando patrimônio e número de série batem com a base do ATLAS (EMC +
+    máquina com agente ativo no Absolute) e, para usuário de obra, a máquina é de uma das obras
+    dele. Senão UnlockFormError com o motivo — usado pelo bloqueio e pelo desbloqueio antes de
+    registrar qualquer coisa, e pela conferência imediata da tela (desbloqueio.conferir)."""
+    patrimonio, serie = (patrimonio or "").strip(), (serie or "").strip()
+    device, reason = _check(patrimonio, serie, True, get_config())
+    if device is None:
+        raise UnlockFormError(f"{reason}. Confira os números nas etiquetas da máquina.")
+    filial = filial_for_patrimonio(patrimonio)
+    if allowed_filiais is not None and filial not in set(allowed_filiais):
+        raise UnlockFormError(
+            f"O patrimônio {patrimonio} não é de uma das suas obras ({', '.join(allowed_filiais) or 'nenhuma'}). "
+            "Confira o número ou procure a TI da sede."
+        )
+    return device, filial
+
+
 def create_form_request(user, patrimonio: str, serie: str, matricula: str, colaborador_nome: str,
                         termo, allowed_filiais: list[str] | None) -> tuple[UnlockRequest, ProcessResult]:
-    """Registra a solicitação do formulário do ATLAS e, se os dados conferem, desbloqueia.
+    """Registra a solicitação do formulário do ATLAS e desbloqueia.
 
-    `allowed_filiais`: obras do usuário de perfil Obra (None = sede, qualquer máquina). Máquina
-    de outra obra não gera registro (UnlockFormError), como um campo obrigatório vazio."""
+    Só registra quando patrimônio e número de série batem com a base do ATLAS (`check_machine`);
+    senão — ou máquina de outra obra (`allowed_filiais`: obras do usuário de perfil Obra, None =
+    sede) — UnlockFormError e nada é gravado, como um campo obrigatório vazio."""
     patrimonio, serie = (patrimonio or "").strip()[:50], (serie or "").strip()[:100]
     matricula, colaborador_nome = (matricula or "").strip()[:20], (colaborador_nome or "").strip()[:200]
     missing = [label for label, value in (("patrimônio", patrimonio), ("número de série", serie),
@@ -418,12 +439,8 @@ def create_form_request(user, patrimonio: str, serie: str, matricula: str, colab
                                           ("nome do colaborador", colaborador_nome)) if not value]
     if missing:
         raise UnlockFormError("Preencha: " + ", ".join(missing) + ".")
-    filial = filial_for_patrimonio(patrimonio)
-    if allowed_filiais is not None and filial not in set(allowed_filiais):
-        raise UnlockFormError(
-            f"O patrimônio {patrimonio} não é de uma das suas obras ({', '.join(allowed_filiais) or 'nenhuma'}). "
-            "Confira o número ou procure a TI da sede."
-        )
+    # Patrimônio/série que não batem com a base do ATLAS: nada é registrado nem gravado (nem o termo).
+    device, filial = check_machine(patrimonio, serie, allowed_filiais)
     # Em modo de teste a solicitação é registrada, mas o desbloqueio no Absolute é recusado
     # (block_actions) e ela fica "Erro no desbloqueio" — nada muda nas máquinas.
 
@@ -450,15 +467,6 @@ def create_form_request(user, patrimonio: str, serie: str, matricula: str, colab
     db.session.flush()  # id para o log
 
     result = ProcessResult(read=1)
-    device, reason = _check(patrimonio, serie, True, get_config())
-    if device is None:
-        request.reason = reason
-        request.processed_at = now
-        _log(request, UnlockRequestLog.EVENT_REJECTED, "ATLAS (formulário)", reason)
-        result.rejected += 1
-        db.session.commit()
-        return request, result
-
     _attach_device(request, device)
     _unlock(request, result)
     db.session.commit()

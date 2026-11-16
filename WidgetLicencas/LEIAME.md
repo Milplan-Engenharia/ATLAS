@@ -42,6 +42,17 @@ Configurações > Microsoft > Licenças M365.
 - As solicitações são conferidas a cada 30 segundos; as licenças, na periodicidade escolhida.
 - Histórico, indicadores e linha do tempo das quantidades ficam no ATLAS (menu do widget › "Abrir no ATLAS").
 
+## Solicitações de bloqueio (analistas da sede)
+
+- Usuários de perfil **Sede** do ATLAS também entram no widget (mesmo sem papel de licenças), para receber
+  o aviso das **solicitações de bloqueio** enviadas pelas obras (Dispositivos > Bloqueio/Desbloqueio, no ATLAS).
+- Cada solicitação nova gera uma notificação do Windows com a máquina, a obra e a observação; o clique abre a
+  tela de aprovação no ATLAS. Enquanto houver solicitações aguardando aprovação, o ícone da bandeja ganha um
+  ponto vermelho e o menu mostra **Solicitações de bloqueio (N a aprovar)…**.
+- **Avisar solicitações de bloqueio** (menu da bandeja ou clique direito no widget) liga/desliga o aviso. A
+  escolha fica gravada no ATLAS para o usuário, então vale em qualquer máquina em que ele use o widget.
+- A aprovação em si (bloqueio pelo Absolute, com confirmação) é sempre feita no ATLAS.
+
 ## Compilar
 
 ```

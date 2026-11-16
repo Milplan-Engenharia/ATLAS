@@ -90,6 +90,10 @@ def create_app(config_class=Config):
     from atlas.models import Device
 
     app.add_template_global(Device.agent_status_counts, "absolute_device_counts")
+    # Nome da tela de uma linha do audit_log (coluna "Última ação" de Dispositivos > Geral).
+    from atlas.catalog import MODULE_LABELS
+
+    app.add_template_global(lambda module: MODULE_LABELS.get(module, module or ""), "module_label")
     # Login com conta Microsoft (atlas/entra_login.py): "Alterar senha" só com login por senha
     # valendo; contador de pedidos de acesso no menu Usuários (administradores).
     from atlas import entra_login

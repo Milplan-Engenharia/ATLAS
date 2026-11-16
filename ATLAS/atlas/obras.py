@@ -7,7 +7,7 @@ Usuário de obra (`User.is_obra`; administrador nunca é):
 - tem uma tela Início própria (atlas/inicio_obra.py): acesso rápido configurável e os
   números de cada obra;
 - só vê a seção Dispositivos — Geral, Nome do Dispositivo, Windows 10, Solicitar Devolução e
-  Solicitar Desbloqueio —, sem Registro e sem nada administrativo;
+  Bloqueio/Desbloqueio —, sem Registro e sem nada administrativo;
 - nunca bloqueia/desbloqueia máquinas direto nem dispara "Atualizar dados" (o desbloqueio é
   pelo formulário, que confere os dados e só aceita máquinas das obras dele);
 - só enxerga as máquinas das obras marcadas (filial pela EMC) e as devoluções delas.

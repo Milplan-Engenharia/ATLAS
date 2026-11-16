@@ -1,12 +1,83 @@
 {% extends "base.html" %}
 {% from "_ui.html" import empty_state %}
 {% from "_solicitacoes.html" import status_badge with context %}
-{% block title %}Solicitar desbloqueio{% endblock %}
+{% block title %}Bloqueio/Desbloqueio{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">Peça o desbloqueio de uma máquina bloqueada pela TI. Se os dados conferirem, o ATLAS desbloqueia na hora; a TI da sede confere o termo depois.</p>
+<p class="text-secondary mb-0 small">Peça o desbloqueio de uma máquina bloqueada pela TI (se os dados conferirem, o ATLAS desbloqueia na hora e a TI da sede confere o termo depois) ou o bloqueio de uma máquina, que é analisado pela TI da sede.</p>
 {% endblock %}
 
 {% block content %}
+<div class="btn-group mb-3" role="group" aria-label="Operação">
+    <a href="{{ url_for('desbloqueio.index') }}#formulario"
+       class="btn {{ 'btn-primary' if operacao == 'desbloqueio' else 'btn-outline-primary' }}"{% if operacao == 'desbloqueio' %} aria-current="page"{% endif %}>
+        <i class="bi bi-unlock me-1"></i>Solicitar desbloqueio
+    </a>
+    <a href="{{ url_for('desbloqueio.index', operacao='bloqueio') }}#formulario"
+       class="btn {{ 'btn-danger' if operacao == 'bloqueio' else 'btn-outline-danger' }}"{% if operacao == 'bloqueio' %} aria-current="page"{% endif %}>
+        <i class="bi bi-lock me-1"></i>Solicitar bloqueio
+    </a>
+</div>
+
+{% if operacao == 'bloqueio' %}
+<div class="row g-3">
+    <div class="col-12 col-xl-7">
+        <form method="post" action="{{ url_for('desbloqueio.enviar_bloqueio') }}"
+              class="card card-outline card-danger mb-0" id="formulario" data-block-form>
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-lock me-1"></i>Nova solicitação de bloqueio</h3>
+            </div>
+            <div class="card-body">
+                {% if obras is not none %}
+                <p class="small text-secondary">Você pode pedir o bloqueio de máquinas das suas obras: <strong>{{ obras|join(', ') or 'nenhuma cadastrada' }}</strong>.</p>
+                {% endif %}
+                <div class="row g-3">
+                    <div class="col-12 col-md-6">
+                        <label for="patrimonio" class="form-label">Número de patrimônio</label>
+                        <input type="text" class="form-control" id="patrimonio" name="patrimonio" required maxlength="50"
+                               inputmode="numeric" autocomplete="off" value="{{ form.get('patrimonio', '') }}" placeholder="Ex.: 204545">
+                        <div class="form-text">Etiqueta de patrimônio da EMC colada na máquina.</div>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label for="serie" class="form-label">Número de série</label>
+                        <input type="text" class="form-control text-uppercase" id="serie" name="serie" required maxlength="100"
+                               autocomplete="off" value="{{ form.get('serie', '') }}" placeholder="Ex.: 5CD1234ABC">
+                        <div class="form-text">Etiqueta do fabricante (embaixo do notebook ou atrás do desktop).</div>
+                    </div>
+                    <div class="col-12 d-none" data-machine-status aria-live="polite">
+                        <div class="alert py-2 px-3 mb-0 small" data-machine-message></div>
+                    </div>
+                    <div class="col-12">
+                        <label for="observacao" class="form-label">Observação</label>
+                        <textarea class="form-control" id="observacao" name="observacao" rows="4" required maxlength="1000"
+                                  placeholder="Por que a máquina deve ser bloqueada? Ex.: notebook furtado na obra em 14/11, boletim de ocorrência nº ...">{{ form.get('observacao', '') }}</textarea>
+                        <div class="form-text">Justifique o pedido: a TI da sede usa esta informação para aprovar o bloqueio.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="card-footer action-bar bg-body-tertiary d-flex flex-wrap align-items-center gap-2">
+                <button type="submit" class="btn btn-danger" data-submit>
+                    <i class="bi bi-send me-1"></i>Enviar solicitação de bloqueio
+                </button>
+                <span class="small text-secondary ms-auto">O bloqueio só é feito depois da aprovação da TI da sede.</span>
+            </div>
+        </form>
+    </div>
+
+    <div class="col-12 col-xl-5">
+        <div class="card mb-0">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-info-circle me-1"></i>Como funciona</h3></div>
+            <div class="card-body small">
+                <ol class="mb-0 ps-3">
+                    <li class="mb-2">O ATLAS confere o patrimônio e o número de série com a EMC e com o Absolute.</li>
+                    <li class="mb-2">Conferindo, a solicitação vai para a TI da sede, que é avisada na hora.</li>
+                    <li class="mb-2">Um analista confere a justificativa e <strong>aprova</strong> (a máquina é bloqueada pelo Absolute assim que estiver ligada e na internet) ou <strong>recusa</strong>, com o motivo.</li>
+                    <li>Acompanhe a situação em "Minhas solicitações". Enquanto estiver aguardando aprovação, você pode cancelar o pedido.</li>
+                </ol>
+            </div>
+        </div>
+    </div>
+</div>
+{% else %}
 <div class="row g-3">
     <div class="col-12 col-xl-7">
         <form method="post" action="{{ url_for('desbloqueio.enviar') }}" enctype="multipart/form-data"
@@ -30,6 +101,9 @@
                         <input type="text" class="form-control text-uppercase" id="serie" name="serie" required maxlength="100"
                                autocomplete="off" value="{{ form.get('serie', '') }}" placeholder="Ex.: 5CD1234ABC">
                         <div class="form-text">Etiqueta do fabricante (embaixo do notebook ou atrás do desktop).</div>
+                    </div>
+                    <div class="col-12 d-none" data-machine-status aria-live="polite">
+                        <div class="alert py-2 px-3 mb-0 small" data-machine-message></div>
                     </div>
                     <div class="col-12 col-md-4">
                         <label for="matricula" class="form-label">Matrícula do colaborador</label>
@@ -80,10 +154,59 @@
         </div>
     </div>
 </div>
+{% endif %}
 
-<div class="card mt-3 mb-0">
+{% set block_colors = {'aguardando_aprovacao': 'text-bg-warning', 'bloqueada': 'text-bg-danger',
+                        'recusada': 'text-bg-secondary', 'cancelada': 'bg-body-secondary text-body border'} %}
+{% if mine_blocks %}
+<div class="card mt-3 mb-0"{% if operacao == 'bloqueio' %} id="minhas"{% endif %}>
     <div class="card-header">
-        <h3 class="card-title fw-semibold">Minhas solicitações</h3>
+        <h3 class="card-title fw-semibold"><i class="bi bi-lock me-1"></i>Minhas solicitações de bloqueio</h3>
+        <div class="card-tools small text-secondary">últimos {{ history_days }} dias</div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Enviada em</th>
+                    <th>Patrimônio</th>
+                    <th>Máquina</th>
+                    <th>Observação</th>
+                    <th>Situação</th>
+                    <th class="text-end pe-3" data-no-sort></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for b in mine_blocks %}
+                <tr>
+                    <td class="ps-3 small text-nowrap">{{ b.submitted_at|brt('%d/%m/%Y %H:%M') }}<div class="text-secondary">nº {{ b.id }}</div></td>
+                    <td class="fw-semibold">{{ b.patrimonio }}<div class="small text-secondary fw-normal"><code class="text-body">{{ b.serie }}</code></div></td>
+                    <td>{{ b.device_name or '—' }}{% if b.filial %}<div class="small text-secondary">{{ b.filial }}</div>{% endif %}</td>
+                    <td class="small text-wrap" style="min-width: 14rem; max-width: 24rem">{{ b.observacao }}</td>
+                    <td>
+                        <span class="badge {{ block_colors.get(b.status, 'text-bg-secondary') }}">{{ b.status_label }}</span>
+                        {% if b.decided_by and b.status in ('bloqueada', 'recusada') %}<div class="small text-secondary">{{ b.decided_by }} · {{ b.decided_at|brt('%d/%m %H:%M') }}</div>{% endif %}
+                        {% if b.reason and b.status == 'recusada' %}<div class="small text-secondary text-wrap" style="max-width:22rem">{{ b.reason }}</div>{% endif %}
+                    </td>
+                    <td class="text-end pe-3">
+                        {% if b.status == 'aguardando_aprovacao' %}
+                        <form method="post" action="{{ url_for('desbloqueio.cancelar_bloqueio', request_id=b.id) }}"
+                              onsubmit="return confirm('Cancelar a solicitação de bloqueio nº {{ b.id }}?');">
+                            <button type="submit" class="btn btn-outline-secondary btn-sm py-0">Cancelar</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+<div class="card mt-3 mb-0"{% if operacao != 'bloqueio' or not mine_blocks %} id="minhas"{% endif %}>
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-unlock me-1"></i>Minhas solicitações de desbloqueio</h3>
         <div class="card-tools small text-secondary">últimos {{ history_days }} dias</div>
     </div>
     {% if mine %}
@@ -121,6 +244,72 @@
 
 {% block scripts %}
 <script>
+// Conferência imediata: patrimônio x número de série com a base do ATLAS (EMC + Absolute) assim
+// que os dois campos são preenchidos. Dados que não batem não podem ser enviados (o servidor
+// confere de novo e não registra nada).
+(() => {
+    const form = document.getElementById('formulario');
+    if (!form) return;
+    const patrimonio = form.querySelector('[name=patrimonio]');
+    const serie = form.querySelector('[name=serie]');
+    const box = form.querySelector('[data-machine-status]');
+    const message = form.querySelector('[data-machine-message]');
+    const url = {{ url_for('desbloqueio.conferir')|tojson }};
+    let checked = '', state = '', pending = null, liberado = false;
+
+    const show = (cls, text) => {
+        box.classList.remove('d-none');
+        message.className = 'alert py-2 px-3 mb-0 small ' + cls;
+        message.textContent = text;
+    };
+    const key = () => patrimonio.value.trim() + '|' + serie.value.trim().toUpperCase();
+
+    function check() {
+        const k = key();
+        if (!patrimonio.value.trim() || !serie.value.trim()) { box.classList.add('d-none'); state = ''; checked = ''; return Promise.resolve(false); }
+        if (k === checked && state) return Promise.resolve(state === 'ok');
+        if (pending && pending.key === k) return pending.promise;
+        show('alert-secondary', 'Conferindo patrimônio e número de série...');
+        const promise = fetch(`${url}?patrimonio=${encodeURIComponent(patrimonio.value.trim())}&serie=${encodeURIComponent(serie.value.trim())}`,
+                              {headers: {'X-Requested-With': 'fetch'}})
+            .then((r) => r.json())
+            .then((data) => {
+                if (key() !== k) return check();  // mudou enquanto conferia
+                checked = k;
+                state = data.ok ? 'ok' : 'erro';
+                show(data.ok ? 'alert-success' : 'alert-danger', data.message);
+                return data.ok;
+            })
+            .catch(() => { state = ''; box.classList.add('d-none'); return true; })  // sem resposta: o envio confere
+            .finally(() => { if (pending && pending.key === k) pending = null; });
+        pending = {key: k, promise};
+        return promise;
+    }
+
+    [patrimonio, serie].forEach((input) => {
+        input.addEventListener('change', check);
+        input.addEventListener('input', () => { if (key() !== checked) { state = ''; box.classList.add('d-none'); } });
+    });
+    form.addEventListener('submit', (e) => {
+        if (liberado || (state === 'ok' && key() === checked)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        check().then((ok) => {
+            if (ok) { liberado = true; form.requestSubmit ? form.requestSubmit() : form.submit(); }
+            else (state === 'erro' ? serie : patrimonio).focus();
+        });
+    }, true);
+    if (patrimonio.value.trim() && serie.value.trim()) check();
+})();
+(() => {
+    const blockForm = document.querySelector('[data-block-form]');
+    if (!blockForm) return;
+    blockForm.addEventListener('submit', () => {
+        const button = blockForm.querySelector('[data-submit]');
+        button.disabled = true;
+        button.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Enviando...';
+    });
+})();
 (() => {
     const form = document.querySelector('[data-unlock-form]');
     if (!form) return;

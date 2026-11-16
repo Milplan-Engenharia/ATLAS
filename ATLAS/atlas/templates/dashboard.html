@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import info_box %}
-{% from "_solicitacoes.html" import pending_table with context %}
+{% from "_solicitacoes.html" import pending_table, block_pending_table with context %}
 {% block title %}Início{% endblock %}
 {% block page_subtitle %}<p class="text-secondary mb-0 small">Visão geral do ATLAS — Auditoria de TI, Licenças, Ativos e Segurança.</p>{% endblock %}
 {% block page_actions %}
@@ -45,6 +45,12 @@
         </a>
     </div>
     <div class="col">
+        <a href="{{ url_for('geral.index') }}#bloqueios-pendentes" class="text-reset text-decoration-none d-block h-100"
+           title="Abrir as solicitações de bloqueio (tela Dispositivos)">
+            {{ info_box('bi-lock', 'danger' if pending_blocks else 'secondary', 'Bloqueios a aprovar', pending_blocks|length) }}
+        </a>
+    </div>
+    <div class="col">
         {{ info_box('bi-file-earmark-text', 'info', 'Itens de contrato (EMC)',
                     emc_sync.device_count if emc_sync and emc_sync.last_synced_at else '—') }}
     </div>
@@ -59,6 +65,24 @@
         </a>
     </div>
 </div>
+
+{# Acesso rápido às solicitações de bloqueio das obras aguardando aprovação. #}
+{% if pending_blocks %}
+<div class="card card-outline card-danger mb-3" id="bloqueios-pendentes">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-lock me-1"></i>Solicitações de bloqueio aguardando aprovação
+            <span class="badge text-bg-danger ms-1">{{ pending_blocks|length }}</span>
+        </h3>
+        <div class="card-tools">
+            <a href="{{ url_for('geral.index') }}#bloqueios-pendentes" class="btn btn-danger btn-sm">Analisar <i class="bi bi-arrow-right"></i></a>
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">{{ block_pending_table(pending_blocks, actions=False, limit=5) }}</div>
+    {% if pending_blocks|length > 5 %}
+    <div class="card-footer small text-secondary">Mostrando as 5 mais antigas de {{ pending_blocks|length }}.</div>
+    {% endif %}
+</div>
+{% endif %}
 
 {# Acesso rápido às solicitações de desbloqueio pendentes (formulário das filiais). #}
 {% if pending %}

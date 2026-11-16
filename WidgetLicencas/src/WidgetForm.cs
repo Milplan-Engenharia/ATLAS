@@ -77,7 +77,8 @@ namespace WidgetLicencas
         readonly NotifyIcon tray;
         readonly System.Windows.Forms.Timer timer, timerSolicitacoes;
         readonly ToolTip dica = new ToolTip();
-        readonly ToolStripMenuItem itemMostrar, itemFixar, itemIniciar, itemConta, itemSolicitar, itemAbrirAtlas;
+        readonly ToolStripMenuItem itemMostrar, itemFixar, itemIniciar, itemConta, itemSolicitar, itemAbrirAtlas,
+                                   itemAvisoBloqueios, itemVerBloqueios;
         readonly Font fonteTitulo, fonteCabecalho, fonteLinha, fonteLinhaNegrito, fontePequena, fonteIcone;
         readonly float escala;
 
@@ -96,6 +97,13 @@ namespace WidgetLicencas
         string usuarioLogin, usuarioNome, ultimoUsuario, urlModulo;
         bool ehSolicitante, ehResponsavel;
         long? ultimoEvento;   // último evento de solicitação já visto (null = ainda não consultado)
+
+        // Solicitações de bloqueio das obras (analistas da sede): aviso do Windows a cada nova,
+        // se o analista não desligou em "Avisar solicitações de bloqueio" (preferência no ATLAS).
+        bool aprovaBloqueios, avisarBloqueios = true;
+        long? ultimoBloqueio;  // última solicitação de bloqueio já vista (null = ainda não consultado)
+        int bloqueiosPendentes;
+        string urlBloqueios, urlBalao;  // urlBalao: o clique no aviso abre esta página do ATLAS
         List<Solicitacao> solicitacoes = new List<Solicitacao>();
         List<OpcaoLicenca> solicitaveis = new List<OpcaoLicenca>();
         List<string> responsaveis = new List<string>();
@@ -132,6 +140,8 @@ namespace WidgetLicencas
             var itemAtualizar = new ToolStripMenuItem("Atualizar agora", null, delegate { Atualizar(false); });
             itemSolicitar = new ToolStripMenuItem("Solicitar licenças…", null, delegate { NovaSolicitacao(); });
             itemAbrirAtlas = new ToolStripMenuItem("Abrir no ATLAS", null, delegate { AbrirAtlas(); });
+            itemVerBloqueios = new ToolStripMenuItem("Solicitações de bloqueio…", null, delegate { Abrir(urlBloqueios); });
+            itemAvisoBloqueios = new ToolStripMenuItem("Avisar solicitações de bloqueio", null, delegate { AlternarAvisoBloqueios(); });
             itemFixar = new ToolStripMenuItem("Sempre visível", null, delegate { DefinirFixo(!TopMost); });
             itemIniciar = new ToolStripMenuItem("Iniciar com o Windows", null, delegate { AlternarInicio(); });
             itemConta = new ToolStripMenuItem("Sair da conta", null, delegate { TrocarConta(); });
@@ -154,6 +164,7 @@ namespace WidgetLicencas
             menu.Items.AddRange(new ToolStripItem[] {
                 itemMostrar, itemAtualizar, itemPeriodicidade, new ToolStripSeparator(),
                 itemSolicitar, itemAbrirAtlas, new ToolStripSeparator(),
+                itemVerBloqueios, itemAvisoBloqueios, new ToolStripSeparator(),
                 itemFixar, itemIniciar, new ToolStripSeparator(),
                 itemConta, itemSair });
             menu.Opening += delegate
@@ -168,6 +179,12 @@ namespace WidgetLicencas
                 itemIniciar.Enabled = !demo;
                 itemSolicitar.Visible = ehSolicitante && !precisaLogin;
                 itemAbrirAtlas.Enabled = !demo;
+                bool bloqueios = aprovaBloqueios && !precisaLogin;
+                itemVerBloqueios.Visible = itemAvisoBloqueios.Visible = bloqueios;
+                itemVerBloqueios.Text = "Solicitações de bloqueio" + (bloqueiosPendentes > 0 ? " (" + bloqueiosPendentes + " a aprovar)" : "") + "…";
+                itemVerBloqueios.Enabled = !demo && urlBloqueios != null;
+                itemAvisoBloqueios.Checked = avisarBloqueios;
+                itemAvisoBloqueios.Enabled = !demo && !atualizando;
                 bool logado = demo || (atlas.TemSessao && !precisaLogin);
                 itemConta.Text = logado ? "Sair da conta" + (usuarioLogin != null ? " (" + usuarioLogin + ")" : "") : "Entrar…";
                 itemConta.Enabled = !demo && !atualizando;
@@ -176,7 +193,15 @@ namespace WidgetLicencas
             tray = new NotifyIcon();
             tray.ContextMenuStrip = menu;
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) AlternarVisibilidade(); };
-            tray.BalloonTipClicked += delegate { if (precisaLogin) Entrar(null); else Mostrar(); };
+            tray.BalloonTipClicked += delegate
+            {
+                string url = urlBalao;
+                urlBalao = null;
+                if (url != null) Abrir(url);
+                else if (precisaLogin) Entrar(null);
+                else Mostrar();
+            };
+            tray.BalloonTipClosed += delegate { urlBalao = null; };
 
             timer = new System.Windows.Forms.Timer();
             timer.Tick += delegate { timer.Interval = IntervaloNormal; Atualizar(false); };
@@ -402,6 +427,11 @@ namespace WidgetLicencas
             ehSolicitante = ehResponsavel = false;
             ultimoEvento = null;
             solicitacoes = new List<Solicitacao>();
+            aprovaBloqueios = false;
+            avisarBloqueios = true;
+            ultimoBloqueio = null;
+            bloqueiosPendentes = 0;
+            urlBloqueios = null;
         }
 
         void Encerrar()
@@ -467,8 +497,49 @@ namespace WidgetLicencas
 
         void AbrirAtlas()
         {
-            try { Process.Start(urlModulo ?? config.AtlasUrl); }
+            Abrir(urlModulo ?? config.AtlasUrl);
+        }
+
+        void Abrir(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return;
+            try { Process.Start(url); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, AppNome, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        }
+
+        // Menu "Avisar solicitações de bloqueio": grava a escolha no ATLAS (vale em qualquer máquina).
+        void AlternarAvisoBloqueios()
+        {
+            if (demo || precisaLogin) return;
+            bool ativo = !avisarBloqueios;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool? gravado = null;
+                Exception falha = null;
+                try { gravado = atlas.AvisarBloqueios(ativo); }
+                catch (Exception ex) { falha = ex; }
+                try
+                {
+                    BeginInvoke(new MethodInvoker(delegate
+                    {
+                        if (gravado.HasValue)
+                        {
+                            avisarBloqueios = gravado.Value;
+                            urlBalao = null;
+                            tray.ShowBalloonTip(5000, avisarBloqueios ? "Avisos de bloqueio ligados" : "Avisos de bloqueio desligados",
+                                avisarBloqueios ? "O Windows vai avisar cada nova solicitação de bloqueio das obras."
+                                                : "As solicitações de bloqueio continuam no ATLAS (Início e Dispositivos), sem aviso aqui.",
+                                ToolTipIcon.Info);
+                        }
+                        else
+                        {
+                            urlBalao = null;
+                            tray.ShowBalloonTip(8000, "Não foi possível alterar o aviso", falha.Message, ToolTipIcon.Warning);
+                        }
+                    }));
+                }
+                catch (InvalidOperationException) { }
+            });
         }
 
         // ---------- Login ----------
@@ -514,6 +585,7 @@ namespace WidgetLicencas
             if (interativo) erro = null;
             Invalidate();
             long? desde = ultimoEvento;
+            long? desdeBloqueio = ultimoBloqueio;
 
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -521,7 +593,7 @@ namespace WidgetLicencas
                 Exception falha = null;
                 try
                 {
-                    r = demo ? EstadoDemo() : atlas.Estado(licencas, desde);
+                    r = demo ? EstadoDemo() : atlas.Estado(licencas, desde, desdeBloqueio);
                 }
                 catch (Exception ex)
                 {
@@ -614,6 +686,45 @@ namespace WidgetLicencas
             Notificar(Json.Lista(r, "eventos"));
             long ultimo;
             if (long.TryParse(Json.Texto(r, "ultimoEvento") ?? "0", out ultimo)) ultimoEvento = ultimo;
+
+            aprovaBloqueios = Json.Booleano(u, "aprovaBloqueios", false);
+            var bl = Json.SubObjeto(r, "bloqueios");
+            if (bl != null)
+            {
+                avisarBloqueios = Json.Booleano(bl, "notificar", true);
+                bloqueiosPendentes = Json.Inteiro(bl, "pendentes", 0);
+                urlBloqueios = Json.Texto(bl, "url");
+                if (avisarBloqueios) NotificarBloqueios(Json.Lista(bl, "novas"));
+                long ultimoBl;
+                if (long.TryParse(Json.Texto(bl, "ultimo") ?? "0", out ultimoBl)) ultimoBloqueio = ultimoBl;
+            }
+            else
+            {
+                bloqueiosPendentes = 0;
+            }
+        }
+
+        // Aviso do Windows para as solicitações de bloqueio novas; o clique abre a tela de aprovação no ATLAS.
+        void NotificarBloqueios(System.Collections.IEnumerable novas)
+        {
+            var textos = new List<string>();
+            foreach (object item in novas)
+            {
+                var o = Json.Objeto(item);
+                string maquina = Json.Texto(o, "maquina") ?? ("patrimônio " + Json.Texto(o, "patrimonio"));
+                string obra = Json.Texto(o, "obra");
+                string obs = Json.Texto(o, "observacao") ?? "";
+                if (obs.Length > 90) obs = obs.Substring(0, 87) + "...";
+                textos.Add(maquina + (obra != null ? " (" + obra + ")" : "") + ": " + obs);
+            }
+            if (textos.Count == 0 || !comTray) return;
+            string titulo = textos.Count == 1 ? "Nova solicitação de bloqueio" : textos.Count + " novas solicitações de bloqueio";
+            string texto = string.Join("\n", textos.GetRange(0, Math.Min(2, textos.Count)).ToArray());
+            if (textos.Count > 2) texto += "\n…";
+            texto += "\nClique para analisar no ATLAS.";
+            if (texto.Length > 250) texto = texto.Substring(0, 247) + "...";
+            urlBalao = urlBloqueios;
+            tray.ShowBalloonTip(20000, titulo, texto, ToolTipIcon.Warning);
         }
 
         // 0 = espera o atendimento deste usuário, 1 = resposta para ele dar OK, 2 = aguardando outra pessoa.
@@ -641,6 +752,7 @@ namespace WidgetLicencas
             string texto = string.Join("\n", textos.GetRange(0, Math.Min(3, textos.Count)).ToArray());
             if (textos.Count > 3) texto += "\n…";
             if (texto.Length > 250) texto = texto.Substring(0, 247) + "...";
+            urlBalao = null;
             tray.ShowBalloonTip(15000, titulo, texto, atendida ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
 
@@ -952,6 +1064,18 @@ namespace WidgetLicencas
             int t = SystemInformation.SmallIconSize.Width;
             using (var bmp = DesenharLupa(t, cor, neg > 0, cor == CorInativo))
             {
+                if (aprovaBloqueios && bloqueiosPendentes > 0 && !precisaLogin)
+                {
+                    // Ponto vermelho embaixo: solicitações de bloqueio aguardando um analista da sede.
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        int d = Math.Max(6, t * 7 / 16);
+                        var r = new Rectangle(t - d, t - d, d - 1, d - 1);
+                        using (var br = new SolidBrush(Color.FromArgb(220, 53, 69))) g.FillEllipse(br, r);
+                        using (var p = new Pen(Color.White, 1f)) g.DrawEllipse(p, r);
+                    }
+                }
                 if (atender > 0)
                 {
                     // Ponto âmbar: há solicitações esperando atendimento deste responsável.
@@ -977,6 +1101,7 @@ namespace WidgetLicencas
                          : ale > 0 ? "Licenças M365 · " + ale + " sem folga"
                          : "Licenças M365 · OK";
             if (atender > 0) texto += " · " + atender + " solicitação(ões) a atender";
+            if (aprovaBloqueios && bloqueiosPendentes > 0 && !precisaLogin) texto += " · " + bloqueiosPendentes + " bloqueio(s) a aprovar";
             tray.Text = texto.Length > 63 ? texto.Substring(0, 63) : texto;
         }
 
