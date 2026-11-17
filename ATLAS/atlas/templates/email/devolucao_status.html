@@ -1,0 +1,43 @@
+{# Aviso do sininho das devoluções (atlas/devolucoes.py::notify_watchers). #}
+<p>Olá, {{ user.first_name or user.full_name or user.username }},</p>
+{% if deleted_by %}
+<p>A solicitação de devolução <strong>{{ rows[0][0].request.numero }}</strong> ({{ rows[0][0].request.filial }}) foi excluída por
+{{ deleted_by }}. Os dispositivos abaixo, que você acompanhava, saíram da devolução e ficam livres para uma nova solicitação:</p>
+{% else %}
+<p>{{ 'O dispositivo que você acompanha teve o status da devolução atualizado' if rows|length == 1
+      else 'Dispositivos que você acompanha tiveram o status da devolução atualizado' }}:</p>
+{% endif %}
+<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
+    <tr style="background:#f2f2f2;">
+        <th align="left" style="border:1px solid #d0d0d0;">Devolução</th>
+        <th align="left" style="border:1px solid #d0d0d0;">Filial</th>
+        <th align="left" style="border:1px solid #d0d0d0;">Patrimônio</th>
+        <th align="left" style="border:1px solid #d0d0d0;">N. Série</th>
+        <th align="left" style="border:1px solid #d0d0d0;">Descrição</th>
+        <th align="left" style="border:1px solid #d0d0d0;">Máquina</th>
+        {% if not deleted_by %}<th align="left" style="border:1px solid #d0d0d0;">Status anterior</th>{% endif %}
+        <th align="left" style="border:1px solid #d0d0d0;">{{ 'Status' if deleted_by else 'Novo status' }}</th>
+    </tr>
+    {% for item, old in rows %}
+    <tr>
+        <td style="border:1px solid #d0d0d0;">{{ item.request.numero }}</td>
+        <td style="border:1px solid #d0d0d0;">{{ item.request.filial }}</td>
+        <td style="border:1px solid #d0d0d0;"><strong>{{ item.patrimonio }}</strong></td>
+        <td style="border:1px solid #d0d0d0;">{{ item.numero_serie or '—' }}</td>
+        <td style="border:1px solid #d0d0d0;">{{ item.modelo or '—' }}</td>
+        <td style="border:1px solid #d0d0d0;">{{ item.device_name or '—' }}</td>
+        {% if not deleted_by %}<td style="border:1px solid #d0d0d0;color:#6c757d;">{{ labels.get(old, old) }}</td>{% endif %}
+        <td style="border:1px solid #d0d0d0;"><strong>{{ item.status_label }}</strong>
+            {% if not deleted_by %}
+                {% if item.status == 'nf_sede' and item.nf_sede_data %}<br><span style="color:#6c757d;">nota {{ item.nf_sede_numero or 's/n' }} de {{ item.nf_sede_data.strftime('%d/%m/%Y') }}</span>{% endif %}
+                {% if item.status == 'nf_emc' and item.nf_emc_data %}<br><span style="color:#6c757d;">nota {{ item.nf_emc_numero or 's/n' }} de {{ item.nf_emc_data.strftime('%d/%m/%Y') }}</span>{% endif %}
+            {% endif %}
+        </td>
+    </tr>
+    {% endfor %}
+</table>
+{% if not deleted_by %}
+<p><a href="{{ base_url }}/devolucao/?abrir={{ rows[0][0].request.id }}">Abrir a solicitação no ATLAS</a></p>
+{% endif %}
+<p style="color:#6c757d;font-size:12px;">Você recebe este aviso porque ligou o sininho do dispositivo em Dispositivos &gt; Solicitar Devolução.
+Para parar, desligue o sininho na mesma tela. Mensagem automática do ATLAS. Não responda este e-mail.</p>

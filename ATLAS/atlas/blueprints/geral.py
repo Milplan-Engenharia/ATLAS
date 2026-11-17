@@ -14,6 +14,10 @@ o analista aprova (tela de confirmação -> bloqueio no Absolute) ou recusa.
 
 Coluna "Última ação": última ação de bloqueio/desbloqueio da máquina feita por qualquer
 tela do ATLAS (módulos, Registro > Desfazer, formulários) — não só por esta tela.
+
+Histórico de movimentação entre obras (atlas/emc_movimentos.py, montado com os snapshots da
+EMC): nos detalhes de cada máquina e no quadro "Movimentações entre obras" (perfil Obra: só as
+que envolvem as obras do usuário).
 """
 import csv
 import io
@@ -29,7 +33,14 @@ from atlas.block_actions import (
     latest_audit_by_device,
     remove_freeze,
 )
-from atlas.emc_lookup import branch_names, build_emc_columns_by_device
+from atlas.emc_lookup import branch_names, build_emc_columns_by_device, normalize_serial_key
+from atlas.emc_movimentos import (
+    history_by_serial_key,
+    history_start,
+    locations_by_serial_key,
+    recent_movements,
+    safe_process_pending,
+)
 from atlas.extensions import db
 from atlas.obras import devices_for_user, filial_choices
 from atlas.models import AbsoluteCredential, BlockRequest, Device, SyncState, UnlockRequest
@@ -159,6 +170,14 @@ def index():
     }
     devices = apply_filters(devices, filters, getters)
 
+    # Histórico de movimentação entre obras (snapshots da EMC).
+    safe_process_pending()
+    key_by_device = {d.device_uid: normalize_serial_key(d.serial_number) for d in devices}
+    moves = history_by_serial_key(key_by_device.values())
+    locations = locations_by_serial_key(key_by_device.values())
+    emc_moves_by_device = {uid: moves.get(k, []) for uid, k in key_by_device.items()}
+    emc_loc_by_device = {uid: locations.get(k) for uid, k in key_by_device.items()}
+
     next_sync_at = sync_blocked_until()
 
     return render_template(
@@ -172,6 +191,10 @@ def index():
         last_action_by_device=last_action_by_device,
         filial_by_device=filial_by_device,
         imobilizado_by_device=imobilizado_by_device,
+        emc_moves_by_device=emc_moves_by_device,
+        emc_loc_by_device=emc_loc_by_device,
+        recent_moves=recent_movements(100, current_user.obra_filiais if current_user.is_obra else None),
+        moves_since=history_start(),
         can_sync=next_sync_at is None,
         next_sync_at=next_sync_at,
         min_sync_minutes=current_app.config["MIN_SYNC_INTERVAL_MINUTES"],

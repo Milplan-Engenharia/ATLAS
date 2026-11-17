@@ -40,8 +40,9 @@ OBRA_ENDPOINTS = {
 # Módulos de atlas/catalog.py visíveis no menu para o perfil Obra.
 OBRA_MODULES = {"geral", "modulo1", "modulo4", "devolucao", "desbloqueio"}
 OBRA_CATEGORIES = {"pc_lock"}
-# Rotas de devolução que só a sede faz (conferência manual dos status).
-SEDE_ONLY_ENDPOINTS = {"devolucao.atualizar_status", "devolucao.excluir"}
+# Rotas de devolução que só a sede faz (conferência manual dos status). A exclusão
+# (devolucao.excluir) é liberada para a obra só na primeira etapa — regra em devolucoes.can_delete.
+SEDE_ONLY_ENDPOINTS = {"devolucao.atualizar_status"}
 
 
 def obra_home_url() -> str:

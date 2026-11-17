@@ -14,6 +14,7 @@ from atlas.agendamento import TIME_RE, next_occurrence, read_schedule_form, sche
 from atlas.auth import require_admin
 from atlas.colaboradores import MAX_AGE_DAYS, RETROACTIVE_MAX_DAYS, ColaboradoresError, pending_summary, send_retroactive
 from atlas.colaboradores import get_config as get_newhire_config
+from atlas.devolucoes import get_notification_config as get_return_config
 from atlas.emc_lookup import branch_names
 from atlas.faturamento import filial_fmt
 from atlas.extensions import db
@@ -27,6 +28,7 @@ from atlas.models import (
     InconformityReportBranch,
     LicenseNotificationConfig,
     LicenseNotificationRecipient,
+    ReturnItemWatch,
     SoftwareProduct,
     TelecomReportException,
     User,
@@ -97,6 +99,8 @@ def settings_context() -> dict:
         "contact_by_filial": {c.filial: c.recipients for c in contacts},
         "contact_fixed": set(branch_names()),
         "newhire_cfg": get_newhire_config(),
+        "return_cfg": get_return_config(),
+        "return_watch_count": ReturnItemWatch.query.count(),
         "newhire": pending_summary(),
         "newhire_retro_max": RETROACTIVE_MAX_DAYS,
         "newhire_max_age": MAX_AGE_DAYS,
@@ -217,6 +221,23 @@ def delete_contact(contact_id):
 # ---------------------------------------------------------------------------
 
 
+@bp.route("/notificacoes/devolucoes", methods=["POST"])
+@login_required
+def save_devolucoes():
+    """Conta que envia os avisos do sininho das devoluções (Dispositivos > Solicitar Devolução)."""
+    account_id, error = _account_from_form()
+    if error:
+        flash(error, "danger")
+        return _settings(NOTIF_TAB)
+    cfg = get_return_config()
+    cfg.account_id = account_id
+    cfg.updated_at = datetime.utcnow()
+    cfg.updated_by = current_user.username
+    db.session.commit()
+    flash("Conta do aviso das devoluções salva.", "success")
+    return _settings(NOTIF_TAB)
+
+
 @bp.route("/notificacoes/colaboradores", methods=["POST"])
 @login_required
 def save_colaboradores():
@@ -291,6 +312,8 @@ def _accounts_in_use(account: EmailAccount) -> list[str]:
         uses.append("licenças vencendo")
     if get_newhire_config().account_id == account.id:
         uses.append("novos colaboradores")
+    if get_return_config().account_id == account.id:
+        uses.append("sininho das devoluções")
     if mfa.get_config().account_id == account.id:
         uses.append("verificação em duas etapas do login")
     return uses

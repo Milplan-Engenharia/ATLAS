@@ -343,6 +343,28 @@
           onsubmit="return confirm('Enviar agora o aviso de licenças vencendo?');"></form>
 </div>
 
+{# ================= Sininho das devoluções ================= #}
+<div class="card card-outline {{ 'card-success' if return_cfg.account else 'card-secondary' }}" id="notif-devolucoes">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-bell me-1"></i>Devoluções: sininho dos dispositivos</h3>
+        <div class="card-tools d-flex align-items-center gap-2">
+            {{ status_badge(return_cfg.account, 'Ligado', 'Sem conta de envio') }}
+            <span class="badge text-bg-light border" title="Sininhos ligados em dispositivos em devolução">{{ return_watch_count }} sininho(s) ligado(s)</span>
+        </div>
+    </div>
+    <div class="card-body">
+        <p class="small text-secondary">
+            Em Dispositivos &gt; Solicitar Devolução, cada usuário pode ligar o sininho de um dispositivo e passa a receber e-mail
+            (no e-mail do cadastro de usuários) quando o status daquele dispositivo muda na conferência ou quando a solicitação é excluída —
+            seja ou não quem registrou a devolução.
+        </p>
+        <form method="post" action="{{ url_for('notificacoes.save_devolucoes') }}" class="col-lg-6 px-0">
+            {{ account_select(return_cfg, 'ret_account') }}
+            <button type="submit" class="btn btn-primary mt-3"><i class="bi bi-save me-1"></i>Salvar</button>
+        </form>
+    </div>
+</div>
+
 {# ================= Novos colaboradores admitidos ================= #}
 <div class="card card-outline {{ 'card-success' if source_schedules['colaboradores'].schedule.enabled else 'card-secondary' }}" id="notif-colaboradores">
     <div class="card-header">

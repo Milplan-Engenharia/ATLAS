@@ -988,12 +988,12 @@ def _brl(value, dash: bool = True) -> str:
 
 
 def export_pdf(result: Result) -> bytes:
-    """PDF do rateio no layout do PDF do faturamento Microsoft (A4 paisagem, todas as colunas numa
-    página de largura): logotipo centralizado no cabeçalho, rateio por centro de custo, custos por
-    linha (do maior para o menor custo), custos gerais e total da conta — o conteúdo da planilha."""
+    """PDF do rateio (A4 retrato, todas as colunas numa página de largura): logotipo centralizado
+    no cabeçalho, rateio por centro de custo, custos por linha (do maior para o menor custo),
+    custos gerais e total da conta — o conteúdo da planilha, sem as notas explicativas do fim."""
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER, TA_LEFT
-    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.platypus import Image, KeepTogether, Paragraph, Spacer, Table, TableStyle
@@ -1005,8 +1005,8 @@ def export_pdf(result: Result) -> bytes:
     usage = billing.invoice_start or datetime.strptime(billing.competencia + "-01", "%Y-%m-%d").date()
     prev_month = add_months(usage.replace(day=1), -1)
     competencia = f"{MESES[usage.month - 1][:3]}/{usage.year}"
-    pagesize = landscape(A4)
-    margin = 12 * mm
+    pagesize = A4
+    margin = 9 * mm
     width = pagesize[0] - 2 * margin - 12  # o Frame do reportlab tem 6 pt de padding de cada lado
     navy, grid, light, band = (colors.HexColor(c) for c in ("#1F4E78", "#BFBFBF", "#F2F2F2", "#F3F6FA"))
     red, green = colors.HexColor("#C00000"), colors.HexColor("#2E7D32")
@@ -1015,9 +1015,8 @@ def export_pdf(result: Result) -> bytes:
     sub = ParagraphStyle("sub", fontName="Helvetica", fontSize=8.5, leading=11, alignment=TA_CENTER,
                          textColor=colors.HexColor("#404040"))
     section = ParagraphStyle("section", fontName="Helvetica-Bold", fontSize=10, leading=13, textColor=navy)
-    cell = ParagraphStyle("cell", fontName="Helvetica", fontSize=7, leading=8.4, alignment=TA_LEFT)
-    note = ParagraphStyle("note", fontName="Helvetica-Oblique", fontSize=7, leading=9,
-                          textColor=colors.HexColor("#595959"))
+    fs = 6  # fonte da tabela de linhas: 13 colunas na largura do retrato
+    cell = ParagraphStyle("cell", fontName="Helvetica", fontSize=fs, leading=7.2, alignment=TA_LEFT)
 
     details = f"Competência: {competencia}"
     if billing.period_start and billing.period_end:
@@ -1034,8 +1033,10 @@ def export_pdf(result: Result) -> bytes:
 
     def style(extra=()):
         return TableStyle([
-            ("FONT", (0, 0), (-1, -1), "Helvetica", 7),
-            ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7),
+            ("FONT", (0, 0), (-1, -1), "Helvetica", fs),
+            ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", fs),
+            ("LEFTPADDING", (0, 0), (-1, -1), 2),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 2),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("BACKGROUND", (0, 0), (-1, 0), navy),
             ("ALIGN", (0, 0), (-1, -1), "CENTER"),
@@ -1054,7 +1055,7 @@ def export_pdf(result: Result) -> bytes:
                      f"{100 * share.total / result.total:.2f}%".replace(".", ",") if result.total else "-"])
     rows.append(["Total", sum(c.lines for c in result.centers), _brl(sum(c.lines_total for c in result.centers)),
                  _brl(result.general_total), _brl(sum(c.total for c in result.centers)), "", "100%"])
-    rateio = Table(rows, colWidths=[w * width * 0.72 for w in (0.18, 0.09, 0.16, 0.15, 0.16, 0.15, 0.11)],
+    rateio = Table(rows, colWidths=[w * width for w in (0.18, 0.09, 0.16, 0.15, 0.16, 0.15, 0.11)],
                    repeatRows=1, hAlign="CENTER")
     rateio.setStyle(style([("FONT", (0, -1), (-1, -1), "Helvetica-Bold", 7), ("BACKGROUND", (0, -1), (-1, -1), light),
                            ("FONTSIZE", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 3),
@@ -1080,14 +1081,14 @@ def export_pdf(result: Result) -> bytes:
             extra.append(("BACKGROUND", (0, i), (-1, i), band))
         if variation:
             extra.append(("TEXTCOLOR", (12, i), (12, i), red if variation > 0 else green))
-        extra.append(("FONT", (8, i), (8, i), "Helvetica-Bold", 7))
+        extra.append(("FONT", (8, i), (8, i), "Helvetica-Bold", fs))
     general_rows = [("Compra de aparelho e outros", result.general.get("aparelho", 0.0)),
                     ("Multa de cancelamento de linha", result.general.get("cancelamento", 0.0)),
                     ("Ajuste", result.general.get("ajuste", 0.0))]
     for label, value in general_rows:
         r = len(rows)
         rows.append([label, "", "GERAL", _brl(value), "", "", "", "", _brl(value), "", "", "", ""])
-        extra += [("SPAN", (0, r), (1, r)), ("ALIGN", (0, r), (1, r), "LEFT"), ("FONT", (8, r), (8, r), "Helvetica-Bold", 7)]
+        extra += [("SPAN", (0, r), (1, r)), ("ALIGN", (0, r), (1, r), "LEFT"), ("FONT", (8, r), (8, r), "Helvetica-Bold", fs)]
     general_sum = sum(v for _, v in general_rows)
     r = len(rows)
     rows.append(["TOTAL DA CONTA", "", "", _brl(result.category_total("assinatura") + general_sum),
@@ -1097,22 +1098,12 @@ def export_pdf(result: Result) -> bytes:
                  _brl(result.category_total("interurbano")),
                  _brl(sum(c.total for c in result.lines) + general_sum),
                  _brl(sum(c.previous or 0 for c in result.lines)), "", "", ""])
-    extra += [("SPAN", (0, r), (1, r)), ("ALIGN", (0, r), (1, r), "LEFT"), ("FONT", (0, r), (-1, r), "Helvetica-Bold", 7),
+    extra += [("SPAN", (0, r), (1, r)), ("ALIGN", (0, r), (1, r), "LEFT"), ("FONT", (0, r), (-1, r), "Helvetica-Bold", fs),
               ("BACKGROUND", (0, r), (-1, r), light), ("LINEABOVE", (0, r), (-1, r), 1, navy),
               ("LINEBELOW", (0, r), (-1, r), 1, navy), ("ALIGN", (1, 1), (1, len(result.lines)), "LEFT")]
-    fractions = (0.085, 0.19, 0.06, 0.075, 0.06, 0.07, 0.055, 0.07, 0.08, 0.08, 0.045, 0.045, 0.06)
+    fractions = (0.095, 0.182, 0.05, 0.08, 0.065, 0.08, 0.052, 0.08, 0.09, 0.09, 0.041, 0.04, 0.055)
     lines = Table(rows, colWidths=[f * width for f in fractions], repeatRows=1)
     lines.setStyle(style(extra))
-
-    config = get_config()
-    notes = [
-        "Custos gerais (aparelhos, multas e ajuste) divididos pelo número de linhas dos centros de custo, exceto: "
-        + ", ".join(sorted(set(cost_center_list(config.no_general_share)) | {SEDE})) + ".",
-        "Somados à sede: " + (", ".join(cost_center_list(config.sede_group)) or "—")
-        + ". Centavos de arredondamento: sede. Outros = outros + ligações locais + dados.",
-        "Coloc. atual: posição da linha do maior para o menor custo neste faturamento. Coloc. ant.: posição da mesma "
-        "linha no faturamento anterior. Variação: em relação ao total do mês (aumento em vermelho, redução em verde).",
-    ]
 
     buffer = io.BytesIO()
     doc = AtlasDocTemplate(buffer, pagesize=pagesize, leftMargin=margin, rightMargin=margin, topMargin=margin,
@@ -1120,6 +1111,5 @@ def export_pdf(result: Result) -> bytes:
                           title=f"Rateio telefonia {billing.operator_label} {billing.account} {competencia}")
     doc.build([header, Spacer(1, 5 * mm),
                KeepTogether([Paragraph("Rateio por centro de custo", section), Spacer(1, 2 * mm), rateio]),
-               Spacer(1, 6 * mm), Paragraph("Custos por linha", section), Spacer(1, 2 * mm), lines,
-               Spacer(1, 4 * mm), *[Paragraph(n, note) for n in notes]])
+               Spacer(1, 6 * mm), Paragraph("Custos por linha", section), Spacer(1, 2 * mm), lines])
     return buffer.getvalue()

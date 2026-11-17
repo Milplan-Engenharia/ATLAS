@@ -16,9 +16,18 @@ pela tarefa agendada da EMC (scripts/sync_fontes.py emc) e pelo botão "Conferir
 da tela (sede). C6_DATFAT só tem o dia, então "posterior" é "no mesmo dia ou depois".
 
 Também gera o mapa de movimentação da devolução (Excel e PDF) no formato dos mapas da
-logística que alimentam o Envio à Obra (LOG.FP-25).
+logística que alimentam o Envio à Obra (LOG.FP-25). A coluna "Descrição" é a descrição do item
+na API da EMC (campo `modelo`, ex.: "NOTEBOOK LENOVO E14").
+
+Sininho: qualquer usuário que vê a devolução pode ligar o aviso de um dispositivo
+(ReturnItemWatch) e recebe e-mail a cada mudança de status dele (`notify_watchers`, chamado
+pela conferência de status e pela exclusão), pela conta de Configurações > Notificações > Avisos.
+
+Exclusão: administradores sempre; usuário de obra só enquanto todos os itens estão na primeira
+etapa ("Entregue na logística - Obra") — `can_delete`.
 """
 import io
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -33,12 +42,16 @@ from atlas.models import (
     EmcContractBranch,
     EmcContractItem,
     EmcCredential,
+    ReturnItemWatch,
+    ReturnNotificationConfig,
     ReturnRequest,
     ReturnRequestEvent,
     ReturnRequestItem,
 )
-from atlas.obras import filial_code
+from atlas.obras import can_see_filial, filial_code
 from atlas.timezone import to_brasilia
+
+log = logging.getLogger(__name__)
 
 PROTHEUS_FEATURE = "devolucao"
 SEDE_CODIGO = "0001"
@@ -47,7 +60,7 @@ SYSTEM_USER = "ATLAS (conferência automática)"
 
 DOC_TITLE = "MAPA DE MOVIMENTAÇÃO DE EQUIPAMENTO"
 DOC_CODE = "CÓDIGO DO DOCUMENTO: LOG.FP-25 REV.01"
-MAP_COLUMNS = ("Filial", "Patrimônio", "N. Série", "Nome da máquina", "Observação")
+MAP_COLUMNS = ("Filial", "Patrimônio", "N. Série", "Descrição", "Nome da máquina", "Observação")
 
 
 class DevolucaoError(Exception):
@@ -352,29 +365,119 @@ def check_status(requests: list[ReturnRequest] | None = None) -> CheckResult:
         result.errors.append(str(exc))
 
     now = datetime.utcnow()
+    changed_items = []
     for req in requests:
         for item in req.items:
             if item.status == ReturnRequest.STATUS_CONCLUIDA:
                 continue
             result.checked += 1
+            old_status = item.status
             if _advance_item(req, item, movements, emc_patrimonios, now):
                 result.advanced += 1
+                changed_items.append((item, old_status))
         # Resumo interno (item menos adiantado): só diz se a solicitação ainda tem item a conferir.
         new_status = min((i.status for i in req.items), key=_rank) if req.items else req.status
         if new_status != req.status:
             req.status, req.status_changed_at = new_status, now
         req.checked_at = now
     db.session.commit()
+    if changed_items:
+        notify_watchers(changed_items)
     return result
 
 
+def can_delete(req: ReturnRequest, user) -> bool:
+    """Administrador sempre; usuário de obra (das obras dele) enquanto todos os itens estão na
+    primeira etapa."""
+    if user.is_admin:
+        return True
+    return (user.is_obra and can_see_filial(req.filial) and bool(req.items)
+            and all(i.status == ReturnRequest.STATUS_ENTREGUE for i in req.items))
+
+
 def delete_request(req: ReturnRequest, user) -> None:
-    """Exclusão (só administradores — rota devolucao.excluir): some das telas e da conferência,
-    e os itens ficam livres para outra devolução. O registro e o histórico ficam no banco."""
+    """Exclusão (rota devolucao.excluir, permissão em `can_delete`): some das telas e da
+    conferência, e os itens ficam livres para outra devolução. O registro e o histórico ficam no
+    banco. Quem tem o sininho ligado recebe o aviso."""
     now = datetime.utcnow()
     req.deleted_at, req.deleted_by = now, user.username
+    who = "um administrador" if user.is_admin else f"{user.full_name or user.username} (obra)"
     req.events.append(ReturnRequestEvent(
-        status=req.status, at=now, performed_by=user.username, note="Solicitação excluída por um administrador."))
+        status=req.status, at=now, performed_by=user.username, note=f"Solicitação excluída por {who}."))
+    db.session.commit()
+    notify_watchers([(i, i.status) for i in req.items], deleted_by=who)
+
+
+# --- sininho: avisos por e-mail ----------------------------------------------------------
+
+
+def watched_item_ids(user) -> set[int]:
+    return {w.item_id for w in ReturnItemWatch.query.filter_by(user_id=user.id).all()}
+
+
+def toggle_watch(item: ReturnRequestItem, user) -> bool:
+    """Liga/desliga o sininho do dispositivo para o usuário. Devolve se ficou ligado. Faz commit."""
+    watch = ReturnItemWatch.query.filter_by(item_id=item.id, user_id=user.id).first()
+    if watch:
+        db.session.delete(watch)
+    else:
+        db.session.add(ReturnItemWatch(item_id=item.id, user_id=user.id))
+    db.session.commit()
+    return watch is None
+
+
+def get_notification_config() -> ReturnNotificationConfig:
+    cfg = db.session.get(ReturnNotificationConfig, 1)
+    if cfg is None:
+        cfg = ReturnNotificationConfig(id=1)
+        db.session.add(cfg)
+        db.session.commit()
+    return cfg
+
+
+def notify_watchers(changes: list[tuple[ReturnRequestItem, str]], deleted_by: str | None = None) -> list[str]:
+    """Um e-mail por usuário com sininho ligado nos itens que mudaram (`changes` = [(item, status
+    anterior)]). Erros vão para o email_log e não interrompem quem chamou. Devolve linhas de log."""
+    from flask import current_app, render_template
+
+    from atlas.config import is_test_mode
+    from atlas.notifications import _send_logged, _wrap
+    from atlas.models import EmailLog
+
+    lines = []
+    try:
+        item_ids = [i.id for i, _ in changes]
+        if not item_ids:
+            return lines
+        watches = ReturnItemWatch.query.filter(ReturnItemWatch.item_id.in_(item_ids)).all()
+        by_user = {}
+        for w in watches:
+            if w.user and w.user.active and w.user.email:
+                by_user.setdefault(w.user, set()).add(w.item_id)
+        if not by_user:
+            return lines
+        if is_test_mode():
+            return ["Sininho das devoluções: modo de teste, e-mails não enviados."]
+        account = get_notification_config().account
+        base_url = current_app.config["BASE_URL"].rstrip("/")
+        for user, ids in by_user.items():
+            rows = [(i, old) for i, old in changes if i.id in ids]
+            first = rows[0][0]
+            if deleted_by:
+                subject = f"ATLAS | Devolução {first.request.numero} excluída"
+            elif len(rows) == 1:
+                subject = f"ATLAS | Devolução {first.request.numero}: patrimônio {first.patrimonio} - {first.status_label}"
+            else:
+                subject = f"ATLAS | {len(rows)} dispositivos em devolução com status atualizado"
+            html = render_template("email/devolucao_status.html", rows=rows, user=user, deleted_by=deleted_by,
+                                   labels=ReturnRequest.STATUS_LABELS, base_url=base_url)
+            result = _send_logged(EmailLog.KIND_DEVOLUCAO, account, [user.email], subject, _wrap(html),
+                                  "ATLAS (devoluções)", filial=first.request.filial)
+            lines.append(f"Sininho {user.username}: {result.status} - {result.message}")
+    except Exception:
+        db.session.rollback()
+        log.exception("Erro ao enviar os avisos do sininho das devoluções")
+    return lines
 
 
 def item_timeline(item: ReturnRequestItem) -> list[dict]:
@@ -396,8 +499,18 @@ def item_timeline(item: ReturnRequestItem) -> list[dict]:
 # --- mapa de movimentação (Excel e PDF) ------------------------------------------------
 
 
+def _descricoes(req: ReturnRequest) -> dict[str, str]:
+    """Descrição do item na API da EMC (`modelo`): a gravada na solicitação ou, se faltar, a do
+    cache de itens de contrato."""
+    missing = [i.numero_serie for i in req.items if not i.modelo and i.numero_serie]
+    cache = {c.serie: c.modelo for c in EmcContractItem.query.filter(EmcContractItem.serie.in_(missing)).all()} if missing else {}
+    return {i.patrimonio: i.modelo or cache.get(i.numero_serie or "") or "" for i in req.items}
+
+
 def _map_rows(req: ReturnRequest) -> list[list[str]]:
-    return [[req.filial, i.patrimonio, i.numero_serie or "", i.device_name or "", i.observacao or ""] for i in req.items]
+    desc = _descricoes(req)
+    return [[req.filial, i.patrimonio, i.numero_serie or "", desc.get(i.patrimonio, ""), i.device_name or "",
+             i.observacao or ""] for i in req.items]
 
 
 def _header_values(req: ReturnRequest) -> dict:
@@ -431,7 +544,7 @@ def map_xlsx(req: ReturnRequest) -> bytes:
     bold = Font(name="Arial", bold=True, size=10)
     normal = Font(name="Arial", size=10)
     fill = PatternFill("solid", fgColor="D9D9D9")
-    for col, width in zip("ABCDE", (14, 16, 22, 30, 40)):
+    for col, width in zip("ABCDEF", (13, 14, 22, 30, 26, 36)):
         ws.column_dimensions[col].width = width
 
     def cell(ref, value, font=normal, align=center, border=True, fill_=None):
@@ -447,20 +560,20 @@ def map_xlsx(req: ReturnRequest) -> bytes:
                 c.border = box
 
     h = _header_values(req)
-    ws.merge_cells("A1:D1")
+    ws.merge_cells("A1:E1")
     cell("A1", f"{DOC_TITLE}\n{DOC_CODE}", Font(name="Arial", bold=True, size=12))
     ws.row_dimensions[1].height = 48
-    frame("A1:E1")
+    frame("A1:F1")
     try:
         logo = XlImage(LOGO_PATH)
         logo.height, logo.width = 40, int(40 * logo.width / logo.height)
-        ws.add_image(logo, "E1")
+        ws.add_image(logo, "F1")
     except Exception:
         pass
     labels = [("A2", "Nº"), ("B2", "Destinatário: Obra / Fornecedor"), ("D2", "Data da solicitação"),
               ("E2", "Remetente / Solicitante (Obra)")]
-    ws.merge_cells("B2:C2")
-    ws.merge_cells("B3:C3")
+    for rng in ("B2:C2", "B3:C3", "E2:F2", "E3:F3"):
+        ws.merge_cells(rng)
     for ref, text in labels:
         cell(ref, text, bold, fill_=fill)
     cell("A3", h["numero"])
@@ -469,34 +582,34 @@ def map_xlsx(req: ReturnRequest) -> bytes:
     cell("E3", h["remetente"])
     ws.row_dimensions[2].height = 28
     ws.row_dimensions[3].height = 28
-    frame("A2:E3")
+    frame("A2:F3")
 
     first = 5
-    for col, text in zip("ABCDE", MAP_COLUMNS):
+    for col, text in zip("ABCDEF", MAP_COLUMNS):
         cell(f"{col}{first}", text, bold, fill_=fill)
     rows = _map_rows(req)
     for offset, values in enumerate(rows, start=1):
-        for col, value in zip("ABCDE", values):
-            cell(f"{col}{first + offset}", value, align=left if col in "DE" else center)
+        for col, value in zip("ABCDEF", values):
+            cell(f"{col}{first + offset}", value, align=left if col in "DEF" else center)
     last = first + len(rows)
-    frame(f"A{first}:E{last}")
+    frame(f"A{first}:F{last}")
     ws.cell(row=last + 1, column=1, value=f"Total de itens: {len(rows)}").font = bold
     if req.observacao:
-        ws.merge_cells(f"A{last + 2}:E{last + 2}")
+        ws.merge_cells(f"A{last + 2}:F{last + 2}")
         cell(f"A{last + 2}", f"Observação: {req.observacao}", normal, left)
         ws.row_dimensions[last + 2].height = 30
 
     sign = last + 4
-    ws.merge_cells(f"A{sign}:E{sign}")
+    ws.merge_cells(f"A{sign}:F{sign}")
     cell(f"A{sign}", "FAVOR DEVOLVER UMA DAS VIAS ASSINADAS", bold)
-    ws.merge_cells(f"A{sign + 1}:E{sign + 1}")
+    ws.merge_cells(f"A{sign + 1}:F{sign + 1}")
     cell(f"A{sign + 1}", "Assinatura Logística", bold)
     ws.merge_cells(f"A{sign + 2}:C{sign + 2}")
-    ws.merge_cells(f"D{sign + 2}:E{sign + 2}")
+    ws.merge_cells(f"D{sign + 2}:F{sign + 2}")
     cell(f"A{sign + 2}", "_______________________________________________\nRubrica / Carimbo")
     cell(f"D{sign + 2}", "_____/_____/______\nData")
     ws.row_dimensions[sign + 2].height = 48
-    frame(f"A{sign}:E{sign + 2}")
+    frame(f"A{sign}:F{sign + 2}")
 
     ws.page_setup.orientation = "portrait"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
@@ -552,8 +665,8 @@ def map_pdf(req: ReturnRequest) -> bytes:
     data = [[Paragraph(c, label) for c in MAP_COLUMNS]]
     for row in _map_rows(req):
         data.append([Paragraph(esc(row[0]), cell_c), Paragraph(esc(row[1]), cell_c), Paragraph(esc(row[2]), cell_c),
-                     Paragraph(esc(row[3]), cell_l), Paragraph(esc(row[4]), cell_l)])
-    items = Table(data, colWidths=[w * width for w in (0.11, 0.14, 0.20, 0.23, 0.32)], repeatRows=1)
+                     Paragraph(esc(row[3]), cell_l), Paragraph(esc(row[4]), cell_l), Paragraph(esc(row[5]), cell_l)])
+    items = Table(data, colWidths=[w * width for w in (0.09, 0.13, 0.16, 0.22, 0.17, 0.23)], repeatRows=1)
     items.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.6, colors.black), ("BACKGROUND", (0, 0), (-1, 0), grey),
                                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 3),
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))

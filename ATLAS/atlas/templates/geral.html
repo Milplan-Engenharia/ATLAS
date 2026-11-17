@@ -172,6 +172,48 @@
         {% endcall %}
     {% endif %}
 
+    {% if recent_moves %}
+    <div class="card card-outline card-info mb-3 collapsed-card" id="movimentacoes">
+        <div class="card-header">
+            <h3 class="card-title fw-semibold"><i class="bi bi-signpost-split me-1"></i>Movimentações entre obras (EMC)
+                <span class="badge text-bg-secondary ms-1">{{ recent_moves|length }}</span></h3>
+            <div class="card-tools">
+                <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Expandir">
+                    <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                    <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+                </button>
+            </div>
+        </div>
+        <div class="card-body p-0 table-scroll" style="max-height: 420px;">
+            <table class="table table-sm table-striped align-middle mb-0 table-atlas">
+                <thead class="table-light"><tr>
+                    <th class="ps-3">Percebida em</th><th>Patrimônio</th><th>N. Série</th><th>Descrição</th>
+                    <th>Movimentação</th><th>De</th><th>Para</th><th>NF de remessa</th>
+                </tr></thead>
+                <tbody>
+                {% for m in recent_moves %}
+                <tr>
+                    <td class="ps-3 text-nowrap" title="{{ ('Ainda na situação anterior em ' ~ m.previous_on.strftime('%d/%m/%Y')) if m.previous_on }}">{{ m.detected_on.strftime('%d/%m/%Y') }}</td>
+                    <td>{{ m.imobilizado or '—' }}</td>
+                    <td><code class="text-body">{{ m.serie }}</code></td>
+                    <td class="small">{{ m.modelo or '—' }}</td>
+                    <td class="text-nowrap"><i class="bi {{ m.kind_icon }} me-1"></i>{{ m.kind_label }}</td>
+                    <td class="small">{{ m.origem_label }}</td>
+                    <td class="small">{{ m.destino_label }}</td>
+                    <td>{{ m.nf_remessa or '—' }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="card-footer small text-secondary">
+            Últimas {{ recent_moves|length }} movimentações percebidas na comparação dos snapshots diários da EMC (contrato → filial pelo de-para
+            de Configurações){% if moves_since %}, histórico desde {{ moves_since.strftime('%d/%m/%Y') }}{% endif %}. A data é a do snapshot em que a
+            mudança apareceu. O histórico de cada máquina fica nos detalhes da linha (clique na máquina).
+        </div>
+    </div>
+    {% endif %}
+
     {% if devices %}
         {{ device_table('geral', 'geral-form', devices|length ~ ' de ' ~ total_count ~ ' máquina(s)',
                         show_os=True, details=True) }}

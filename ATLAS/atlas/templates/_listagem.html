@@ -71,6 +71,43 @@
                 {{ item('Memória RAM', (('%.1f'|format(d.ram_bytes / 1073741824))|replace('.', ',') ~ ' GB') if d.ram_bytes else None) }}
             </dl>
         </div>
+        {% if emc_moves_by_device is defined %}
+        {% set moves = emc_moves_by_device.get(d.device_uid) or [] %}
+        {% set loc = emc_loc_by_device.get(d.device_uid) %}
+        <div class="col-12">
+            <div class="fw-semibold mb-1"><i class="bi bi-signpost-split me-1"></i>Movimentação entre obras (EMC)</div>
+            {% if loc %}
+            <div class="text-secondary mb-1">
+                Hoje no contrato {{ loc.numero_contrato or '—' }}{% if filial_by_device.get(d.device_uid) %} ({{ filial_by_device.get(d.device_uid) }}){% endif %}
+                {% if loc.since %}desde {{ 'pelo menos ' if loc.since_baseline }}{{ loc.since.strftime('%d/%m/%Y') }}{% endif %}{% if loc.nf_remessa %} · NF de remessa {{ loc.nf_remessa }}{% endif %}.
+            </div>
+            {% endif %}
+            {% if moves %}
+            <div class="table-responsive">
+                <table class="table table-sm table-borderless align-middle mb-0 small">
+                    <thead><tr class="text-secondary"><th class="fw-normal">Percebida em</th><th class="fw-normal">Movimentação</th>
+                        <th class="fw-normal">De</th><th class="fw-normal">Para</th><th class="fw-normal">NF de remessa</th></tr></thead>
+                    <tbody>
+                    {% for m in moves %}
+                    <tr>
+                        <td class="text-nowrap" title="{{ ('Ainda na situação anterior em ' ~ m.previous_on.strftime('%d/%m/%Y')) if m.previous_on }}">
+                            {{ m.detected_on.strftime('%d/%m/%Y') }}</td>
+                        <td class="text-nowrap"><i class="bi {{ m.kind_icon }} me-1"></i>{{ m.kind_label }}</td>
+                        <td>{{ m.origem_label }}</td>
+                        <td>{{ m.destino_label }}</td>
+                        <td>{{ m.nf_remessa or '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% elif loc %}
+            <div class="text-secondary">Nenhuma movimentação entre obras desde o início do histórico.</div>
+            {% else %}
+            <div class="text-secondary">Sem histórico: a série não aparece nos snapshots da EMC.</div>
+            {% endif %}
+        </div>
+        {% endif %}
     </div>
 </div>
 {% endmacro %}

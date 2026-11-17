@@ -6,8 +6,9 @@ Configurações, tudo o que a API devolveu — os campos conhecidos e o JSON com
 e apaga os diários mais antigos que a retenção (1 a MAX_RETENTION_DAYS dias). Os tirados na tela
 ("Tirar snapshot agora") só saem quando alguém exclui.
 
-Ainda sem uso nas telas além da lista: os dados ficam guardados para o histórico do parque
-contratado (o que entrou e saiu de cada contrato, valores) em funcionalidades futuras.
+Cada snapshot novo é comparado com o anterior para o histórico de movimentação dos itens entre
+obras (atlas/emc_movimentos.py, em Dispositivos > Geral), que fica guardado mesmo depois que a
+retenção apaga os snapshots.
 """
 import json
 from datetime import datetime, timedelta
@@ -85,6 +86,9 @@ def save_snapshot(items: list[dict], username: str, source: str = EmcSnapshot.SO
         db.session.bulk_insert_mappings(EmcSnapshotItem, rows)
     snap.items_count, snap.contracts_count, snap.total_value = len(rows), len(contracts), round(total, 2)
     db.session.commit()
+    from atlas.emc_movimentos import safe_process_pending
+
+    safe_process_pending()
     return snap
 
 

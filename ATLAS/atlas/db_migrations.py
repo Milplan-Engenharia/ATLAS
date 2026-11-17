@@ -78,6 +78,7 @@ _COLUMNS = [
     ("unlock_requests", "termo_content_type", "VARCHAR(100)"),
     ("unlock_requests", "submitted_by_user_id", "INTEGER"),
     ("unlock_requests", "freeze_request_uid", "VARCHAR(64)"),
+    ("emc_snapshots", "movimentos_em", "DATETIME"),
 ]
 
 

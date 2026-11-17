@@ -56,7 +56,9 @@
         <table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas">
             <thead class="table-light">
                 <tr>
-                    <th class="ps-3" rowspan="2">Patrimônio</th>
+                    <th class="ps-3 text-center" rowspan="2" style="width:34px;"
+                        title="Sininho: receba e-mail quando o status do dispositivo mudar"><i class="bi bi-bell"></i></th>
+                    <th rowspan="2">Patrimônio</th>
                     <th rowspan="2">N. Série</th>
                     <th rowspan="2">Nome da máquina</th>
                     <th rowspan="2">Filial</th>
@@ -80,8 +82,16 @@
                 {% for i in items_shown %}
                 {% set r = i.request %}
                 {% set url = url_for('devolucao.detalhe', request_id=r.id, item=i.id) %}
+                {% set on = i.id in watched %}
                 <tr>
-                    <td class="ps-3"><a href="#" class="fw-semibold" data-devolucao="{{ url }}"
+                    <td class="ps-3 text-center">
+                        <button type="button" class="btn btn-link btn-sm p-0 lh-1 {{ 'text-warning' if on else 'text-secondary' }}"
+                                data-sininho="{{ url_for('devolucao.sininho', item_id=i.id) }}" aria-pressed="{{ 'true' if on else 'false' }}"
+                                title="{{ 'Aviso por e-mail ligado: clique para desligar' if on else 'Receber e-mail quando o status deste dispositivo mudar' }}">
+                            <i class="bi {{ 'bi-bell-fill' if on else 'bi-bell' }}"></i>
+                        </button>
+                    </td>
+                    <td><a href="#" class="fw-semibold" data-devolucao="{{ url }}"
                         {% if r.id not in opened.ids %}data-devolucao-id="{{ r.id }}"{% set opened.ids = opened.ids + [r.id] %}{% endif %}>{{ i.patrimonio }}</a></td>
                     <td><code class="text-body">{{ i.numero_serie or '—' }}</code></td>
                     <td>{{ i.device_name or '—' }}</td>
@@ -152,6 +162,27 @@
     });
     document.querySelectorAll('[data-devolucao]').forEach((link) => {
         link.addEventListener('click', (event) => { event.preventDefault(); open(link.dataset.devolucao); });
+    });
+    // Sininho: liga/desliga o aviso por e-mail do dispositivo para o usuário logado.
+    document.querySelectorAll('[data-sininho]').forEach((button) => {
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                const response = await fetch(button.dataset.sininho, {method: 'POST', headers: {'X-Requested-With': 'fetch'}});
+                const data = await response.json();
+                if (!data.ok) throw new Error(data.message);
+                button.setAttribute('aria-pressed', data.on ? 'true' : 'false');
+                button.classList.toggle('text-warning', data.on);
+                button.classList.toggle('text-secondary', !data.on);
+                button.innerHTML = `<i class="bi ${data.on ? 'bi-bell-fill' : 'bi-bell'}"></i>`;
+                button.title = data.on ? 'Aviso por e-mail ligado: clique para desligar' : 'Receber e-mail quando o status deste dispositivo mudar';
+                if (data.message.includes('Atenção')) alert(data.message);  // usuário sem e-mail cadastrado
+            } catch (err) {
+                alert('Não foi possível alterar o aviso. Tente de novo.');
+            } finally {
+                button.disabled = false;
+            }
+        });
     });
     {% if abrir %}
     const first = document.querySelector('[data-devolucao-id="{{ abrir }}"]');

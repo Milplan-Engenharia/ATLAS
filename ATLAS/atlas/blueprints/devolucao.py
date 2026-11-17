@@ -12,17 +12,24 @@ todos.
 
 Usuário de obra só vê e cria devoluções das obras dele (atlas/obras.py); sede e
 administradores veem todas. "Conferir status agora" é da sede (a tarefa agendada da EMC
-faz a mesma conferência).
+faz a mesma conferência). A obra pode excluir a solicitação enquanto todos os itens estão na
+primeira etapa (`devolucoes.can_delete`).
+
+Sininho em cada linha: liga/desliga o aviso por e-mail das mudanças de status daquele
+dispositivo para o usuário logado (rota `sininho`, chamada por fetch).
 """
-from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from atlas.devolucoes import (
     DevolucaoError,
     available_items,
+    can_delete,
     check_status,
     create_request,
     delete_request,
+    toggle_watch,
+    watched_item_ids,
     map_filename,
     map_pdf,
     item_timeline,
@@ -30,7 +37,7 @@ from atlas.devolucoes import (
 )
 from atlas.emc_lookup import branch_names
 from atlas.extensions import db
-from atlas.models import ReturnRequest, SyncState
+from atlas.models import ReturnRequest, ReturnRequestItem, SyncState
 from atlas.obras import can_see_filial, filial_choices, filial_code, user_filiais
 from atlas.table_filters import apply_filters, choice_options, read_filters_from_args
 
@@ -99,6 +106,7 @@ def index():
         status_colors=ReturnRequest.STATUS_COLORS,
         filiais=_filiais(),
         abrir=request.args.get("abrir", type=int),
+        watched=watched_item_ids(current_user),
         last_check=max((r.checked_at for r in requests_all if r.checked_at), default=None),
     )
 
@@ -178,7 +186,7 @@ def detalhe(request_id):
     if item is None and len(req.items) == 1:
         item = req.items[0]
     return render_template("_devolucao_detalhe.html", req=req, item=item,
-                           timeline=item_timeline(item) if item else None)
+                           timeline=item_timeline(item) if item else None, can_delete=can_delete(req, current_user))
 
 
 @bp.route("/<int:request_id>/mapa.xlsx")
@@ -206,16 +214,32 @@ def mapa_pdf(request_id):
 @bp.route("/<int:request_id>/excluir", methods=["POST"])
 @login_required
 def excluir(request_id):
-    """Exclui a solicitação (só administradores; a confirmação é pedida no pop-up)."""
-    if not current_user.is_admin:
-        flash("Só administradores do ATLAS podem excluir solicitações de devolução.", "danger")
-        return redirect(url_for("devolucao.index"))
+    """Exclui a solicitação (administradores, ou a obra enquanto todos os itens estão na primeira
+    etapa; a confirmação é pedida no pop-up)."""
     req = _request_or_404(request_id)
+    if not can_delete(req, current_user):
+        flash("A solicitação só pode ser excluída pela obra enquanto todos os itens estão em "
+              "\"Entregue na logística - Obra\". Depois disso, só administradores do ATLAS.", "danger")
+        return redirect(url_for("devolucao.index"))
     delete_request(req, current_user)
-    db.session.commit()
     flash(f"Solicitação {req.numero} ({req.filial}, {len(req.items)} item(ns)) excluída. "
           "Os itens ficam livres para uma nova devolução.", "success")
     return redirect(url_for("devolucao.index"))
+
+
+@bp.route("/item/<int:item_id>/sininho", methods=["POST"])
+@login_required
+def sininho(item_id):
+    """Liga/desliga o aviso por e-mail das mudanças de status do dispositivo (JSON)."""
+    item = db.session.get(ReturnRequestItem, item_id)
+    if item is None or item.request.deleted_at is not None or not can_see_filial(item.request.filial):
+        return jsonify({"ok": False, "message": "Dispositivo não encontrado."}), 404
+    on = toggle_watch(item, current_user)
+    message = (f"Aviso ligado: você recebe e-mail quando o status do patrimônio {item.patrimonio} mudar."
+               if on else f"Aviso do patrimônio {item.patrimonio} desligado.")
+    if on and not current_user.email:
+        message += " Atenção: seu usuário não tem e-mail cadastrado — peça a um administrador para incluir."
+    return jsonify({"ok": True, "on": on, "message": message})
 
 
 @bp.route("/conferir", methods=["POST"])

@@ -282,6 +282,9 @@ class EmcSnapshot(db.Model):
     items_count = db.Column(db.Integer, nullable=False, default=0)
     contracts_count = db.Column(db.Integer, nullable=False, default=0)
     total_value = db.Column(db.Float, nullable=True)  # soma do "valor" dos itens
+    # Quando o snapshot foi comparado com o anterior para o histórico de movimentação entre
+    # obras (atlas/emc_movimentos.py). None = ainda não processado.
+    movimentos_em = db.Column(db.DateTime, nullable=True)
 
     @property
     def label(self) -> str:
@@ -305,6 +308,77 @@ class EmcSnapshotItem(db.Model):
     data_inicio = db.Column(db.String(20), nullable=True)
     cnpj = db.Column(db.String(20), nullable=True)
     raw = db.Column(db.Text, nullable=True)  # item como veio da API (JSON)
+
+
+class EmcItemLocation(db.Model):
+    """Onde cada item da EMC estava no último snapshot processado (atlas/emc_movimentos.py):
+    contrato (-> filial) e desde quando. Base da comparação com o snapshot seguinte."""
+
+    __tablename__ = "emc_item_locations"
+
+    serie = db.Column(db.String(100), primary_key=True)
+    serial_key = db.Column(db.String(8), nullable=True, index=True)
+    imobilizado = db.Column(db.String(50), nullable=True)
+    modelo = db.Column(db.String(255), nullable=True)
+    numero_contrato = db.Column(db.String(50), nullable=True)
+    nf_remessa = db.Column(db.String(30), nullable=True)
+    since = db.Column(db.Date, nullable=True)  # dia (Brasília) do snapshot em que chegou ao contrato atual
+    # True = já estava no contrato no primeiro snapshot processado (está lá desde *pelo menos* `since`).
+    since_baseline = db.Column(db.Boolean, nullable=False, default=False)
+    last_seen_on = db.Column(db.Date, nullable=True)
+
+
+class EmcMovement(db.Model):
+    """Movimentação de um item da EMC entre contratos/obras, vista na comparação de dois
+    snapshots seguidos (atlas/emc_movimentos.py). Fica guardada mesmo depois que a retenção
+    apaga os snapshots. Aparece em Dispositivos > Geral."""
+
+    __tablename__ = "emc_movements"
+
+    KIND_ENTRADA = "entrada"  # entrou num contrato (item novo no parque)
+    KIND_TRANSFERENCIA = "transferencia"  # mudou de contrato (obra)
+    KIND_SAIDA = "saida"  # saiu dos contratos (devolvido à EMC)
+    KIND_LABELS = {KIND_ENTRADA: "Entrada", KIND_TRANSFERENCIA: "Transferência", KIND_SAIDA: "Saída (devolvido à EMC)"}
+    KIND_ICONS = {KIND_ENTRADA: "bi-box-arrow-in-right", KIND_TRANSFERENCIA: "bi-arrow-left-right",
+                  KIND_SAIDA: "bi-box-arrow-right"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    serie = db.Column(db.String(100), nullable=False, index=True)
+    serial_key = db.Column(db.String(8), nullable=True, index=True)
+    imobilizado = db.Column(db.String(50), nullable=True, index=True)
+    modelo = db.Column(db.String(255), nullable=True)
+    kind = db.Column(db.String(20), nullable=False)
+    contrato_origem = db.Column(db.String(50), nullable=True)
+    filial_origem = db.Column(db.String(120), nullable=True)  # de-para contrato -> filial na data
+    contrato_destino = db.Column(db.String(50), nullable=True)
+    filial_destino = db.Column(db.String(120), nullable=True)
+    nf_remessa = db.Column(db.String(30), nullable=True)  # nfRemessa da EMC no destino
+    previous_on = db.Column(db.Date, nullable=True)  # último snapshot ainda na situação anterior
+    detected_on = db.Column(db.Date, nullable=False, index=True)  # snapshot em que a mudança apareceu
+    snapshot_id = db.Column(db.Integer, nullable=True)  # sem FK: o snapshot pode ser apagado pela retenção
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    @property
+    def kind_label(self) -> str:
+        return self.KIND_LABELS.get(self.kind, self.kind)
+
+    @property
+    def kind_icon(self) -> str:
+        return self.KIND_ICONS.get(self.kind, "bi-arrow-right")
+
+    @staticmethod
+    def _place(filial, contrato) -> str:
+        if not contrato:
+            return "—"
+        return f"{filial} (contrato {contrato})" if filial else f"contrato {contrato}"
+
+    @property
+    def origem_label(self) -> str:
+        return "EMC" if self.kind == self.KIND_ENTRADA else self._place(self.filial_origem, self.contrato_origem)
+
+    @property
+    def destino_label(self) -> str:
+        return "EMC" if self.kind == self.KIND_SAIDA else self._place(self.filial_destino, self.contrato_destino)
 
 
 class SharePointConfig(db.Model):
@@ -1354,6 +1428,7 @@ class EmailLog(db.Model):
     KIND_LICENCAS = "licencas"
     KIND_VERIFICACAO = "verificacao"
     KIND_ACESSO = "acesso"
+    KIND_DEVOLUCAO = "devolucao"
     KIND_LABELS = {
         KIND_INCONFORMIDADES: "Inconformidades",
         KIND_APROVACAO_NOVA: "Nova aprovação pendente",
@@ -1363,6 +1438,7 @@ class EmailLog(db.Model):
         KIND_LICENCAS: "Licenças vencendo",
         KIND_VERIFICACAO: "Código de verificação (login)",
         KIND_ACESSO: "Pedido de acesso",
+        KIND_DEVOLUCAO: "Devolução (sininho)",
     }
 
     id = db.Column(db.Integer, primary_key=True)
@@ -2168,6 +2244,36 @@ class ReturnRequestEvent(db.Model):
     @property
     def status_label(self) -> str:
         return ReturnRequest.STATUS_LABELS.get(self.status, self.status)
+
+
+class ReturnItemWatch(db.Model):
+    """Sininho da tela Solicitar Devolução: quem ligou recebe e-mail a cada mudança de status do
+    dispositivo (atlas/devolucoes.py::notify_watchers), seja ou não quem pediu a devolução."""
+
+    __tablename__ = "return_item_watches"
+    __table_args__ = (db.UniqueConstraint("item_id", "user_id", name="uq_return_item_watch"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    item_id = db.Column(db.Integer, db.ForeignKey("return_request_items.id"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    user = db.relationship("User")
+    item = db.relationship("ReturnRequestItem")
+
+
+class ReturnNotificationConfig(db.Model):
+    """Conta que envia os avisos do sininho das devoluções (Configurações > Notificações > Avisos).
+    Linha única (id=1)."""
+
+    __tablename__ = "return_notification_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    account = db.relationship("EmailAccount")
 
 
 class MfaConfig(db.Model):
