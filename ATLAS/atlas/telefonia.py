@@ -201,6 +201,9 @@ def read_vivo_csv(filename: str, data: bytes) -> ParsedInvoice:
     """CSV detalhado da Vivo (FAT_<MMAAAA>_<conta>_Detalhado.CSV): sem cabeçalho, ';'.
 
     Colunas: (vazio), linha, data, hora, descrição, tipo, código, destino, duração, quantidade, valor.
+    Lançamentos sem linha (ex.: "DESCONTOS E PROMOÇÕES VIVO" no início do arquivo) são da conta: ficam
+    com a linha vazia e entram nos custos gerais. "Parcela do Aparelho" vem com o tipo DDS, mas é
+    compra de aparelho (PARC).
     """
     if len(data) > MAX_UPLOAD:
         raise TelefoniaError("Arquivo maior que 30 MB.")
@@ -212,10 +215,12 @@ def read_vivo_csv(filename: str, data: bytes) -> ParsedInvoice:
     sums: dict[tuple, dict] = {}
     first_subscription = None
     for row in csv.reader(io.StringIO(_decode(data)), delimiter=";"):
-        if len(row) < 11 or not normalize_line(row[1]):
+        if len(row) < 11 or not (normalize_line(row[1]) or _number(row[10])):
             continue
         line, kind = normalize_line(row[1]), row[5].strip().upper()
         description = " ".join(row[4].split())
+        if description.lower().startswith("parcela do aparelho"):
+            kind = "PARC"
         result.rows += 1
         if kind == "ASS" and row[2].strip():
             try:
@@ -674,7 +679,8 @@ def calculate(billing: TelecomBilling) -> Result:
     no_general = set(cost_center_list(config.no_general_share)) | {SEDE}
 
     lines = _line_costs(billing)
-    # Lançamentos da conta sem linha (Claro: parcelamento de aparelho) só entram nos custos gerais.
+    # Lançamentos da conta sem linha (Claro: parcelamento de aparelho; Vivo: descontos e promoções)
+    # só entram nos custos gerais.
     account_charges = lines.pop("", None)
     if not lines:
         result.errors.append("Importe a conta da operadora.")
@@ -716,7 +722,7 @@ def calculate(billing: TelecomBilling) -> Result:
     result.charges_total = round(sum(sum(c.values.values()) for c in result.lines), 2)
     if account_charges:
         for key, value in account_charges.values.items():
-            # Só categorias gerais chegam aqui (o leitor marca a conta como PARC/CANC).
+            # Lançamentos da conta são custos gerais: o que não é multa vai para "aparelho e outros".
             key = key if key in GENERAL_CATEGORIES else "aparelho"
             result.general[key] = result.general.get(key, 0.0) + value
         result.charges_total = round(result.charges_total + sum(account_charges.values.values()), 2)

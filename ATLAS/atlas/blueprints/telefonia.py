@@ -127,7 +127,7 @@ def importar():
         return redirect(url_for("telefonia_faturamento.index"))
     flash(f"Conta {billing.operator_label} {billing.account} de {tel.competencia_label(billing.competencia)} importada: "
           f"{parsed.rows:,} lançamento(s)".replace(",", ".")
-          + f" em {len({c['line'] for c in parsed.charges})} linha(s), total {tel_money(parsed.total)}.", "success")
+          + f" em {len({c['line'] for c in parsed.charges if c['line']})} linha(s), total {tel_money(parsed.total)}.", "success")
     if tel.protheus_view_ready() and not tel.TelecomAssignment.query.filter_by(billing_id=billing.id).first():
         try:
             count = tel.load_assignments(billing, current_user.username)
