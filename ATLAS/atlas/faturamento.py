@@ -301,6 +301,7 @@ def _employees_from_rows(rows: list[dict]) -> list[dict]:
             "centro_custo": _text(row.get("CENTRO_CUSTO"), 30),
             "situacao": _text(row.get("SITUACAO"), 30),
             "email": (_text(row.get("EMAIL"), 255) or "").lower() or None,
+            "setor": _text(row.get("SETOR"), 120),  # opcional (Softwares > Contratados)
         })
     return result
 
@@ -452,7 +453,7 @@ def prune_snapshots(retention_days: int) -> int:
 
     limit = datetime.utcnow() - timedelta(days=retention_days)
     used = {b.snapshot_id for b in LattineBilling.query.filter(LattineBilling.snapshot_id.isnot(None)).all()}
-    old = M365Snapshot.query.filter(M365Snapshot.source == M365Snapshot.SOURCE_SCHEDULED,
+    old = M365Snapshot.query.filter(M365Snapshot.source.in_((M365Snapshot.SOURCE_SCHEDULED, M365Snapshot.SOURCE_LICENSES)),
                                     M365Snapshot.taken_at < limit).all()
     count = 0
     for snap in old:
@@ -471,11 +472,15 @@ def daily_snapshot(performed_by: str) -> str:
     dos diários fora da retenção. Levanta FaturamentoError se o snapshot falhar."""
     from atlas import m365
 
+    from atlas import licencas_m365
+
     snap = capture_snapshot(performed_by, source=M365Snapshot.SOURCE_SCHEDULED)
+    # Softwares > Contratados espelha os SKUs mapeados (Copilot, Project) sobre este snapshot.
+    contratados = licencas_m365.after_snapshot(snap)
     removed = prune_snapshots(m365.get_config().snapshot_retention_days or 90)
     return (f"{snap.label}: {snap.accounts_count} conta(s), {snap.assignments_count} licença(s), "
             f"{snap.sites_count} site(s), {snap.employees_count} registro(s) do Protheus; "
-            f"{removed} snapshot(s) diário(s) fora da retenção apagado(s).")
+            f"{removed} snapshot(s) diário(s) fora da retenção apagado(s). {contratados}")
 
 
 def _decode(data: bytes) -> str:

@@ -1210,7 +1210,11 @@ class SoftwareLicense(db.Model):
 
     ORIGIN_PROTHEUS = "protheus"
     ORIGIN_ATLAS = "atlas"
-    ORIGIN_LABELS = {ORIGIN_PROTHEUS: "Protheus", ORIGIN_ATLAS: "ATLAS"}
+    # "m365" nunca é gravado numa licença: é a origem das linhas do Registro > Licenças geradas
+    # pela sincronização com o Microsoft 365 (atlas/licencas_m365.py) e o rótulo do filtro de
+    # origem da lista (licenças dos softwares mapeados em Configurações > Microsoft).
+    ORIGIN_M365 = "m365"
+    ORIGIN_LABELS = {ORIGIN_PROTHEUS: "Protheus", ORIGIN_ATLAS: "ATLAS", ORIGIN_M365: "Microsoft 365"}
 
     id = db.Column(db.Integer, primary_key=True)
     origin = db.Column(db.String(10), nullable=False, index=True)
@@ -1293,9 +1297,17 @@ class LicenseRenewal(db.Model):
 
 
 class LicenseAssignment(db.Model):
-    """Quem usou a licença e quando (troca de colaborador). `ended_on` vazio = uso atual."""
+    """Quem usou a licença e quando (troca de colaborador). `ended_on` vazio = uso atual.
+
+    source "m365": atribuição feita pela sincronização com o Microsoft 365
+    (atlas/licencas_m365.py); `m365_upn` guarda a conta (UPN, minúsculo) que ocupa a licença —
+    é o vínculo licença <-> conta usado para não duplicar."""
 
     __tablename__ = "software_license_assignments"
+
+    SOURCE_M365 = "m365"
+    SOURCE_LABELS = {"migracao": "Cópia do Protheus", "manual": "Manual", "planilha": "Planilha",
+                     SOURCE_M365: "Microsoft 365"}
 
     id = db.Column(db.Integer, primary_key=True)
     license_id = db.Column(db.Integer, db.ForeignKey("software_licenses.id"), nullable=False, index=True)
@@ -1304,8 +1316,9 @@ class LicenseAssignment(db.Model):
     centro_custo = db.Column(db.String(50), nullable=True)
     started_on = db.Column(db.Date, nullable=True)
     ended_on = db.Column(db.Date, nullable=True)
-    source = db.Column(db.String(20), nullable=False, default="manual")  # "migracao" | "manual" | "planilha"
+    source = db.Column(db.String(20), nullable=False, default="manual")  # "migracao" | "manual" | "planilha" | "m365"
     observacao = db.Column(db.Text, nullable=True)
+    m365_upn = db.Column(db.String(255), nullable=True, index=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     created_by = db.Column(db.String(80), nullable=True)
 
@@ -1338,6 +1351,10 @@ class LicenseLog(db.Model):
     ACTION_ASSIGN = "troca_colaborador"
     ACTION_MIGRATE = "migracao"
     ACTION_CATALOG = "catalogo"
+    # Sincronização com o Microsoft 365 (atlas/licencas_m365.py).
+    ACTION_RELEASE = "liberacao"
+    ACTION_M365_ALERT = "alerta_m365"
+    ACTION_M365_SYNC = "sincronizacao_m365"
     ACTION_LABELS = {
         ACTION_VIEW_KEY: "Visualizou a chave",
         ACTION_CREATE: "Cadastrou",
@@ -1348,6 +1365,9 @@ class LicenseLog(db.Model):
         ACTION_ASSIGN: "Trocou o colaborador",
         ACTION_MIGRATE: "Copiou da view do Protheus",
         ACTION_CATALOG: "Alterou o catálogo",
+        ACTION_RELEASE: "Liberou a licença",
+        ACTION_M365_ALERT: "Alerta Microsoft 365",
+        ACTION_M365_SYNC: "Sincronizou com o Microsoft 365",
     }
 
     id = db.Column(db.Integer, primary_key=True)
@@ -1359,6 +1379,44 @@ class LicenseLog(db.Model):
     descricao = db.Column(db.String(255), nullable=True)
     detail = db.Column(db.Text, nullable=True)
     performed_by = db.Column(db.String(80), nullable=False)
+
+
+class M365ProductMap(db.Model):
+    """SKU do Microsoft 365 -> software do catálogo (Configurações > Microsoft). Depois de cada
+    snapshot Microsoft, as licenças do software espelham o SKU: quantidade = contratadas,
+    colaboradores = contas com a licença (atlas/licencas_m365.py)."""
+
+    __tablename__ = "m365_product_map"
+
+    id = db.Column(db.Integer, primary_key=True)
+    sku = db.Column(db.String(120), unique=True, nullable=False)  # skuPartNumber do Graph
+    product_id = db.Column(db.Integer, db.ForeignKey("software_products.id"), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+    product = db.relationship("SoftwareProduct")
+
+
+class M365LicenseSyncState(db.Model):
+    """Estado da sincronização Microsoft 365 -> Contratados (linha única, id=1).
+
+    `initial_loaded_at` vazio = carga inicial ainda não confirmada: a rotina automática não grava
+    nada e a tela Contratados mostra a pré-visualização. `blocked_*` = execução retida por uma
+    trava (leitura suspeita do Graph) aguardando confirmação manual ou o próximo snapshot.
+    `alerts` = avisos da última execução (mostrados na tela Contratados)."""
+
+    __tablename__ = "m365_license_sync_state"
+
+    id = db.Column(db.Integer, primary_key=True)
+    initial_loaded_at = db.Column(db.DateTime, nullable=True)
+    initial_loaded_by = db.Column(db.String(80), nullable=True)
+    last_snapshot_id = db.Column(db.Integer, nullable=True)
+    last_run_at = db.Column(db.DateTime, nullable=True)
+    last_run_by = db.Column(db.String(80), nullable=True)
+    last_summary = db.Column(db.Text, nullable=True)
+    blocked_snapshot_id = db.Column(db.Integer, nullable=True)
+    blocked_reason = db.Column(db.Text, nullable=True)
+    alerts = db.Column(db.Text, nullable=True)
 
 
 class LicenseNotificationConfig(ScheduleMixin, db.Model):
@@ -1685,8 +1743,10 @@ class M365Snapshot(db.Model):
     # Snapshot diário da tarefa "ATLAS - Snapshot Microsoft": é o único apagado pela retenção
     # (M365Config.snapshot_retention_days); os tirados ou importados na tela ficam até alguém excluir.
     SOURCE_SCHEDULED = "agendado"
+    # Botão "Atualizar agora" de Softwares > Contratados: também entra na retenção dos diários.
+    SOURCE_LICENSES = "licencas"
     SOURCE_LABELS = {SOURCE_GRAPH: "Microsoft Graph", SOURCE_FILES: "Arquivos importados",
-                     SOURCE_SCHEDULED: "Diário (agendado)"}
+                     SOURCE_SCHEDULED: "Diário (agendado)", SOURCE_LICENSES: "Atualização de licenças (Contratados)"}
 
     id = db.Column(db.Integer, primary_key=True)
     taken_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
@@ -1751,8 +1811,8 @@ class M365SnapshotSite(db.Model):
 
 
 class M365SnapshotEmployee(db.Model):
-    """Registro da view de colaboradores do Protheus no snapshot (só as colunas do rateio;
-    CPF, função e setor não são guardados)."""
+    """Registro da view de colaboradores do Protheus no snapshot (colunas do rateio e o setor,
+    exibido em Softwares > Contratados; CPF e função não são guardados)."""
 
     __tablename__ = "m365_snapshot_employees"
 
@@ -1766,6 +1826,7 @@ class M365SnapshotEmployee(db.Model):
     centro_custo = db.Column(db.String(30), nullable=True)
     situacao = db.Column(db.String(30), nullable=True)
     email = db.Column(db.String(255), nullable=True)
+    setor = db.Column(db.String(120), nullable=True)  # SETOR da VIEW_BI_TI_SRA (Softwares > Contratados)
 
 
 class M365FixedAccount(db.Model):

@@ -99,6 +99,9 @@ def snapshot_graph():
     else:
         flash(f"{snap.label} gravado: {snap.accounts_count} conta(s), {snap.assignments_count} licença(s) atribuída(s), "
               f"{snap.sites_count} site(s), {snap.employees_count} registro(s) do Protheus.", "success")
+        from atlas import licencas_m365
+
+        flash(licencas_m365.after_snapshot(snap), "info")
     return redirect(request.form.get("voltar") or url_for("faturamento.index"))
 
 

@@ -546,6 +546,25 @@ cd C:\ATLAS
 
 A cópia só pode ser feita uma vez; depois dela a view não é mais lida.
 
+**Licenças do Microsoft 365 em Contratados (Copilot Business e Project, nov/2026).** Ao iniciar,
+a migração cria `m365_product_map`, `m365_license_sync_state` e a coluna
+`software_license_assignments.m365_upn`, cria o software M365 COPILOT BUSINESS (sigla `COPILO`) no
+catálogo e mapeia `PROJECTPROFESSIONAL` → PROJECT PLAN 3 e `MICROSOFT_365_COPILOT_FOR_BUSINESS` →
+M365 COPILOT BUSINESS (conferir em Configurações > Microsoft > "Licenças em Softwares >
+Contratados"). Fazer o backup do passo 16 antes. Nada muda nas licenças até a carga inicial:
+em Softwares > Contratados, com a permissão "Licenças de software", **Ver pré-visualização** →
+conferir (no snapshot de 17/11/2026: PROJEC 88 licenças, 87 em uso, 1 livre; Copilot 63, 63 em
+uso, 0 livres) → **Confirmar carga inicial**. Daí em diante a sincronização roda ao fim de cada
+snapshot Microsoft (tarefa existente "ATLAS - Snapshot Microsoft", nenhuma tarefa nova) e no botão
+**Sincronizar com Microsoft 365**. Se aparecer "Sincronização Microsoft 365 retida pelas travas"
+(snapshot suspeito: SKU ausente, total zerado, queda > 30%), nada foi excluído nem liberado:
+aguardar o próximo snapshot ou usar **Revisar e confirmar**. Movimentações em Registro > Licenças
+(ações Liberou a licença, Alerta Microsoft 365, Sincronizou com o Microsoft 365).
+O botão **Atualizar licenças agora** lê o Graph e a view de colaboradores na hora (o servidor
+precisa alcançar o Protheus). A coluna Setor da lista vem da coluna `SETOR` da view configurada
+em Configurações > Conexões > Protheus > "Faturamento Microsoft" (`VIEW_BI_TI_SRA`): conferir que o
+SQL da view inclui `[SETOR]` (coluna nova `m365_snapshot_employees.setor`, criada ao iniciar).
+
 ## 18. Desativar a instância antiga
 
 Depois de validar o servidor:

@@ -150,7 +150,10 @@ document.addEventListener("DOMContentLoaded", function () {
         var table = th.closest("table");
         var tbody = table.tBodies[0];
         if (!tbody) return;
-        var index = Array.from(th.parentNode.children).indexOf(th);
+        // Posição da coluna nas linhas (atlas-colunas.js resolve cabeçalho em duas linhas e
+        // colunas reorganizadas); sem ele, a posição do th na linha do cabeçalho.
+        var index = window.atlasColumnIndex ? window.atlasColumnIndex(th) : -1;
+        if (index < 0) index = Array.from(th.parentNode.children).indexOf(th);
         var dir = th.getAttribute("aria-sort") === "ascending" ? -1 : 1;
 
         // Agrupa cada linha com a sua linha de detalhe (aria-controls). Linhas que ocupam a

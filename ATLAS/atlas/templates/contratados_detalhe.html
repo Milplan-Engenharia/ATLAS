@@ -91,7 +91,8 @@
                     {{ row('Nome', lic.colaborador) }}
                     {{ row('Matrícula', lic.matricula) }}
                     {{ row('Centro de custo', lic.centro_custo) }}
-                    {% if employee %}{{ row('No Protheus', ('Desligado' if employee.demitido else 'Ativo') ~ (' · filial ' ~ employee.filial if employee.filial else '')) }}{% endif %}
+                    {% if employee %}{{ row('Setor', employee.setor) }}
+                    {{ row('No Protheus', ('Desligado' if employee.demitido else 'Ativo') ~ (' · filial ' ~ employee.filial if employee.filial else '')) }}{% endif %}
                 </dl>
                 {% else %}
                     <p class="text-secondary mb-0">Licença sem colaborador (disponível).</p>
@@ -143,6 +144,7 @@
                         {% for a in assignments %}
                         <tr>
                             <td class="ps-3">{{ a.colaborador or '—' }}{% if a.matricula %} <span class="small text-secondary">mat. {{ a.matricula }}</span>{% endif %}
+                                {% if a.source == 'm365' %}<span class="badge text-bg-info" title="{{ a.m365_upn or '' }}">Microsoft 365</span>{% endif %}
                                 {% if a.observacao %}<div class="small text-secondary">{{ a.observacao }}</div>{% endif %}</td>
                             <td class="small text-nowrap">{{ a.started_on.strftime('%d/%m/%Y') if a.started_on else ('cópia do Protheus' if a.source == 'migracao' else '—') }}</td>
                             <td class="pe-3 small text-nowrap">{{ a.ended_on.strftime('%d/%m/%Y') if a.ended_on else 'atual' }}</td>

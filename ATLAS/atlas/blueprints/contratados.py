@@ -31,6 +31,7 @@ from flask import Blueprint, Response, abort, flash, jsonify, redirect, render_t
 from flask_login import current_user, login_required
 
 from atlas import licencas as L
+from atlas import licencas_m365 as MS
 from atlas import licencas_migracao as M
 from atlas.config import INSTANCE_DIR
 from atlas.extensions import db
@@ -72,9 +73,11 @@ FILTER_COLUMNS = [
     "pendencia",
     "locado",
     "filial_compra",
-    "status",
+    "setor",
+    "origem",
 ]
-CHOICE_COLUMNS = ("grupo", "fornecedor", "situacao", "uso", "pendencia", "locado", "filial_compra", "status")
+CHOICE_COLUMNS = ("grupo", "fornecedor", "situacao", "uso", "pendencia", "locado", "filial_compra", "setor", "origem")
+ORIGEM_M365 = SoftwareLicense.ORIGIN_LABELS[SoftwareLicense.ORIGIN_M365]  # "Microsoft 365"
 
 LOCADO_LABELS = {"S": "Sim", "N": "Não"}
 PENDENCIA_SIM = "Com pendência de cadastro"
@@ -106,7 +109,16 @@ def _listing():
     today = today_brasilia()
     directory = L.employees()
     uso_by_id = {lic.id: L.uso(lic, directory) for lic in licenses}
-    pend_by_id = {lic.id: L.pendencias(lic) for lic in licenses}
+    # Setor do colaborador (SETOR da VIEW_BI_TI_SRA, último snapshot com a view do Protheus).
+    setor_by_id = {}
+    for lic in licenses:
+        employee = L.employee_for(lic, directory) if (lic.matricula or lic.colaborador) else None
+        setor_by_id[lic.id] = employee.setor if employee else None
+    # Origem "Microsoft 365" = licenças dos softwares mapeados (geridas pela sincronização M365).
+    m365_ids = MS.mapped_product_ids()
+    pend_by_id = {lic.id: L.pendencias(lic, m365_ids) for lic in licenses}
+    origem_by_id = {lic.id: ORIGEM_M365 if lic.product_id in m365_ids
+                    else SoftwareLicense.ORIGIN_LABELS.get(lic.origin, lic.origin) for lic in licenses}
 
     filters = read_filters_from_args(FILTER_COLUMNS, CHOICE_COLUMNS)
     filter_options = {
@@ -117,7 +129,8 @@ def _listing():
         "pendencia": [(PENDENCIA_SIM, PENDENCIA_SIM), (PENDENCIA_NAO, PENDENCIA_NAO)],
         "locado": choice_options(LOCADO_LABELS, LOCADO_LABELS, none_label="Não informado"),
         "filial_compra": choice_options([lic.filial_compra for lic in licenses], none_label="Sem filial"),
-        "status": choice_options([lic.status for lic in licenses], none_label="Sem status"),
+        "setor": choice_options(list(setor_by_id.values()), none_label="Sem setor"),
+        "origem": [(o, o) for o in sorted(set(origem_by_id.values()) | {ORIGEM_M365})],
     }
     getters = {
         "descricao": lambda lic: lic.descricao,
@@ -133,12 +146,13 @@ def _listing():
         "pendencia": lambda lic: PENDENCIA_SIM if pend_by_id[lic.id] else PENDENCIA_NAO,
         "locado": _locado_key,
         "filial_compra": lambda lic: lic.filial_compra,
-        "status": lambda lic: lic.status,
+        "setor": lambda lic: setor_by_id[lic.id],
+        "origem": lambda lic: origem_by_id[lic.id],
     }
     filtered = apply_filters(licenses, filters, getters)
     return {
         "all": licenses, "filtered": filtered, "filters": filters, "filter_options": filter_options, "today": today,
-        "uso_by_id": uso_by_id, "pend_by_id": pend_by_id,
+        "uso_by_id": uso_by_id, "pend_by_id": pend_by_id, "origem_by_id": origem_by_id, "setor_by_id": setor_by_id,
     }
 
 
@@ -196,7 +210,107 @@ def index():
         },
         migration=cfg,
         PENDENCIA_SIM=PENDENCIA_SIM,
+        origem_by_id=data["origem_by_id"],
+        setor_by_id=data["setor_by_id"],
+        ORIGEM_M365=ORIGEM_M365,
+        m365=MS.overview(),
     )
+
+
+# --- sincronização com o Microsoft 365 (atlas/licencas_m365.py) ------------------------------
+
+
+@bp.route("/m365/sincronizar", methods=["POST"])
+@login_required
+def m365_sincronizar():
+    """Botão "Sincronizar com Microsoft 365": mesma rotina do snapshot, sobre o último snapshot."""
+    denied = _denied()
+    if denied:
+        return denied
+    if MS.get_state().initial_loaded_at is None:
+        db.session.rollback()
+        return redirect(url_for("contratados.m365_previa"))
+    try:
+        result = MS.run(current_user.username)
+    except Exception as exc:  # noqa: BLE001
+        db.session.rollback()
+        flash(f"Sincronização com o Microsoft 365 não concluída: {exc}", "danger")
+        return redirect(url_for("contratados.index"))
+    plan = result.plan
+    if plan is not None and plan.guarded:
+        flash("Sincronização com travas: nada foi excluído nem liberado. Confira em \"Revisar e confirmar\". "
+              + result.message, "warning")
+    else:
+        flash(f"Sincronização com o Microsoft 365: {result.message}.", "success" if result.applied else "info")
+    return redirect(url_for("contratados.index"))
+
+
+@bp.route("/m365/atualizar", methods=["POST"])
+@login_required
+def m365_atualizar():
+    """Botão "Atualizar agora": snapshot Microsoft na hora (contas e licenças do Graph + view de
+    colaboradores do Protheus, ligadas pelo e-mail) e a sincronização sobre ele."""
+    from atlas import faturamento as fat
+    from atlas.models import M365Snapshot
+
+    denied = _denied()
+    if denied:
+        return denied
+    try:
+        snap = fat.capture_snapshot(current_user.username, note="Atualizar agora (Softwares > Contratados)",
+                                    source=M365Snapshot.SOURCE_LICENSES)
+    except fat.FaturamentoError as exc:
+        db.session.rollback()
+        flash(f"Não foi possível ler o Microsoft 365 / Protheus agora: {exc}", "danger")
+        return redirect(url_for("contratados.index"))
+    flash(f"{snap.label} lido agora: {snap.accounts_count} conta(s), {snap.assignments_count} licença(s) atribuída(s), "
+          f"{snap.employees_count} registro(s) do Protheus.", "success")
+    if MS.get_state().initial_loaded_at is None:
+        db.session.rollback()
+        return redirect(url_for("contratados.m365_previa"))
+    try:
+        result = MS.run(current_user.username, snap)
+    except Exception as exc:  # noqa: BLE001
+        db.session.rollback()
+        flash(f"Sincronização com o Microsoft 365 não concluída: {exc}", "danger")
+        return redirect(url_for("contratados.index"))
+    if result.plan is not None and result.plan.guarded:
+        flash("Sincronização com travas: nada foi excluído nem liberado. Confira em \"Revisar e confirmar\". "
+              + result.message, "warning")
+    else:
+        flash(f"Licenças atualizadas: {result.message}.", "success" if result.applied else "info")
+    return redirect(url_for("contratados.index"))
+
+
+@bp.route("/m365/previa", methods=["GET", "POST"])
+@login_required
+def m365_previa():
+    """Pré-visualização: carga inicial (primeira execução) ou execução retida pelas travas.
+    Mostra tudo que será feito e só grava depois da confirmação (como a importação por planilha)."""
+    denied = _denied()
+    if denied:
+        return denied
+    state = MS.get_state()
+    initial = state.initial_loaded_at is None
+    plan = MS.build_plan(forced=not initial)
+    if plan is None or not MS.mappings():
+        db.session.rollback()
+        flash("Sem snapshot Microsoft ou sem SKU mapeado em Configurações > Microsoft.", "warning")
+        return redirect(url_for("contratados.index"))
+    if request.method == "POST":
+        if request.form.get("plano", "") != plan.fingerprint():
+            db.session.rollback()
+            return render_template("contratados_m365.html", plan=plan, initial=initial, state=state,
+                                   fingerprint=plan.fingerprint(), kind_labels=MS.KIND_LABELS,
+                                   notice="As licenças ou o snapshot mudaram desde a pré-visualização. "
+                                          "Confira a pré-visualização atualizada e confirme de novo.")
+        summary = MS.apply_plan(plan, current_user.username, initial=initial)
+        db.session.commit()
+        flash(("Carga inicial gravada: " if initial else "Sincronização confirmada: ") + summary + ".", "success")
+        return redirect(url_for("contratados.index"))
+    db.session.rollback()
+    return render_template("contratados_m365.html", plan=plan, initial=initial, state=state,
+                           fingerprint=plan.fingerprint(), kind_labels=MS.KIND_LABELS, notice=None)
 
 
 @bp.route("/chaves", methods=["POST"])
@@ -440,10 +554,7 @@ def excluir(license_id):
     denied = _denied(url_for("contratados.detalhe", license_id=lic.id))
     if denied:
         return denied
-    L.log(LicenseLog.ACTION_DELETE, current_user.username, lic)
-    LicenseRenewal.query.filter_by(license_id=lic.id).delete()
-    LicenseAssignment.query.filter_by(license_id=lic.id).delete()
-    db.session.delete(lic)
+    L.delete_license(lic, current_user.username)
     db.session.commit()
     flash(f"Licença {lic.codigo} excluída.", "success")
     return redirect(url_for("contratados.index"))
@@ -533,10 +644,7 @@ def lote_excluir_confirmar():
         return response
     codes = [lic.codigo for lic in licenses]
     for lic in licenses:
-        L.log(LicenseLog.ACTION_DELETE, current_user.username, lic, "exclusão em massa")
-        LicenseRenewal.query.filter_by(license_id=lic.id).delete()
-        LicenseAssignment.query.filter_by(license_id=lic.id).delete()
-        db.session.delete(lic)
+        L.delete_license(lic, current_user.username, "exclusão em massa")
     db.session.commit()
     flash(f"{len(codes)} licença(s) de {licenses[0].descricao or 'software sem nome'} excluída(s): {', '.join(codes)}.",
           "success")
@@ -867,7 +975,8 @@ def exportar_csv():
     writer = csv.writer(buffer, delimiter=";")
     writer.writerow(["codigo", "sigla", "software", "perpetua", "vencimento", "situacao",
                      "dias_para_vencer", "valor", "fornecedor", "cnpj_fornecedor", "nota_fiscal", "data_nf", "locado",
-                     "filial_compra", "status", "matricula", "colaborador", "centro_custo", "uso", "pendencias", "tem_chave"])
+                     "filial_compra", "status", "matricula", "colaborador", "centro_custo", "setor", "uso", "pendencias",
+                     "tem_chave"])
     for lic in data["filtered"]:
         writer.writerow([
             lic.codigo, lic.grupo, lic.descricao,
@@ -878,7 +987,7 @@ def exportar_csv():
             lic.fornecedor, lic.supplier.cnpj_fmt if lic.supplier else "", lic.nota_fiscal,
             lic.data_nf.strftime("%d/%m/%Y") if lic.data_nf else "", LOCADO_LABELS.get(_locado_key(lic) or "", ""),
             lic.filial_compra, lic.status, lic.matricula, lic.colaborador, lic.centro_custo,
-            data["uso_by_id"][lic.id], "; ".join(data["pend_by_id"][lic.id]), "Sim" if lic.has_key else "Não",
+            data["setor_by_id"][lic.id] or "", data["uso_by_id"][lic.id], "; ".join(data["pend_by_id"][lic.id]), "Sim" if lic.has_key else "Não",
         ])
     return Response(buffer.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=atlas_softwares_contratados.csv"})

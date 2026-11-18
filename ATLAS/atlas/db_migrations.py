@@ -79,6 +79,8 @@ _COLUMNS = [
     ("unlock_requests", "submitted_by_user_id", "INTEGER"),
     ("unlock_requests", "freeze_request_uid", "VARCHAR(64)"),
     ("emc_snapshots", "movimentos_em", "DATETIME"),
+    ("software_license_assignments", "m365_upn", "VARCHAR(255)"),
+    ("m365_snapshot_employees", "setor", "VARCHAR(120)"),
 ]
 
 
@@ -110,8 +112,23 @@ def run_light_migrations():
             conn.execute(db.text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email_unique ON users (email)"))
             conn.execute(db.text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_entra_oid_unique ON users (entra_oid)"))
 
+    if "software_license_assignments" in existing_tables:
+        with db.engine.begin() as conn:
+            conn.execute(db.text("CREATE INDEX IF NOT EXISTS ix_software_license_assignments_m365_upn "
+                                 "ON software_license_assignments (m365_upn)"))
+
     _rename_sami_values(existing_tables)
     _run_once("admins_login_microsoft_2026_11", _seed_microsoft_admins)
+    _run_once("m365_contratados_mapa_2026_11", _seed_m365_product_map)
+
+
+def _seed_m365_product_map() -> None:
+    """Mapeamento SKU -> software inicial da sincronização Microsoft 365 -> Contratados
+    (atlas/licencas_m365.py): Project Plan 3 (sigla PROJEC, já no catálogo) e Copilot Business
+    (software criado aqui se não existir). Os SKUs *_DEPT ficam de fora (configuráveis depois)."""
+    from atlas.licencas_m365 import seed_default_map
+
+    seed_default_map()
 
 
 # Valores gravados pelo sistema quando ainda se chamava SAMI (nov/2026: SAMI -> ATLAS).

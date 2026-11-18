@@ -14,8 +14,8 @@ from atlas import m365
 from atlas.blueprints.settings import bp
 from atlas.extensions import db
 from atlas.faturamento import MAX_RETENTION_DAYS, prune_snapshots
-from atlas.models import (LattineBilling, M365ApiToken, M365FixedAccount, M365Participant, M365Sku, M365Snapshot, SharePointConfig,
-                         User)
+from atlas.models import (LattineBilling, LicenseLog, M365ApiToken, M365FixedAccount, M365Participant, M365ProductMap, M365Sku,
+                          M365Snapshot, SharePointConfig, SoftwareProduct, User)
 from atlas.security import encrypt_secret
 from atlas.sharepoint_client import SharePointError
 
@@ -46,6 +46,8 @@ def settings_context() -> dict:
         "m365_participant_count": sum(1 for p in participants.values() if p.is_requester or p.is_provisioner),
         "snapshot_max_retention": MAX_RETENTION_DAYS,
         "m365_fixed_accounts": M365FixedAccount.query.order_by(M365FixedAccount.cost_center, M365FixedAccount.email).all(),
+        "m365_product_maps": M365ProductMap.query.order_by(M365ProductMap.sku).all(),
+        "m365_software_products": SoftwareProduct.query.order_by(SoftwareProduct.nome).all(),
         "m365_snapshots": M365Snapshot.query.order_by(M365Snapshot.taken_at.desc()).all(),
         "m365_snapshots_used": {b.snapshot_id: b.competencia for b in LattineBilling.query.filter(LattineBilling.snapshot_id.isnot(None))},
         "m365_snapshot_sources": M365Snapshot.SOURCE_LABELS,
@@ -103,6 +105,50 @@ def add_m365_fixed_account():
         flash(f"{email} será sempre cobrado de {cost_center} no Faturamento Microsoft.", "success")
     db.session.commit()
     return target
+
+
+@bp.route("/m365/contratados", methods=["POST"])
+@login_required
+def add_m365_product_map():
+    """SKU do Microsoft 365 -> software de Softwares > Contratados (sincronização após cada snapshot)."""
+    from atlas import licencas as L
+
+    target = redirect(url_for("settings.index") + TAB_CONNECTION + "-contratados")
+    sku = (request.form.get("sku") or "").strip()
+    product_id = request.form.get("product_id", "")
+    product = db.session.get(SoftwareProduct, int(product_id)) if product_id.isdigit() else None
+    if not sku or product is None:
+        flash("Escolha a licença (SKU) e o software do catálogo.", "danger")
+        return target
+    if M365ProductMap.query.filter_by(sku=sku).first():
+        flash(f"O SKU {sku} já está mapeado.", "warning")
+        return target
+    if M365ProductMap.query.filter_by(product_id=product.id).first():
+        flash(f"O software {product.nome} já está mapeado para outro SKU.", "warning")
+        return target
+    db.session.add(M365ProductMap(sku=sku, product_id=product.id, created_by=current_user.username))
+    L.log(LicenseLog.ACTION_CATALOG, current_user.username, detail=f"Microsoft 365: SKU {sku} → {product.nome} ({product.sigla})",
+          origin="m365")
+    db.session.commit()
+    flash(f"{sku} mapeado para {product.nome}: as licenças passam a espelhar o Microsoft 365 a partir da próxima sincronização.",
+          "success")
+    return target
+
+
+@bp.route("/m365/contratados/<int:item_id>/excluir", methods=["POST"])
+@login_required
+def delete_m365_product_map(item_id):
+    from atlas import licencas as L
+
+    row = db.session.get(M365ProductMap, item_id)
+    if row:
+        L.log(LicenseLog.ACTION_CATALOG, current_user.username,
+              detail=f"Microsoft 365: SKU {row.sku} desmapeado de {row.product.nome if row.product else '?'} "
+                     "(as licenças ficam como estão, sem sincronização)", origin="m365")
+        db.session.delete(row)
+        db.session.commit()
+        flash(f"{row.sku} removido do mapeamento: as licenças ficam como estão e deixam de ser sincronizadas.", "success")
+    return redirect(url_for("settings.index") + TAB_CONNECTION + "-contratados")
 
 
 @bp.route("/m365/emails-fixos/<int:item_id>/excluir", methods=["POST"])

@@ -500,11 +500,21 @@ def situacao(lic: SoftwareLicense, today: date | None = None) -> str:
     return SITUACAO_EM_DIA
 
 
-def pendencias(lic: SoftwareLicense) -> list[str]:
-    """O que falta no cadastro para a licença ficar completa."""
+def pendencias(lic: SoftwareLicense, m365_ids: set[int] | None = None) -> list[str]:
+    """O que falta no cadastro para a licença ficar completa.
+
+    Licenças dos softwares mapeados ao Microsoft 365 (Configurações > Microsoft) são geridas
+    pela sincronização: assinatura mensal sem vencimento nem fornecedor no cadastro, então
+    esses dois itens não geram pendência. `m365_ids` evita reconsultar o mapa em listas.
+    """
+    if m365_ids is None:
+        from . import licencas_m365  # import tardio: licencas_m365 importa este módulo
+        m365_ids = licencas_m365.mapped_product_ids()
     found = []
     if not lic.product_id:
         found.append("software fora do catálogo")
+    if lic.product_id in m365_ids:
+        return found
     if lic.perpetua is None:
         found.append("defina se é perpétua ou informe o vencimento")
     elif not lic.perpetua and not lic.data_fim:
@@ -534,6 +544,7 @@ class Employee:
     filial: str | None
     demitido: bool
     demissao: date | None
+    setor: str | None = None
 
 
 def _mat_key(matricula) -> str:
@@ -569,11 +580,27 @@ def employees() -> EmployeeDirectory:
     result = EmployeeDirectory()
     if snapshot is None:
         return result
-    for e in M365SnapshotEmployee.query.filter_by(snapshot_id=snapshot.id).all():
+    rows = M365SnapshotEmployee.query.filter_by(snapshot_id=snapshot.id).all()
+    # Setor (SETOR da VIEW_BI_TI_SRA): vem do snapshot; snapshots anteriores à coluna usam o
+    # setor guardado pela leitura de novos admitidos (employee_admissions), pela matrícula.
+    fallback = {} if any(e.setor for e in rows) else _setores_admissoes()
+    for e in rows:
         if not e.matricula or not e.nome:
             continue
+        setor = upper_text(e.setor) or fallback.get(_mat_key(e.matricula))
         result.add(Employee(e.matricula.strip(), upper_text(e.nome), clean_text(e.centro_custo), clean_text(e.filial),
-                            e.demissao is not None, e.demissao))
+                            e.demissao is not None, e.demissao, setor))
+    return result
+
+
+def _setores_admissoes() -> dict[str, str]:
+    from atlas.models import EmployeeAdmission
+
+    result = {}
+    rows = (db.session.query(EmployeeAdmission.matricula, EmployeeAdmission.setor)
+            .filter(EmployeeAdmission.setor.isnot(None)).order_by(EmployeeAdmission.admitted_on.asc()).all())
+    for matricula, setor in rows:  # a admissão mais recente prevalece
+        result[_mat_key(matricula)] = upper_text(setor)
     return result
 
 
@@ -614,14 +641,17 @@ def uso(lic: SoftwareLicense, directory: EmployeeDirectory | None = None) -> str
 # --- operações do dia a dia -------------------------------------------------------------
 
 
-def log(action: str, performed_by: str, lic: SoftwareLicense | None = None, detail: str | None = None) -> None:
+def log(action: str, performed_by: str, lic: SoftwareLicense | None = None, detail: str | None = None,
+        origin: str | None = None, descricao: str | None = None) -> None:
+    """Linha do Registro > Licenças. `origin` substitui a origem da licença (ex.: "m365" nas
+    movimentações da sincronização com o Microsoft 365)."""
     db.session.add(
         LicenseLog(
             action=action,
             license_id=lic.id if lic else None,
-            origin=lic.origin if lic else None,
+            origin=origin or (lic.origin if lic else None),
             codigo=lic.codigo if lic else None,
-            descricao=lic.descricao if lic else None,
+            descricao=lic.descricao if lic else descricao,
             detail=detail,
             performed_by=performed_by[:80],
         )
@@ -664,8 +694,10 @@ def renew(lic: SoftwareLicense, *, data_nf: date | None, nota_fiscal: str | None
 
 
 def assign(lic: SoftwareLicense, *, matricula: str | None, colaborador: str | None, centro_custo: str | None,
-           desde: date | None, observacao: str | None, performed_by: str, source: str = "manual") -> None:
-    """Troca (ou libera, sem colaborador) quem usa a licença, fechando o uso anterior."""
+           desde: date | None, observacao: str | None, performed_by: str, source: str = "manual",
+           m365_upn: str | None = None) -> None:
+    """Troca (ou libera, sem colaborador) quem usa a licença, fechando o uso anterior.
+    `m365_upn`: conta Microsoft 365 que passa a ocupar a licença (sincronização M365)."""
     desde = desde or today_brasilia()
     current = LicenseAssignment.query.filter_by(license_id=lic.id, ended_on=None).all()
     for a in current:
@@ -678,10 +710,19 @@ def assign(lic: SoftwareLicense, *, matricula: str | None, colaborador: str | No
     if matricula or colaborador:
         db.session.add(LicenseAssignment(license_id=lic.id, matricula=matricula, colaborador=colaborador,
                                          centro_custo=centro_custo, started_on=desde, source=source,
-                                         observacao=observacao, created_by=performed_by[:80]))
+                                         observacao=observacao, m365_upn=m365_upn, created_by=performed_by[:80]))
     lic.matricula, lic.colaborador, lic.centro_custo = matricula, colaborador, centro_custo
     lic.updated_at = datetime.utcnow()
     lic.updated_by = performed_by[:80]
+
+
+def delete_license(lic: SoftwareLicense, performed_by: str, detail: str | None = None, origin: str | None = None) -> None:
+    """Exclui a licença com o histórico (compras e colaboradores), registrando no Registro
+    (sem commit). Mesma rotina da ficha, da exclusão em massa e da sincronização M365."""
+    log(LicenseLog.ACTION_DELETE, performed_by, lic, detail, origin=origin)
+    LicenseRenewal.query.filter_by(license_id=lic.id).delete()
+    LicenseAssignment.query.filter_by(license_id=lic.id).delete()
+    db.session.delete(lic)
 
 
 # --- planilha (atualização em massa: relatório + confirmação) ------------------------------

@@ -9,6 +9,19 @@
 <div class="d-flex flex-wrap gap-2">
     {% if can_manage_licenses() %}
     <a href="{{ url_for('contratados.form') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nova licença</a>
+    {% if m365.rows %}
+    <form method="post" action="{{ url_for('contratados.m365_atualizar') }}" class="d-inline" id="m365-atualizar-form">
+        <button type="submit" class="btn btn-primary btn-sm" id="m365-atualizar"
+                title="Lê agora as licenças no Microsoft 365 e os colaboradores no Protheus (ligados pelo e-mail) e atualiza a relação">
+            <i class="bi bi-arrow-clockwise me-1"></i>Atualizar licenças agora
+        </button>
+    </form>
+    <form method="post" action="{{ url_for('contratados.m365_sincronizar') }}" class="d-inline">
+        <button type="submit" class="btn btn-outline-primary btn-sm" title="Roda a sincronização sobre o último snapshot Microsoft, sem nova leitura">
+            <i class="bi bi-microsoft me-1"></i>Sincronizar com Microsoft 365
+        </button>
+    </form>
+    {% endif %}
     <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#importar-modal">
         <i class="bi bi-upload me-1"></i>Importar planilha
     </button>
@@ -49,6 +62,81 @@
         próprio, softwares, fornecedores e vencimentos) e mostra as licenças como ficarão no ATLAS antes de gravar.
     </div>
     <a href="{{ url_for('contratados.copia_protheus') }}" class="btn btn-info btn-sm text-nowrap"><i class="bi bi-eye me-1"></i>Ver prévia da cópia</a>
+</div>
+{% endif %}
+
+{# Sincronização Microsoft 365 (Copilot, Project...): resumo, avisos e pendências. #}
+{% if m365.rows %}
+{% set st = m365.state %}
+{% if not st.initial_loaded_at %}
+<div class="callout callout-info mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="flex-grow-1">
+        <h5 class="mb-1"><i class="bi bi-microsoft me-1"></i>Licenças do Microsoft 365: carga inicial pendente</h5>
+        Os softwares mapeados em Configurações &gt; Microsoft ({{ m365.rows|map(attribute='product.sigla')|join(', ') }}) passarão a
+        espelhar o Microsoft 365 a cada snapshot. Confira a pré-visualização antes de gravar.
+    </div>
+    {% if can_manage_licenses() %}<a href="{{ url_for('contratados.m365_previa') }}" class="btn btn-info btn-sm text-nowrap"><i class="bi bi-eye me-1"></i>Ver pré-visualização</a>{% endif %}
+</div>
+{% endif %}
+{% if st.blocked_reason %}
+<div class="callout callout-danger mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="flex-grow-1">
+        <h5 class="mb-1"><i class="bi bi-shield-exclamation me-1"></i>Sincronização Microsoft 365 retida pelas travas</h5>
+        {{ st.blocked_reason }}. Nada foi excluído nem liberado: aguardando o próximo snapshot ou a sua confirmação.
+    </div>
+    {% if can_manage_licenses() %}<a href="{{ url_for('contratados.m365_previa') }}" class="btn btn-danger btn-sm text-nowrap"><i class="bi bi-eye me-1"></i>Revisar e confirmar</a>{% endif %}
+</div>
+{% endif %}
+{% if st.alerts %}
+<div class="callout callout-warning mb-3">
+    <h5 class="mb-1"><i class="bi bi-exclamation-triangle me-1"></i>Avisos da sincronização Microsoft 365</h5>
+    <ul class="mb-0 small">{% for a in st.alerts.split('\n') %}<li>{{ a }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+<div class="card card-outline card-info mb-3" id="m365-resumo">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-microsoft me-1"></i>Microsoft 365</h3>
+        <div class="card-tools small text-secondary">
+            {% if st.last_run_at %}última sincronização {{ st.last_run_at|brt }} ({{ st.last_run_by }}){% else %}ainda não sincronizado{% endif %}
+            {% if m365.snapshot %} · último snapshot {{ m365.snapshot.label }}{% endif %}
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light"><tr><th class="ps-3">Software</th><th>SKU</th><th class="text-end">Contratadas (Microsoft)</th>
+                <th class="text-end">Cadastradas</th><th class="text-end">Em uso</th><th class="text-end">Livres</th><th class="pe-3"></th></tr></thead>
+            <tbody>
+            {% for r in m365.rows %}
+                <tr class="{{ 'table-warning' if r.divergente }}">
+                    <td class="ps-3 fw-semibold"><a href="{{ url_for('contratados.index', f_descricao=r.product.nome) }}" class="link-body-emphasis">{{ r.product.nome }}</a></td>
+                    <td class="small"><code class="text-body">{{ r.sku }}</code></td>
+                    <td class="text-end">{{ r.contratadas if r.contratadas is not none else '—' }}{% if r.em_uso_ms is not none %}<div class="small text-secondary">em uso {{ r.em_uso_ms }}, disponível {{ r.contratadas - r.em_uso_ms }}</div>{% endif %}</td>
+                    <td class="text-end">{{ r.cadastradas }}</td>
+                    <td class="text-end">{{ r.em_uso }}</td>
+                    <td class="text-end">{{ r.livres }}</td>
+                    <td class="pe-3 small">{% if r.divergente %}<span class="badge text-bg-warning">diverge da Microsoft</span>{% else %}<span class="badge text-bg-success">igual à Microsoft</span>{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if m365.pending %}
+    <div class="card-body border-top" id="m365-pendencias">
+        <h6 class="fw-semibold mb-2"><i class="bi bi-person-exclamation me-1"></i>Pendências Microsoft <span class="badge text-bg-warning">{{ m365.pending|length }}</span></h6>
+        <p class="small text-secondary mb-2">Contas com a licença sem colaborador no Protheus (pelo UPN/e-mail, só registros sem demissão). Ocupam a licença;
+            saem daqui quando passarem a casar com o Protheus.</p>
+        <table class="table table-sm mb-0">
+            <thead class="table-light"><tr><th>Código</th><th>Software</th><th>Nome no Microsoft 365</th><th>Conta</th><th>Desde</th></tr></thead>
+            <tbody>
+            {% for a, lic in m365.pending %}
+                <tr><td><a href="{{ url_for('contratados.detalhe', license_id=lic.id) }}" class="font-monospace">{{ lic.codigo }}</a></td>
+                    <td>{{ lic.descricao }}</td><td>{{ a.colaborador or '—' }}</td><td class="small">{{ a.m365_upn }}</td>
+                    <td class="small">{{ a.started_on.strftime('%d/%m/%Y') if a.started_on else '—' }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
 </div>
 {% endif %}
 
@@ -93,7 +181,8 @@
         {{ choice_filter('pendencia', 'Cadastro', filter_options.pendencia, filters.pendencia) }}
         {{ choice_filter('locado', 'Locado', filter_options.locado, filters.locado) }}
         {{ choice_filter('filial_compra', 'Filial da compra', filter_options.filial_compra, filters.filial_compra) }}
-        {{ choice_filter('status', 'Status', filter_options.status, filters.status) }}
+        {{ choice_filter('setor', 'Setor', filter_options.setor, filters.setor) }}
+        {{ choice_filter('origem', 'Origem', filter_options.origem, filters.origem) }}
     {% endcall %}
 {% endif %}
 
@@ -173,11 +262,9 @@
                     <th>Vencimento</th>
                     <th class="text-end">Valor</th>
                     <th>Fornecedor</th>
-                    <th>NF</th>
-                    <th>Data NF</th>
                     <th>Locado</th>
                     <th>Filial compra</th>
-                    <th class="pe-3">Status</th>
+                    <th class="pe-3" title="Setor do colaborador no Protheus (VIEW_BI_TI_SRA)">Setor</th>
                 </tr>
             </thead>
             <tbody>
@@ -194,6 +281,7 @@
                     <td class="{{ '' if can_manage_licenses() else 'ps-3' }} text-nowrap">
                         <a href="{{ url_for('contratados.detalhe', license_id=lic.id) }}" class="fw-semibold font-monospace">{{ lic.codigo }}</a>
                         {% if pend %}<i class="bi bi-exclamation-circle-fill text-danger ms-1" title="Pendências: {{ pend|join('; ') }}"></i>{% endif %}
+                        {% if origem_by_id[lic.id] == ORIGEM_M365 %}<div><span class="badge text-bg-info" title="Gerida pela sincronização com o Microsoft 365"><i class="bi bi-microsoft me-1"></i>Microsoft 365</span></div>{% endif %}
                     </td>
                     <td class="fw-semibold">{{ lic.descricao or '—' }}</td>
                     <td class="text-nowrap">
@@ -216,11 +304,9 @@
                     <td data-sort="{{ lic.data_fim.isoformat() if lic.data_fim and not lic.perpetua else ('9998' if lic.perpetua else '9999') }}">{{ vencimento(lic) }}</td>
                     <td class="text-end text-nowrap" data-sort="{{ lic.valor_centavos if lic.valor_centavos is not none else -1 }}">{{ brl(lic.valor_centavos) or '—' }}</td>
                     <td class="small">{{ lic.fornecedor or '—' }}</td>
-                    <td>{{ lic.nota_fiscal or '—' }}</td>
-                    <td class="text-nowrap" data-sort="{{ lic.data_nf.isoformat() if lic.data_nf else '' }}">{{ lic.data_nf.strftime('%d/%m/%Y') if lic.data_nf else '—' }}</td>
                     <td>{{ 'Sim' if lic.locado else ('Não' if lic.locado is false else '—') }}</td>
                     <td>{{ lic.filial_compra or '—' }}</td>
-                    <td class="pe-3">{{ lic.status or '—' }}</td>
+                    <td class="pe-3 small">{{ setor_by_id[lic.id] or '—' }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -279,6 +365,18 @@
 {% block scripts %}
 {% if can_manage_licenses() %}
 {% include "_contratados_chaves_js.html" %}
+<script>
+// "Atualizar licenças agora" lê o Graph e o Protheus (pode levar um minuto): trava o botão.
+document.addEventListener("DOMContentLoaded", function () {
+    var form = document.getElementById("m365-atualizar-form");
+    if (!form) return;
+    form.addEventListener("submit", function () {
+        var btn = document.getElementById("m365-atualizar");
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Lendo Microsoft 365 e Protheus…';
+    });
+});
+</script>
 <script>
 // Operações em massa: Renovar só com o mesmo vencimento (todas com data, não perpétuas);
 // Excluir só com o mesmo software. O servidor confere as mesmas regras.

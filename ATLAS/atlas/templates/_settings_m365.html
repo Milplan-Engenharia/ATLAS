@@ -213,6 +213,69 @@
     </div>
 </div>
 
+<div class="card card-outline card-secondary mb-3" id="m365-contratados">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-key me-1"></i>Licenças em Softwares &gt; Contratados</h3>
+        <div class="card-tools small text-secondary">{{ m365_product_maps|length }} SKU(s) mapeado(s)</div>
+    </div>
+    <div class="card-body">
+        <p class="small text-secondary">Depois de cada snapshot Microsoft (e no botão "Sincronizar com Microsoft 365" de
+            <a href="{{ url_for('contratados.index') }}">Softwares &gt; Contratados</a>), as licenças do software espelham o SKU:
+            quantidade = contratadas, colaborador = conta com a licença (ativa e Member), livres = contratadas − atribuídas.
+            Reduções suspeitas (SKU ausente, total zerado, queda acima de 30%) ficam retidas até o próximo snapshot ou a confirmação manual.
+            Movimentações em Registro &gt; Licenças.</p>
+        <form method="post" action="{{ url_for('settings.add_m365_product_map') }}" class="row g-2 align-items-end mb-3">
+            <div class="col-md-5">
+                <label for="map_sku" class="form-label">Licença do Microsoft 365 (SKU)</label>
+                <select class="form-select" id="map_sku" name="sku" required>
+                    <option value="">Escolha…</option>
+                    {% set mapped = m365_product_maps|map(attribute='sku')|list %}
+                    {% for s in m365_skus|sort(attribute='sku') if s.sku not in mapped %}
+                    <option value="{{ s.sku }}">{{ s.sku }} — {{ s.name }}{% if s.total is not none %} ({{ s.consumed or 0 }}/{{ s.total }}){% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-5">
+                <label for="map_product" class="form-label">Software do catálogo</label>
+                <select class="form-select" id="map_product" name="product_id" required>
+                    <option value="">Escolha…</option>
+                    {% set mapped_products = m365_product_maps|map(attribute='product_id')|list %}
+                    {% for p in m365_software_products if p.id not in mapped_products %}
+                    <option value="{{ p.id }}">{{ p.nome }} ({{ p.sigla }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button type="submit" class="btn btn-primary w-100"><i class="bi bi-plus-lg me-1"></i>Mapear</button>
+            </div>
+        </form>
+        {% if m365_product_maps %}
+        <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0 table-atlas">
+                <thead class="table-light"><tr><th>SKU</th><th>Software</th><th>Incluído</th><th></th></tr></thead>
+                <tbody>
+                {% for m in m365_product_maps %}
+                    <tr>
+                        <td><code class="text-body">{{ m.sku }}</code></td>
+                        <td class="fw-semibold">{{ m.product.nome if m.product else '?' }} <span class="small text-secondary">({{ m.product.sigla if m.product else '' }})</span></td>
+                        <td class="small text-secondary">{{ m.created_at|brt('%d/%m/%Y') }}{% if m.created_by %} por {{ m.created_by }}{% endif %}</td>
+                        <td class="text-end">
+                            <form method="post" action="{{ url_for('settings.delete_m365_product_map', item_id=m.id) }}"
+                                  onsubmit="return confirm('Parar de sincronizar {{ m.sku }}? As licenças ficam como estão.');">
+                                <button class="btn btn-outline-danger btn-sm" title="Remover do mapeamento"><i class="bi bi-trash"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="small text-secondary mb-0">Nenhum SKU mapeado.</p>
+        {% endif %}
+    </div>
+</div>
+
 {% else %}
 <p class="small text-secondary" id="m365-widget">
     O Widget de Licenças (instalador próprio, na bandeja do Windows) entra com o usuário e a senha do ATLAS. Só os usuários

@@ -115,8 +115,18 @@ arquivos prontos, todos servidos localmente (o ATLAS não depende de CDN/interne
 - Tela Início: card **Operações nos últimos 30 dias** = linhas do `audit_log` com
   `created_at` nos últimos 30 dias (uma por máquina por ação) — calculado em
   `atlas/blueprints/dashboard.py`.
+- **Colunas das tabelas** (`js/atlas-colunas.js`, carregado no `base.html`) — em toda tabela com
+  `<thead>` e 3+ colunas com título: arrastar o cabeçalho muda a ordem das colunas e o botão
+  discreto de colunas (`bi-layout-three-columns`, nas ferramentas do card ou numa barra fina
+  acima da tabela; fica azul quando há coluna oculta) escolhe as visíveis e tem "Restaurar
+  padrão". Cabeçalho em duas linhas (Devolução, "Dias em cada etapa") anda/some como bloco;
+  colunas sem título (caixa de seleção, seta) ficam fixas; linhas "nenhum registro"/detalhe
+  ajustam o `colspan`. A ordenação por clique segue a coluna certa (`window.atlasColumnIndex`).
+  Ficam de fora o calendário e tabelas com `data-no-columns`. Escolha por tela + tabela (id ou
+  posição + títulos) em `localStorage` (`atlas.colunas:*`); tabelas internas iguais (máquinas
+  de cada software no Módulo 6) dividem a mesma escolha. Não altera o CSV exportado.
 - Estado de interface lembrado só no navegador (`localStorage`): tema, categorias
-  recolhidas, calendário do Módulo 5 recolhido, aba de Configurações.
+  recolhidas, calendário do Módulo 5 recolhido, aba de Configurações, colunas das tabelas.
 
 ## Rodando localmente
 
@@ -542,6 +552,71 @@ URL `/softwares/contratados/`).
 - **Próximo passo de automação** — ler as notas fiscais na caixa automation@milplan.com.br
   (Graph Mail.Read, como os comprovantes da EMC) para preencher valor, fornecedor (pelo CNPJ) e
   vencimento (data de emissão + 12 meses) automaticamente (`LicenseRenewal.SOURCE_EMAIL`).
+
+### Licenças do Microsoft 365 em Contratados (Copilot Business e Project)
+
+`atlas/licencas_m365.py`. Depois de cada snapshot Microsoft (tarefa `ATLAS - Snapshot Microsoft`
+e "Novo snapshot" do Faturamento; o snapshot importado de arquivos não dispara) e no botão
+**Sincronizar com Microsoft 365** da tela Contratados (último snapshot), as licenças dos
+softwares mapeados espelham o Microsoft 365:
+
+- **Mapeamento SKU → software** — Configurações > Microsoft > "Licenças em Softwares > Contratados"
+  (`m365_product_map`). Padrão (migração `m365_contratados_mapa_2026_11`): `PROJECTPROFESSIONAL`
+  → PROJECT PLAN 3 (`PROJEC`) e `MICROSOFT_365_COPILOT_FOR_BUSINESS` → M365 COPILOT BUSINESS
+  (`COPILO`, criado no catálogo, fabricante Microsoft). Os SKUs `*_DEPT` ficam fora (incluir é só
+  mapear). Desmapear deixa as licenças como estão, sem sincronização.
+- **Quantidades** — cadastradas = `total` (contratadas) do SKU; com colaborador = contas com a
+  licença (só `enabled` e `user_type = "Member"`); livres = contratadas − atribuídas. Licenças
+  criadas pela rotina: `origin = "atlas"`, código `SIGLA-NNNN` (`next_code`), locada, não perpétua,
+  sem NF/valor/vencimento (pendência de cadastro). Contratação reduzida: exclui só licenças
+  livres, da maior para a menor (mesma rotina de exclusão da tela, `licencas.delete_license`);
+  nunca exclui licença com colaborador — se ainda sobrar mais que o contratado, `alerta_m365` e
+  aviso na tela até normalizar.
+- **Conta → colaborador** — `upn` e depois `mail` contra o e-mail da view de colaboradores do
+  **mesmo snapshot**, só linhas **sem `demissao`** (transferência entre obras = linha desligada +
+  linha ativa: vale a ativa). Mais de uma linha ativa: situação ATIVO, depois admissão mais
+  recente (a escolha vai na observação da atribuição). Colaborador = nome do Protheus, matrícula,
+  centro de custo da view e `ident` = "filial - matrícula - NOME". Sem correspondência: a conta
+  ocupa a licença com o nome do M365, sem matrícula, observação "sem correspondência no Protheus —
+  upn" e aparece em **Pendências Microsoft**; quando casar, a licença é atualizada (`alteracao`).
+- **Atribuições** — vínculo licença ↔ conta = atribuição atual com `source = "m365"` ("Microsoft
+  365") e `software_license_assignments.m365_upn`. Conta nova ocupa a licença livre de menor código
+  (ou uma nova); conta que perdeu a licença fecha a atribuição (`ended_on` = data do snapshot) e
+  libera a licença; matrícula/centro de custo mudou = atribuição nova. Licença do software com
+  colaborador cadastrado à mão: vira da conta de mesma matrícula, senão é liberada.
+- **Travas contra leitura falha do Graph** — snapshot vazio/sem quantidades/sem a view do
+  Protheus, SKU mapeado ausente, `total = 0` quando antes era maior, ou queda de mais de 30% no
+  `total` ou nas contas em relação ao snapshot anterior (o último aplicado, ou o anterior por
+  data): nada é excluído nem liberado (atribuições e criações seguem), `alerta_m365` no Registro,
+  aviso na tela e **Revisar e confirmar** (pré-visualização forçando a execução). O próximo
+  snapshot normal libera a trava. Reduções menores são aplicadas sozinhas.
+- **Primeira execução** — a rotina automática não grava nada até a **carga inicial** ser
+  confirmada na pré-visualização (`/softwares/contratados/m365/previa`, mesmo padrão do
+  `plan_import`/`apply_import`, com impressão digital do plano). Estado em `m365_license_sync_state`.
+- **Nunca altera** NF, valor, vencimento, fornecedor nem a observação da licença. Repetir sobre o
+  mesmo snapshot não altera nada (só grava o resumo).
+- **Registro > Licenças** (origem "Microsoft 365", autor `sistema (snapshot M365)` ou o usuário do
+  botão; detalhe com a data do snapshot): `cadastro` (aumento de contratação / carga inicial),
+  `exclusao` (redução), `troca_colaborador` (conta passou a usar), **`liberacao`** (conta perdeu a
+  licença), `alteracao` (transferência / pendência resolvida), **`alerta_m365`** (em uso > contratado,
+  snapshot suspeito, execução bloqueada) e **`sincronizacao_m365`** (resumo por software: criadas,
+  excluídas, atribuídas, liberadas, atualizadas, pendências).
+- **Tela** — card "Microsoft 365" (contratadas na Microsoft × cadastradas × em uso × livres, em
+  amarelo quando diverge), Pendências Microsoft, selo "Microsoft 365" na lista e filtro **Origem**.
+- **Atualizar licenças agora** (permissão "Licenças de software") — tira um snapshot na hora
+  (contas e licenças do Graph + view de colaboradores do Protheus, ligadas pelo e-mail; mesmo
+  `faturamento.capture_snapshot`, ~15 s) com origem "Atualização de licenças (Contratados)"
+  (`M365Snapshot.SOURCE_LICENSES`, apagado pela mesma retenção dos diários) e roda a sincronização
+  sobre ele. "Sincronizar com Microsoft 365" roda só sobre o último snapshot, sem nova leitura.
+
+**Lista de Contratados** — a coluna **Setor** (e o filtro) substitui Status: setor do colaborador
+na `VIEW_BI_TI_SRA` (coluna `SETOR`, guardada em `m365_snapshot_employees.setor` a cada snapshot;
+snapshots anteriores à coluna usam o setor de `employee_admissions`, pela matrícula). NF e Data NF
+saíram da lista e ficam na ficha da licença; Status continua na ficha e no CSV (que ganhou `setor`).
+
+**Pendências de cadastro** — licenças dos softwares mapeados ao Microsoft 365 (Configurações >
+Microsoft) não geram pendência por falta de vencimento/perpétua nem de fornecedor (assinatura
+gerida pela sincronização); "software fora do catálogo" continua valendo (`licencas.pendencias`).
 
 ## Microsoft > Movimentações de Licenças (licenças M365 + Widget de Licenças)
 

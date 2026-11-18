@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "_ui.html" import info_box %}
+{% block title %}Microsoft 365{% endblock %}
+{% block page_title %}{{ 'Carga inicial do Microsoft 365' if initial else 'Revisar sincronização com o Microsoft 365' }}{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">{{ plan.tag|capitalize }}: o que será feito em Softwares &gt; Contratados. Nada foi gravado ainda.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('contratados.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Licenças</a>
+{% endblock %}
+
+{% block content %}
+{% if notice %}
+<div class="callout callout-warning mb-3"><i class="bi bi-arrow-repeat me-1"></i>{{ notice }}</div>
+{% endif %}
+{% if initial %}
+<div class="callout callout-info mb-3">
+    <h5 class="mb-1"><i class="bi bi-cloud-download me-1"></i>Primeira execução (carga inicial)</h5>
+    As licenças dos softwares mapeados em Configurações &gt; Microsoft passam a espelhar o Microsoft 365: uma licença por
+    licença contratada, com o colaborador de cada conta que tem a licença. Depois da confirmação, a rotina roda sozinha ao
+    fim de cada snapshot Microsoft.
+</div>
+{% else %}
+<div class="callout callout-warning mb-3">
+    <h5 class="mb-1"><i class="bi bi-shield-exclamation me-1"></i>Confirmação manual</h5>
+    {% if state.blocked_reason %}A última execução foi retida pelas travas: {{ state.blocked_reason }}.{% endif %}
+    Ao confirmar, as travas são ignoradas nesta execução: liberações e exclusões abaixo serão gravadas.
+</div>
+{% endif %}
+{% if plan.errors %}
+<div class="callout callout-danger mb-3">
+    <h5 class="mb-1"><i class="bi bi-exclamation-octagon me-1"></i>Snapshot suspeito</h5>
+    <ul class="mb-0 small">{% for e in plan.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% for p in plan.products %}
+<div class="card mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-microsoft me-1"></i>{{ p.nome }} <code class="text-body ms-1">{{ p.sigla }}</code>
+            <span class="small text-secondary ms-2">SKU {{ p.sku }}</span></h3>
+    </div>
+    <div class="card-body">
+        <div class="row g-3 mb-2 kpi-row">
+            <div class="col">{{ info_box('bi-cart-check', 'primary', 'Contratadas (Microsoft)', p.total if p.total is not none else '?', 'em uso na Microsoft: ' ~ (p.consumed if p.consumed is not none else '?')) }}</div>
+            <div class="col">{{ info_box('bi-key', 'secondary', 'Licenças após gravar', p.final_total, 'hoje: ' ~ p.registered_before) }}</div>
+            <div class="col">{{ info_box('bi-person-check', 'success', 'Em uso', p.final_used, p.final_matched ~ ' colaborador(es) + ' ~ p.final_pending ~ ' pendência(s)') }}</div>
+            <div class="col">{{ info_box('bi-circle', 'info', 'Livres', p.final_free) }}</div>
+        </div>
+        {% if p.ref_label %}<p class="small text-secondary mb-2">Comparação das travas com o {{ p.ref_label }}: contratadas {{ p.ref_total if p.ref_total is not none else '?' }}, contas {{ p.ref_accounts }}.</p>{% endif %}
+        {% for a in p.alerts %}<div class="alert alert-warning py-2 small mb-2"><i class="bi bi-exclamation-triangle me-1"></i>{{ a }}</div>{% endfor %}
+    </div>
+    {% if p.ops %}
+    <div class="card-body p-0 table-scroll border-top" style="max-height: 55vh;">
+        <table class="table table-sm table-striped align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr><th class="ps-3">Ação</th><th>Código</th><th>Antes</th><th>Depois</th><th>Matrícula</th><th>Centro de custo</th>
+                    <th>Conta Microsoft 365</th><th class="pe-3">Detalhe</th></tr>
+            </thead>
+            <tbody>
+            {% for op in p.ops %}
+                <tr>
+                    <td class="ps-3 text-nowrap">{{ kind_labels[op.kind] }}</td>
+                    <td class="font-monospace fw-semibold text-nowrap">{{ op.codigo }}</td>
+                    <td class="small">{{ op.before or '—' }}</td>
+                    <td class="small">{% if op.person %}{{ op.person.colaborador or '—' }}{% if not op.person.matched %} <span class="badge text-bg-warning">pendência</span>{% endif %}{% elif op.kind == 'excluir' %}excluída{% else %}livre{% endif %}</td>
+                    <td>{{ op.person.matricula if op.person and op.person.matricula else '—' }}</td>
+                    <td>{{ op.person.centro_custo if op.person and op.person.centro_custo else '—' }}</td>
+                    <td class="small">{{ op.person.upn if op.person else (op.old_upn or '—') }}</td>
+                    <td class="pe-3 small">{{ op.detail }}{% if op.person and op.person.observacao %}<div class="text-secondary">{{ op.person.observacao }}</div>{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="card-body border-top small text-secondary">Nenhuma alteração neste software.</div>
+    {% endif %}
+</div>
+{% endfor %}
+
+<form method="post" class="d-flex flex-wrap gap-2 align-items-center">
+    <input type="hidden" name="plano" value="{{ fingerprint }}">
+    <button type="submit" class="btn btn-danger"><i class="bi bi-check2-circle me-1"></i>{{ 'Confirmar carga inicial' if initial else 'Confirmar e gravar' }}</button>
+    <a href="{{ url_for('contratados.index') }}" class="btn btn-outline-secondary">Cancelar</a>
+    <span class="small text-secondary">Tudo fica registrado em Registro &gt; Licenças.</span>
+</form>
+{% endblock %}

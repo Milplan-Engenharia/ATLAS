@@ -77,6 +77,19 @@ th.th-sortable .sort-icon { margin-left: .3rem; font-size: .75em; opacity: .35; 
 th.th-sortable:hover .sort-icon { opacity: .7; }
 th.th-sortable .sort-icon.active { opacity: 1; color: var(--bs-primary); }
 
+/* Colunas das tabelas (atlas-colunas.js): ocultar, arrastar e botão discreto de colunas. */
+.atlas-col-hidden { display: none !important; }
+th.atlas-col-draggable { cursor: grab; }
+th.atlas-col-draggable.th-sortable { cursor: pointer; }
+th.atlas-col-dragging { opacity: .45; }
+th.atlas-col-drop-before { box-shadow: inset 3px 0 0 var(--bs-primary); }
+th.atlas-col-drop-after { box-shadow: inset -3px 0 0 var(--bs-primary); }
+.atlas-cols-bar { display: flex; justify-content: flex-end; line-height: 1; padding: 0 .35rem .15rem; }
+.atlas-cols-btn { font-size: .8rem; line-height: 1; opacity: .55; text-decoration: none; vertical-align: middle; }
+.atlas-cols-btn:hover, .atlas-cols-btn:focus-visible, .atlas-cols-btn.text-primary { opacity: 1; }
+.atlas-cols-menu { min-width: 14rem; max-height: 60vh; overflow-y: auto; font-weight: normal; }
+@media print { .atlas-cols, .atlas-cols-bar { display: none !important; } }
+
 /* Linha de indicadores (info-box) sempre numa linha só: os cards dividem a largura e, em
    telas estreitas, a linha rola para o lado em vez de quebrar. */
 .kpi-row { flex-wrap: nowrap; overflow-x: auto; }
