@@ -81,6 +81,7 @@ _COLUMNS = [
     ("emc_snapshots", "movimentos_em", "DATETIME"),
     ("software_license_assignments", "m365_upn", "VARCHAR(255)"),
     ("m365_snapshot_employees", "setor", "VARCHAR(120)"),
+    ("users", "can_patch_notes", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 

@@ -950,7 +950,8 @@ usam normalmente Início, Ferramentas e Registro.
 Além do perfil, o cadastro tem **Permissões** (`User.PERMISSIONS`, uma coluna `can_<id>` cada).
 **Faturamento** (`users.can_faturamento`): Microsoft > Faturamento e as próximas telas
 de faturamento. **Licenças de software** (`users.can_licencas`): Softwares > Contratados e adicionar
-softwares à blacklist/whitelist em Softwares > Geral. Administradores têm todas as permissões (`User.has_permission`); a marcação vale
+softwares à blacklist/whitelist em Softwares > Geral. **Editor** (`users.can_patch_notes`): Novidades —
+gerar, revisar, editar e publicar os patch notes e ver quem leu cada edição. Administradores têm todas as permissões (`User.has_permission`); a marcação vale
 para os demais usuários.
 
 - A trava é por blueprint: `bp.before_request(require_permission("faturamento"))` (`atlas/auth.py`).
@@ -972,6 +973,53 @@ marcar Obra + Administrador. Regras em `atlas/obras.py`:
 - Só enxerga as máquinas das obras marcadas (filial pela EMC), inclusive nos CSVs.
 - A trava vale para todas as requisições (`before_app_request` em `atlas/auth.py`,
   lista `OBRA_ENDPOINTS`): rota fora da lista volta para Solicitar Devolução.
+- Lê as **Novidades** (`novidades.*` em `OBRA_ENDPOINTS`); a edição e a publicação ficam no
+  blueprint `novidades_editor`, fora do alcance do perfil.
+
+## Novidades (patch notes semanais)
+
+Edições curtas sobre o que mudou no ATLAS, hoje para o perfil **Obra** (Sede preparado, desligado).
+Regras em `atlas/patch_notes.py`, IA em `atlas/patch_notes_ai.py`, telas em `atlas/blueprints/novidades.py`
+e configuração em `atlas/blueprints/settings_patch_notes.py`.
+
+- **Implementações**: o pacote traz `CHANGELOG_PACOTE.json` (gerado pelo `installer\build_package.ps1`
+  com os commits desde o pacote anterior). O ATLAS importa o arquivo ao subir (tabela
+  `patch_note_implementations`, idempotente pelo hash; implantado em = data da importação). Manual:
+  `flask --app run.py patchnotes-importar <arquivo>`.
+- **Convenção de commit**: linhas no fim da mensagem `Obra: <texto em linguagem de usuário>` (e
+  futuramente `Sede: ...`) para tudo que muda algo visível àquele perfil. O rascunho dá prioridade a elas.
+- **Rascunho**: implementações do período (padrão 7 dias) que ainda não saíram numa edição publicada →
+  telas consideradas (de `OBRA_ENDPOINTS`, com mapa prefixo de arquivo → tela) e palavras-chave
+  (incluir sempre / ignorar) → **filtro de envio** → IA (Gemini, `generateContent` com
+  `responseMimeType: application/json`, chave só no cabeçalho `x-goog-api-key`).
+- **Filtro de envio** (`sanitize_line`, `build_payload`): para a IA vão só as linhas `Obra:`, o assunto e
+  até 4 tópicos do commit (estes só quando não há linhas `Obra:`), já limpos, e o nome amigável das telas.
+  São removidos e-mails, URLs, IPs, caminhos UNC/locais, pastas e arquivos, nomes de servidor, contas de
+  serviço, variáveis, identificadores de código, hashes e tokens; linha que fala de API, chave, senha,
+  servidor, banco, script, log etc. é descartada inteira. README/CONTEXTO/DEPLOY nunca vão. O conteúdo
+  exato enviado fica na edição (botão "O que foi enviado à IA").
+- **Sem emojis**: regra fixa no prompt, limpeza da resposta, do modelo fixo, ao salvar, ao publicar e no aviso.
+- **Fallback**: sem chave, cota estourada ou erro da IA → rascunho pelo modelo fixo a partir das linhas
+  `Obra:`, com aviso no topo para o editor (registro `falha_ia`).
+- **Agenda**: Configurações > Patch notes (dia, horário, período). Conferida pela tarefa "ATLAS - E-mails"
+  (`notifications.run_scheduled`); não roda no modo de teste. Ao gerar, avisa Editores/Administradores
+  por e-mail (conta escolhida) e no megafone (badge amarelo = rascunho para revisar).
+- **Revisão** (Editor ou Administrador): título, introdução e itens em markdown com pré-visualização,
+  ligar/desligar, reordenar, colar/arrastar imagens por item (`instance\patch_notes\`, no backup).
+  Regerar com edições manuais pede confirmação.
+- **Publicar**: pop-up com o público, quantos recebem o aviso e quem do público está sem e-mail. Publicado
+  é imutável; "Despublicar" só administrador, com motivo no registro.
+- **Aviso no Teams**: POST no webhook do Power Automate (formato em DEPLOY.md, "Novidades"). Falha não
+  desfaz a publicação ("Reenviar aviso"); bloqueado no modo de teste.
+- **Leitura**: megafone no cabeçalho, ao lado da tela cheia, com badge das edições não lidas (última
+  leitura em `get_pref/set_pref`, chave `novidades.ultima_leitura`). Markdown renderizado com o HTML
+  escapado (sem dependência nova).
+- **Quem abriu e quem leu** (`patch_note_reads`), visível só para Editores/Administradores: "abriu" = a
+  edição apareceu na tela Novidades da pessoa; "leu" = ficou ao menos metade visível por 4 segundos.
+  Lista o público inteiro, inclusive quem não abriu.
+- **Registro > Novidades** (`patch_note_log`): importação, rascunho gerado/editado, imagens, emojis
+  removidos, publicação, despublicação, aviso enviado/falhou/bloqueado, configuração.
+- Testes: `venv\Scripts\python.exe -m unittest discover -s tests -v`.
 
 ## Dispositivos > Solicitar Devolução
 

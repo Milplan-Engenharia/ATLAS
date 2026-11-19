@@ -28,6 +28,9 @@ class User(UserMixin, db.Model):
     # Permissão "Licenças de software": Softwares > Contratados (cadastrar, renovar, trocar
     # colaborador, ver chaves de ativação).
     can_licencas = db.Column(db.Boolean, nullable=False, default=False)
+    # Permissão "Editor": Novidades — gerar, revisar, editar e publicar os patch notes e ver
+    # quem leu cada edição (atlas/blueprints/novidades.py).
+    can_patch_notes = db.Column(db.Boolean, nullable=False, default=False)
     # Perfil "sede" (acesso ao ATLAS como sempre) ou "obra": só a seção Dispositivos, sem
     # bloqueio/desbloqueio e só com as máquinas das obras marcadas no cadastro (UserObra;
     # regras em atlas/obras.py). Administrador sempre acessa tudo, qualquer que seja o perfil.
@@ -91,6 +94,7 @@ class User(UserMixin, db.Model):
             "Softwares > Contratados: cadastrar, renovar, trocar colaborador e ver chaves de ativação; "
             "Softwares > Geral: adicionar softwares à blacklist/whitelist.",
         ),
+        "patch_notes": ("Editor", "Novidades: revisar, editar e publicar os patch notes."),
     }
 
     @property
@@ -1487,6 +1491,7 @@ class EmailLog(db.Model):
     KIND_VERIFICACAO = "verificacao"
     KIND_ACESSO = "acesso"
     KIND_DEVOLUCAO = "devolucao"
+    KIND_NOVIDADES = "novidades"
     KIND_LABELS = {
         KIND_INCONFORMIDADES: "Inconformidades",
         KIND_APROVACAO_NOVA: "Nova aprovação pendente",
@@ -1497,6 +1502,7 @@ class EmailLog(db.Model):
         KIND_VERIFICACAO: "Código de verificação (login)",
         KIND_ACESSO: "Pedido de acesso",
         KIND_DEVOLUCAO: "Devolução (sininho)",
+        KIND_NOVIDADES: "Novidades: rascunho para revisar",
     }
 
     id = db.Column(db.Integer, primary_key=True)
@@ -2412,3 +2418,211 @@ class DataMigration(db.Model):
 
     name = db.Column(db.String(80), primary_key=True)
     applied_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+# --- Novidades (patch notes) — atlas/patch_notes.py ---------------------------------------
+
+
+class PatchNoteConfig(ScheduleMixin, db.Model):
+    """Configurações > Patch notes (linha única, id=1; só administradores).
+
+    Provedor de IA e chave (cifrada), público, telas consideradas, palavras-chave, estilo,
+    agenda do rascunho automático (ScheduleMixin, conferida pela tarefa "ATLAS - E-mails") e
+    webhook do Power Automate (cifrado)."""
+
+    __tablename__ = "patch_note_config"
+
+    PROVIDER_GEMINI = "gemini"
+    PROVIDER_LABELS = {PROVIDER_GEMINI: "Google Gemini"}
+    # Estrutura pronta para outros provedores (ex.: "claude"), ainda sem implementação.
+    PROVIDERS_PLANNED = {"claude": "Anthropic Claude (em breve)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    provider = db.Column(db.String(20), nullable=False, default=PROVIDER_GEMINI)
+    model = db.Column(db.String(120), nullable=False, default="gemini-2.5-flash")
+    api_key_encrypted = db.Column(db.Text, nullable=True)
+    last_test_at = db.Column(db.DateTime, nullable=True)
+    last_test_ok = db.Column(db.Boolean, nullable=True)
+    last_test_message = db.Column(db.Text, nullable=True)
+    audience_obra = db.Column(db.Boolean, nullable=False, default=True)
+    audience_sede = db.Column(db.Boolean, nullable=False, default=False)  # preparado, desligado
+    # JSON: telas (blueprint) excluídas e mapa prefixo de arquivo -> tela (blueprint).
+    excluded_screens = db.Column(db.Text, nullable=False, default="[]")
+    file_prefixes = db.Column(db.Text, nullable=False, default="{}")
+    include_keywords = db.Column(db.Text, nullable=False, default="")  # uma por linha
+    ignore_keywords = db.Column(db.Text, nullable=False,
+                                default="refatoração\nrefatoracao\nteste\ntestes\nlog\nlogs\nREADME\nCONTEXTO_PROJETO")
+    style_instructions = db.Column(db.Text, nullable=True)
+    schedule_enabled = db.Column(db.Boolean, nullable=False, default=False)
+    period_days = db.Column(db.Integer, nullable=False, default=7)
+    notify_account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    webhook_url_encrypted = db.Column(db.Text, nullable=True)
+    last_webhook_test_at = db.Column(db.DateTime, nullable=True)
+    last_webhook_test_ok = db.Column(db.Boolean, nullable=True)
+    last_webhook_test_message = db.Column(db.Text, nullable=True)
+    last_auto_status = db.Column(db.String(20), nullable=True)
+    last_auto_message = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    @property
+    def audiences(self) -> list[str]:
+        return [p for p, on in (("obra", self.audience_obra), ("sede", self.audience_sede)) if on]
+
+
+class PatchNoteImplementation(db.Model):
+    """Commit implantado no servidor, importado do CHANGELOG_PACOTE.json do pacote
+    (installer/build_package.ps1). Idempotente pelo hash; implantado em = data da importação.
+    Nada daqui vai inteiro para a IA: só o que passa pelo filtro de envio (patch_notes.py)."""
+
+    __tablename__ = "patch_note_implementations"
+
+    hash = db.Column(db.String(40), primary_key=True)
+    committed_at = db.Column(db.DateTime, nullable=True)
+    author = db.Column(db.String(200), nullable=True)
+    subject = db.Column(db.String(500), nullable=False, default="")
+    body = db.Column(db.Text, nullable=True)
+    files = db.Column(db.Text, nullable=False, default="[]")  # JSON: caminhos alterados
+    docs_diff = db.Column(db.Text, nullable=True)  # diff resumido de README/CONTEXTO (fica só aqui)
+    package_version = db.Column(db.String(60), nullable=True)
+    deployed_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
+class PatchNoteEdition(db.Model):
+    """Uma edição das Novidades: rascunho -> publicado (imutável) -> despublicado."""
+
+    __tablename__ = "patch_note_editions"
+
+    STATUS_DRAFT = "rascunho"
+    STATUS_PUBLISHED = "publicado"
+    STATUS_UNPUBLISHED = "despublicado"
+    STATUS_LABELS = {STATUS_DRAFT: "Rascunho", STATUS_PUBLISHED: "Publicado", STATUS_UNPUBLISHED: "Despublicado"}
+    ORIGIN_AI = "ia"
+    ORIGIN_FALLBACK = "modelo"
+    ORIGIN_LABELS = {ORIGIN_AI: "Gerado pela IA", ORIGIN_FALLBACK: "Modelo fixo (sem IA)"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    status = db.Column(db.String(15), nullable=False, default=STATUS_DRAFT, index=True)
+    audience = db.Column(db.String(10), nullable=False, default="obra")  # User.PERFIL_*
+    period_start = db.Column(db.Date, nullable=False)
+    period_end = db.Column(db.Date, nullable=False)
+    title = db.Column(db.String(200), nullable=False, default="")
+    intro = db.Column(db.Text, nullable=False, default="")
+    origin = db.Column(db.String(10), nullable=False, default=ORIGIN_AI)
+    warning = db.Column(db.Text, nullable=True)  # aviso ao editor no topo do rascunho (ex.: fallback)
+    sent_payload = db.Column(db.Text, nullable=True)  # conteúdo exato enviado à IA
+    implementation_hashes = db.Column(db.Text, nullable=False, default="[]")  # JSON
+    edited = db.Column(db.Boolean, nullable=False, default=False)  # editado à mão depois de gerado
+    generated_at = db.Column(db.DateTime, nullable=True)
+    generated_by = db.Column(db.String(80), nullable=True)
+    updated_at = db.Column(db.DateTime, nullable=True)
+    updated_by = db.Column(db.String(80), nullable=True)
+    published_at = db.Column(db.DateTime, nullable=True, index=True)
+    published_by = db.Column(db.String(80), nullable=True)
+    unpublished_at = db.Column(db.DateTime, nullable=True)
+    unpublished_by = db.Column(db.String(80), nullable=True)
+    notice_status = db.Column(db.String(10), nullable=True)  # "ok" | "erro" | "bloqueado"
+    notice_message = db.Column(db.Text, nullable=True)
+    notice_sent_at = db.Column(db.DateTime, nullable=True)
+    notice_recipients = db.Column(db.Integer, nullable=True)
+
+    items = db.relationship("PatchNoteItem", cascade="all, delete-orphan", order_by="PatchNoteItem.position",
+                            back_populates="edition")
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def is_draft(self) -> bool:
+        return self.status == self.STATUS_DRAFT
+
+    @property
+    def is_published(self) -> bool:
+        return self.status == self.STATUS_PUBLISHED
+
+    @property
+    def enabled_items(self) -> list:
+        return [i for i in self.items if i.enabled]
+
+
+class PatchNoteItem(db.Model):
+    __tablename__ = "patch_note_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    edition_id = db.Column(db.Integer, db.ForeignKey("patch_note_editions.id"), nullable=False, index=True)
+    position = db.Column(db.Integer, nullable=False, default=0)
+    enabled = db.Column(db.Boolean, nullable=False, default=True)
+    title = db.Column(db.String(200), nullable=False, default="")
+    body = db.Column(db.Text, nullable=False, default="")  # markdown
+    screen = db.Column(db.String(120), nullable=True)  # nome amigável da tela
+    image_hint = db.Column(db.Text, nullable=True)  # "[Imagem sugerida: ...]" (só no editor)
+
+    edition = db.relationship("PatchNoteEdition", back_populates="items")
+    images = db.relationship("PatchNoteImage", cascade="all, delete-orphan", order_by="PatchNoteImage.id")
+
+
+class PatchNoteImage(db.Model):
+    """Imagem colada/enviada num item; arquivo em instance/patch_notes/ (entra no backup)."""
+
+    __tablename__ = "patch_note_images"
+
+    id = db.Column(db.Integer, primary_key=True)
+    item_id = db.Column(db.Integer, db.ForeignKey("patch_note_items.id"), nullable=False, index=True)
+    filename = db.Column(db.String(255), nullable=False)
+    original_name = db.Column(db.String(255), nullable=True)
+    content_type = db.Column(db.String(100), nullable=False, default="image/png")
+    uploaded_by = db.Column(db.String(80), nullable=True)
+    uploaded_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class PatchNoteRead(db.Model):
+    """Quem abriu e quem leu cada edição (visível só para Editores e Administradores).
+
+    Aberta = a edição apareceu na tela Novidades do usuário. Lida = a edição ficou visível na
+    tela por alguns segundos (script de templates/novidades.html)."""
+
+    __tablename__ = "patch_note_reads"
+    __table_args__ = (db.UniqueConstraint("edition_id", "user_id", name="uq_patch_note_reads_edition_user"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    edition_id = db.Column(db.Integer, db.ForeignKey("patch_note_editions.id"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    first_opened_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    last_opened_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    open_count = db.Column(db.Integer, nullable=False, default=1)
+    read_at = db.Column(db.DateTime, nullable=True)
+
+    user = db.relationship("User")
+
+
+class PatchNoteLog(db.Model):
+    """Registro das Novidades (Registro > Novidades): gerado, editado, publicado, aviso etc."""
+
+    __tablename__ = "patch_note_log"
+
+    ACTION_LABELS = {
+        "importacao": "Implementações importadas",
+        "gerado": "Rascunho gerado",
+        "gerado_auto": "Rascunho gerado (agenda)",
+        "falha_ia": "IA indisponível (modelo fixo)",
+        "editado": "Rascunho editado",
+        "imagem": "Imagem adicionada",
+        "imagem_removida": "Imagem removida",
+        "emojis_removidos": "Emojis removidos",
+        "publicado": "Publicado",
+        "despublicado": "Despublicado",
+        "aviso_ok": "Aviso no Teams enviado",
+        "aviso_erro": "Aviso no Teams falhou",
+        "aviso_bloqueado": "Aviso bloqueado (modo de teste)",
+        "configuracao": "Configuração alterada",
+        "excluido": "Rascunho excluído",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    edition_id = db.Column(db.Integer, nullable=True, index=True)
+    action = db.Column(db.String(30), nullable=False)
+    status = db.Column(db.String(10), nullable=False, default="ok")  # "ok" | "erro"
+    detail = db.Column(db.Text, nullable=True)
+    performed_by = db.Column(db.String(80), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)

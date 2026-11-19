@@ -1,0 +1,6 @@
+<p>O rascunho das Novidades para o público <strong>{{ 'Obra' if edition.audience == 'obra' else 'Sede' }}</strong>
+({{ edition.period_start.strftime('%d/%m') }} a {{ edition.period_end.strftime('%d/%m/%Y') }}) está pronto para revisão.</p>
+<p><strong>{{ edition.title }}</strong> — {{ edition.items|length }} item(ns).</p>
+{% if edition.warning %}<p style="color:#997404;">{{ edition.warning }}</p>{% endif %}
+<p>Revise, ajuste o que precisar e publique: <a href="{{ link }}">{{ link }}</a></p>
+<p style="color:#6c757d;font-size:12px;">Aviso automático do ATLAS para Editores e Administradores das Novidades.</p>

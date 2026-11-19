@@ -10,6 +10,12 @@
 
     O nssm.exe entra se estiver em installer\tools\nssm.exe ou for informado em -NssmPath.
 
+    CHANGELOG_PACOTE.json (Novidades / patch notes): commits desde o pacote anterior (hash,
+    data, autor, assunto, corpo, arquivos alterados) e o diff resumido de README.md e
+    CONTEXTO_PROJETO.md no período. Base: o commit do pacote ATLAS-*.zip mais recente em
+    -OutDir e em dist\ (ou -Desde <commit>); sem nenhum, 4695290. O ATLAS importa o arquivo na
+    subida (atlas/patch_notes.py), com data de implantação = data da importação.
+
     No servidor: extrair o zip numa pasta temporária e rodar installer\Instalar.bat (ou
     installer\install.ps1 com parâmetros — ver DEPLOY.md, "Instalação automática").
 #>
@@ -17,7 +23,9 @@
 param(
     [string]$OutDir,
     [string]$NssmPath,
-    [switch]$NoWheels
+    [switch]$NoWheels,
+    # Commit base do CHANGELOG_PACOTE.json (padrão: o do pacote anterior).
+    [string]$Desde
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +49,43 @@ try {
         /XF .env *.pyc *.log | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (código $LASTEXITCODE)." }
     Set-Content -Path (Join-Path $stage "VERSION.txt") -Value $version -Encoding ASCII
+
+    # --- CHANGELOG_PACOTE.json (Novidades) ---
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    $base = $Desde
+    if (-not $base) {
+        $last = @($OutDir, (Join-Path $root "dist")) | Where-Object { Test-Path $_ } | Sort-Object -Unique |
+            ForEach-Object { Get-ChildItem $_ -Filter "ATLAS-*.zip" -File } |
+            Where-Object { $_.BaseName -match '^ATLAS-\d{8}-([0-9a-f]{7,40})' -and $Matches[1] -ne $commit } |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($last -and $last.BaseName -match '^ATLAS-\d{8}-([0-9a-f]{7,40})') { $base = $Matches[1] }
+    }
+    if (-not $base) { $base = "4695290" }
+    $baseOk = $false
+    try { & git -C $root cat-file -e "$base^{commit}" 2>$null; $baseOk = ($LASTEXITCODE -eq 0) } catch { $baseOk = $false }
+    if (-not $baseOk) { Write-Host "AVISO: commit base $base não encontrado; usando 4695290." -ForegroundColor Yellow; $base = "4695290" }
+    $sep = [char]0x1f
+    $commits = @()
+    foreach ($h in @(& git -C $root -c i18n.logOutputEncoding=UTF-8 log --reverse --format=%H "$base..HEAD" -- .)) {
+        if (-not $h) { continue }
+        $raw = (& git -C $root -c i18n.logOutputEncoding=UTF-8 show -s "--format=%aI$sep%an$sep%s$sep%b" $h) -join "`n"
+        $parts = $raw -split [regex]::Escape([string]$sep), 4
+        $files = @(& git -C $root -c core.quotepath=false show --name-only --format= $h | Where-Object { $_ })
+        $commits += [ordered]@{
+            hash = $h; data = $parts[0]; autor = $parts[1]; assunto = $parts[2]
+            corpo = $(if ($parts.Count -gt 3) { $parts[3].Trim() } else { "" }); arquivos = $files
+        }
+    }
+    $docs = [ordered]@{}
+    foreach ($doc in @("README.md", ":/CONTEXTO_PROJETO.md")) {
+        $added = @(& git -C $root -c core.quotepath=false diff --unified=0 "$base" HEAD -- $doc |
+            Where-Object { $_ -match '^\+[^+]' } | ForEach-Object { $_.Substring(1) } | Select-Object -First 200)
+        $docs[$doc.TrimStart(':', '/')] = ($added -join "`n")
+    }
+    $changelog = [ordered]@{ pacote = $version; gerado_em = (Get-Date).ToString("s"); base = $base; commits = $commits; documentacao = $docs }
+    $json = ConvertTo-Json $changelog -Depth 6
+    [IO.File]::WriteAllText((Join-Path $stage "CHANGELOG_PACOTE.json"), $json, (New-Object Text.UTF8Encoding $false))
+    Write-Host "CHANGELOG_PACOTE.json: $($commits.Count) commit(s) desde $base."
 
     # Widget de Licenças compilado junto: o ATLAS o oferece para download em Microsoft >
     # Movimentações de Licenças (pasta widget\, com o config.json montado na hora do download).

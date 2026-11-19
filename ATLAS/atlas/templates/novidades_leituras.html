@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_ui.html" import info_box %}
+{% block title %}Novidades — leituras{% endblock %}
+{% block page_title %}Quem abriu e quem leu{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">{{ edition.title }} · público {{ audience_tag(edition.audience) }} ·
+    {{ edition.period_start.strftime('%d/%m') }} a {{ edition.period_end.strftime('%d/%m/%Y') }}.
+    Informação visível só para Editores e Administradores.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('novidades_editor.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Edições</a>
+{% endblock %}
+
+{% block content %}
+{% set total = report.audience_total %}
+<div class="row g-3 mb-1">
+    <div class="col-sm-4">{{ info_box('bi-people', 'secondary', 'Usuários do público', total) }}</div>
+    <div class="col-sm-4">{{ info_box('bi-envelope-open', 'info', 'Abriram',
+        report.opened ~ (' (' ~ ((100 * report.opened / total)|round|int) ~ '%)' if total else '')) }}</div>
+    <div class="col-sm-4">{{ info_box('bi-check2-circle', 'success', 'Leram',
+        report.read ~ (' (' ~ ((100 * report.read / total)|round|int) ~ '%)' if total else '')) }}</div>
+</div>
+<p class="small text-secondary">"Abriu" = a edição apareceu na tela Novidades da pessoa. "Leu" = a edição ficou na tela dela por
+    alguns segundos. O público é o de hoje (usuários ativos com o perfil {{ audience_tag(edition.audience) }}).</p>
+
+<div class="card">
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Usuário</th>
+                    <th>Obras</th>
+                    <th>Situação</th>
+                    <th>Abriu pela 1ª vez</th>
+                    <th>Última abertura</th>
+                    <th class="text-end">Aberturas</th>
+                    <th class="pe-3">Leu em</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for row in report.rows %}
+                {% set u, r = row.user, row.read %}
+                <tr>
+                    <td class="ps-3">
+                        <span class="fw-semibold">{{ u.full_name or u.username }}</span>
+                        <div class="small text-secondary">{{ u.username }}{% if u.email %} · {{ u.email }}{% else %} · <span class="text-warning">sem e-mail</span>{% endif %}
+                            {% if not row.in_audience %} · <span class="badge text-bg-light border">fora do público</span>{% endif %}</div>
+                    </td>
+                    <td class="small">{{ u.obra_filiais|join(', ') or '—' }}</td>
+                    <td class="small text-nowrap">
+                        {% if r and r.read_at %}<span class="text-success"><i class="bi bi-check2-circle me-1"></i>Leu</span>
+                        {% elif r %}<span class="text-info"><i class="bi bi-envelope-open me-1"></i>Só abriu</span>
+                        {% else %}<span class="text-secondary"><i class="bi bi-envelope me-1"></i>Não abriu</span>{% endif %}
+                    </td>
+                    <td class="small text-nowrap">{{ r.first_opened_at|brt if r else '—' }}</td>
+                    <td class="small text-nowrap">{{ r.last_opened_at|brt if r else '—' }}</td>
+                    <td class="small text-end">{{ r.open_count if r else 0 }}</td>
+                    <td class="small text-nowrap pe-3">{{ r.read_at|brt if r and r.read_at else '—' }}</td>
+                </tr>
+            {% else %}
+                <tr><td colspan="7" class="text-center text-secondary py-4">Nenhum usuário no público.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

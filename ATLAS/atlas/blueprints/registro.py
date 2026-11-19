@@ -654,3 +654,74 @@ def exportar_licencas_csv():
         headers={"Content-Disposition": "attachment; filename=atlas_registro_licencas.csv"},
     )
 
+
+
+# ---------------------------------------------------------------------------
+# Novidades (patch notes): gerado, editado, publicado, aviso enviado/falhou — /registro/novidades.
+# ---------------------------------------------------------------------------
+
+NOVIDADES_FILTER_COLUMNS = ["action", "status", "detail", "performed_by"]
+NOVIDADES_CHOICE_COLUMNS = ("action", "status", "performed_by")
+
+
+def _filtered_novidades_logs():
+    from atlas.models import PatchNoteLog
+
+    logs = PatchNoteLog.query.order_by(PatchNoteLog.created_at.desc(), PatchNoteLog.id.desc()).limit(MAX_ROWS).all()
+    total_count = len(logs)
+    filters = read_filters_from_args(NOVIDADES_FILTER_COLUMNS, NOVIDADES_CHOICE_COLUMNS)
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+    filter_options = {
+        "action": choice_options(PatchNoteLog.ACTION_LABELS, PatchNoteLog.ACTION_LABELS),
+        "status": choice_options({"ok": "OK", "erro": "Erro"}, {"ok": "OK", "erro": "Erro"}),
+        "performed_by": choice_options([log.performed_by for log in logs]),
+    }
+    getters = {col: (lambda log, col=col: getattr(log, col)) for col in NOVIDADES_FILTER_COLUMNS}
+    logs = apply_filters(logs, filters, getters)
+    logs = _apply_date_filters(logs, date_from, date_to)
+    return logs, total_count, filters, date_from, date_to, filter_options
+
+
+@bp.route("/novidades")
+@login_required
+def novidades():
+    from atlas.models import PatchNoteEdition, PatchNoteLog
+
+    logs, total_count, filters, date_from, date_to, filter_options = _filtered_novidades_logs()
+    ids = {log.edition_id for log in logs if log.edition_id}
+    titles = {e.id: e.title for e in PatchNoteEdition.query.filter(PatchNoteEdition.id.in_(ids)).all()} if ids else {}
+    return render_template(
+        "registro_novidades.html",
+        logs=logs,
+        titles=titles,
+        total_count=total_count,
+        filters=filters,
+        filter_options=filter_options,
+        date_from=date_from,
+        date_to=date_to,
+        action_labels=PatchNoteLog.ACTION_LABELS,
+        max_rows=MAX_ROWS,
+    )
+
+
+@bp.route("/novidades/exportar.csv")
+@login_required
+def exportar_novidades_csv():
+    from atlas.models import PatchNoteLog
+
+    logs, *_ = _filtered_novidades_logs()
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=";")
+    writer.writerow(["data_hora_brasilia", "acao", "edicao", "status", "detalhes", "performed_by"])
+    for log in logs:
+        writer.writerow([
+            format_brasilia(log.created_at, "%Y-%m-%d %H:%M:%S"),
+            PatchNoteLog.ACTION_LABELS.get(log.action, log.action),
+            log.edition_id or "",
+            log.status,
+            log.detail or "",
+            log.performed_by,
+        ])
+    return Response(buffer.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=atlas_registro_novidades.csv"})

@@ -36,6 +36,8 @@ OBRA_ENDPOINTS = {
     "modulo4.exportar_csv",
     "devolucao.*",
     "desbloqueio.*",
+    # Novidades: só a leitura (edição/publicação ficam no blueprint novidades_editor).
+    "novidades.*",
 }
 # Módulos de atlas/catalog.py visíveis no menu para o perfil Obra.
 OBRA_MODULES = {"geral", "modulo1", "modulo4", "devolucao", "desbloqueio"}

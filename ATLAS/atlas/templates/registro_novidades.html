@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import filter_card, empty_state, registro_tabs with context %}
+{% block title %}Registro{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Novidades (patch notes): implementações importadas, rascunhos gerados e editados, publicações,
+    despublicações e avisos no Teams.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('registro.exportar_novidades_csv') }}{% if request.query_string %}?{{ request.query_string.decode() }}{% endif %}"
+   class="btn btn-export btn-sm"><i class="bi bi-filetype-csv me-1"></i>Exportar CSV</a>
+{% endblock %}
+
+{% block content %}
+{{ registro_tabs('novidades') }}
+
+{% call filter_card(url_for('registro.novidades'), url_for('registro.novidades'), filters,
+                    extra_active=[date_from, date_to]|select|list|length) %}
+    {{ choice_filter('action', 'Ação', filter_options.action, filters.action) }}
+    {{ choice_filter('status', 'Status', filter_options.status, filters.status) }}
+    {{ text_filter('detail', 'Detalhes', filters.detail) }}
+    {{ choice_filter('performed_by', 'Analista', filter_options.performed_by, filters.performed_by) }}
+    <div class="col-6 col-lg-2">
+        <label for="date_from" class="form-label small mb-1">Data de</label>
+        <input type="date" class="form-control form-control-sm" id="date_from" name="date_from" value="{{ date_from }}">
+    </div>
+    <div class="col-6 col-lg-2">
+        <label for="date_to" class="form-label small mb-1">Data até</label>
+        <input type="date" class="form-control form-control-sm" id="date_to" name="date_to" value="{{ date_to }}">
+    </div>
+{% endcall %}
+
+{% if logs %}
+{% set action_style = {'importacao': ('bi-box-arrow-in-down', 'text-info'), 'gerado': ('bi-stars', 'text-primary'),
+                       'gerado_auto': ('bi-calendar-check', 'text-primary'), 'falha_ia': ('bi-exclamation-triangle', 'text-warning'),
+                       'editado': ('bi-pencil', 'text-primary'), 'imagem': ('bi-image', 'text-primary'),
+                       'imagem_removida': ('bi-image', 'text-secondary'), 'emojis_removidos': ('bi-eraser', 'text-warning'),
+                       'publicado': ('bi-megaphone', 'text-success'), 'despublicado': ('bi-eye-slash', 'text-danger'),
+                       'aviso_ok': ('bi-send-check', 'text-success'), 'aviso_erro': ('bi-send-x', 'text-danger'),
+                       'aviso_bloqueado': ('bi-cone-striped', 'text-warning'), 'configuracao': ('bi-gear', 'text-secondary'),
+                       'excluido': ('bi-trash', 'text-danger')} %}
+<div class="card">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Registros</h3>
+        <div class="card-tools small text-secondary">
+            {{ logs|length }} de {{ total_count }} registro(s)
+            {% if total_count >= max_rows %} — mostrando os {{ max_rows }} mais recentes; use os filtros para refinar{% endif %}
+        </div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Data/Hora (Brasília)</th>
+                    <th>Ação</th>
+                    <th>Edição</th>
+                    <th>Detalhes</th>
+                    <th>Analista</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for log in logs %}
+                {% set icon, color = action_style.get(log.action, ('bi-dot', 'text-secondary')) %}
+                <tr>
+                    <td class="ps-3 text-nowrap">{{ log.created_at|brt }}</td>
+                    <td class="text-nowrap"><i class="bi {{ icon }} {{ color }} me-1"></i>{{ action_labels.get(log.action, log.action) }}
+                        {% if log.status == 'erro' %}<span class="badge text-bg-danger ms-1">erro</span>{% endif %}</td>
+                    <td class="small">{% if log.edition_id %}{{ titles.get(log.edition_id, '#' ~ log.edition_id) }}{% else %}—{% endif %}</td>
+                    <td class="small">{{ log.detail or '' }}</td>
+                    <td>{{ log.performed_by }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% elif total_count %}
+    {{ empty_state('bi-search', 'Nenhum registro encontrado com os filtros aplicados.') }}
+{% else %}
+    {{ empty_state('bi-journal', 'Nenhuma movimentação das Novidades ainda.') }}
+{% endif %}
+{% endblock %}

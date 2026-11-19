@@ -55,6 +55,21 @@
                         <i class="bi bi-cone-striped me-1"></i>Modo de teste</span>
                 </li>
                 {% endif %}
+                {# Novidades (atlas/patch_notes.py): badge com as edições ainda não lidas; para
+                   Editores/Administradores, ponto amarelo quando há rascunho para revisar. #}
+                {% if novidades_visivel(current_user) %}
+                {% set nao_lidas = novidades_nao_lidas(current_user) %}
+                {% set rascunhos = novidades_rascunhos(current_user) %}
+                <li class="nav-item">
+                    <a class="nav-link position-relative" href="{{ url_for('novidades_editor.index') if rascunhos and not nao_lidas else url_for('novidades.index') }}"
+                       title="Novidades{{ ' (' ~ nao_lidas ~ ' não lida(s))' if nao_lidas }}{{ ' | ' ~ rascunhos ~ ' rascunho(s) para revisar' if rascunhos }}"
+                       aria-label="Novidades">
+                        <i class="bi bi-megaphone"></i>
+                        {% if nao_lidas %}<span class="navbar-badge badge text-bg-danger">{{ nao_lidas }}</span>
+                        {% elif rascunhos %}<span class="navbar-badge badge text-bg-warning">{{ rascunhos }}</span>{% endif %}
+                    </a>
+                </li>
+                {% endif %}
                 <li class="nav-item">
                     <a class="nav-link" href="#" data-lte-toggle="fullscreen" aria-label="Tela cheia">
                         <i data-lte-icon="maximize" class="bi bi-arrows-fullscreen"></i>

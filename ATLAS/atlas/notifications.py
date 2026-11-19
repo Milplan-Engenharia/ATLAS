@@ -563,6 +563,11 @@ def run_scheduled(now_local: datetime | None = None) -> list[str]:
 
     if claim("colaboradores"):
         lines.append(_run_new_hires())
+
+    # Novidades: rascunho automático (Configurações > Patch notes).
+    from atlas.patch_notes import run_scheduled as run_patch_notes
+
+    lines.extend(run_patch_notes(now_local))
     return lines
 
 

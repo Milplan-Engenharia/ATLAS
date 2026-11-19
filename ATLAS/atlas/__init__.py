@@ -32,6 +32,10 @@ def create_app(config_class=Config):
         # colunas novas em tabelas existentes continuam em db_migrations.
         db.create_all()
         run_light_migrations()
+        # Implementações do pacote instalado (CHANGELOG_PACOTE.json) para as Novidades.
+        from atlas.patch_notes import import_package_changelog
+
+        import_package_changelog()
 
     from atlas import auth
     from atlas.blueprints import (
@@ -48,6 +52,7 @@ def create_app(config_class=Config):
         modulo5,
         modulo6,
         notificacoes,
+        novidades,
         registro,
         settings,
         telefonia,
@@ -72,6 +77,8 @@ def create_app(config_class=Config):
     app.register_blueprint(telefonia.bp)
     app.register_blueprint(registro.bp)
     app.register_blueprint(usuarios.bp)
+    app.register_blueprint(novidades.bp)
+    app.register_blueprint(novidades.editor_bp)
 
     @app.context_processor
     def inject_catalog():
@@ -102,6 +109,12 @@ def create_app(config_class=Config):
     app.add_template_global(entra_login.password_login_allowed, "password_login_allowed")
     app.add_template_global(lambda: User.query.filter_by(access_status=User.ACCESS_PENDING).count(),
                             "pending_access_count")
+    # Megafone das Novidades no cabeçalho (base.html): edições não lidas e rascunhos para revisar.
+    from atlas import patch_notes
+
+    app.add_template_global(patch_notes.shows_megaphone, "novidades_visivel")
+    app.add_template_global(patch_notes.unread_count, "novidades_nao_lidas")
+    app.add_template_global(patch_notes.pending_drafts_count, "novidades_rascunhos")
 
     @app.after_request
     def no_store(response):
@@ -354,3 +367,17 @@ def register_cli(app: Flask):
                 raise click.ClickException(str(exc)) from exc
             db.session.commit()
             click.echo(f"Cópia gravada: {summary['licencas']} licença(s).")
+
+    @app.cli.command("patchnotes-importar")
+    @click.argument("arquivo", type=click.Path(exists=True, dir_okay=False))
+    def patchnotes_import(arquivo):
+        """Importa um CHANGELOG_PACOTE.json para as implementações das Novidades (idempotente:
+        commits já importados são ignorados). Implantado em = data desta importação."""
+        from atlas.patch_notes import import_changelog
+
+        with app.app_context():
+            try:
+                new, existing = import_changelog(arquivo, "flask patchnotes-importar")
+            except (ValueError, OSError) as exc:
+                raise click.ClickException(f"Arquivo inválido: {exc}") from exc
+            click.echo(f"{new} implementação(ões) importada(s); {existing} já existia(m).")

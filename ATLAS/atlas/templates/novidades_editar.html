@@ -1,0 +1,311 @@
+{% extends "base.html" %}
+{% block title %}Novidades — {{ 'revisar rascunho' if edition.is_draft else 'edição' }}{% endblock %}
+{% block page_title %}{{ 'Revisar rascunho' if edition.is_draft else 'Edição ' ~ edition.status_label|lower }}{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Público {{ audience_label }} · período {{ edition.period_start.strftime('%d/%m') }} a
+    {{ edition.period_end.strftime('%d/%m/%Y') }} · {{ edition.ORIGIN_LABELS.get(edition.origin, edition.origin) }}
+    {% if edition.generated_at %} em {{ edition.generated_at|brt }}{% endif %}
+    {% if edition.updated_by %} · editado por {{ edition.updated_by }} em {{ edition.updated_at|brt }}{% endif %}</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('novidades_editor.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Edições</a>
+{% if edition.sent_payload %}<a href="{{ url_for('novidades_editor.enviado', edition_id=edition.id) }}" class="btn btn-outline-secondary btn-sm ms-1">
+    <i class="bi bi-file-earmark-text me-1"></i>O que foi enviado à IA</a>{% endif %}
+{% endblock %}
+
+{% block content %}
+{% set locked = not edition.is_draft %}
+{% if edition.warning and edition.is_draft %}
+<div class="alert alert-warning"><i class="bi bi-exclamation-triangle me-1"></i>{{ edition.warning }}</div>
+{% endif %}
+{% if confirmar_regerar %}
+<div class="alert alert-warning d-flex flex-wrap align-items-center gap-2">
+    <span><i class="bi bi-exclamation-triangle me-1"></i>Este rascunho tem edições manuais. Gerar de novo descarta essas edições e as imagens.</span>
+    <form method="post" action="{{ url_for('novidades_editor.gerar') }}" class="ms-auto">
+        <input type="hidden" name="audience" value="{{ edition.audience }}">
+        <input type="hidden" name="confirmar" value="1">
+        <button type="submit" class="btn btn-sm btn-warning">Substituir mesmo assim</button>
+    </form>
+</div>
+{% endif %}
+{% if locked %}
+<div class="alert alert-light border small"><i class="bi bi-lock me-1"></i>Edição {{ edition.status_label|lower }}: o conteúdo não pode mais ser alterado.
+    {% if edition.is_published %}Publicado em {{ edition.published_at|brt }} por {{ edition.published_by }}.{% endif %}</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('novidades_editor.salvar', edition_id=edition.id) }}" id="edition-form">
+<input type="hidden" name="order" id="item-order">
+<input type="hidden" name="then" id="then-field">
+<input type="hidden" name="new_item" id="new-item-field">
+<fieldset {{ 'disabled' if locked }}>
+<div class="card card-primary card-outline">
+    <div class="card-header"><h3 class="card-title fw-semibold">Abertura da edição</h3></div>
+    <div class="card-body">
+        <div class="mb-3">
+            <label for="title" class="form-label">Título</label>
+            <input type="text" class="form-control" id="title" name="title" value="{{ edition.title }}" maxlength="200" required>
+        </div>
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <label for="intro" class="form-label">Introdução <span class="text-secondary small">(markdown)</span></label>
+                <textarea class="form-control" id="intro" name="intro" rows="3" data-preview="prev-intro">{{ edition.intro }}</textarea>
+            </div>
+            <div class="col-lg-6">
+                <span class="form-label d-block">Pré-visualização</span>
+                <div class="border rounded p-2 bg-body-tertiary small" id="prev-intro">{{ render_markdown(edition.intro) }}</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="items">
+{% for item in edition.items %}
+{% set p = 'item_' ~ item.id ~ '_' %}
+<div class="card mb-3 pn-item {{ 'opacity-75' if not item.enabled }}" data-item="{{ item.id }}" id="item-{{ item.id }}">
+    <div class="card-header d-flex align-items-center gap-2">
+        <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="{{ p }}enabled" name="{{ p }}enabled" value="1"
+                   {{ 'checked' if item.enabled }} data-toggle-item>
+            <label class="form-check-label small" for="{{ p }}enabled">Incluir</label>
+        </div>
+        <span class="fw-semibold text-truncate">{{ item.title }}</span>
+        {% if not locked %}
+        <div class="ms-auto btn-group btn-group-sm">
+            <button type="button" class="btn btn-outline-secondary" data-move="-1" title="Subir"><i class="bi bi-arrow-up"></i></button>
+            <button type="button" class="btn btn-outline-secondary" data-move="1" title="Descer"><i class="bi bi-arrow-down"></i></button>
+            <button type="button" class="btn btn-outline-danger" data-delete-item title="Excluir item"><i class="bi bi-trash"></i></button>
+        </div>
+        <input type="hidden" name="{{ p }}delete" value="0" data-delete-field>
+        {% endif %}
+    </div>
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-7">
+                <label class="form-label" for="{{ p }}title">Título do item</label>
+                <input type="text" class="form-control" id="{{ p }}title" name="{{ p }}title" value="{{ item.title }}" maxlength="200">
+            </div>
+            <div class="col-md-5">
+                <label class="form-label" for="{{ p }}screen">Tela relacionada</label>
+                <input type="text" class="form-control" id="{{ p }}screen" name="{{ p }}screen" value="{{ item.screen or '' }}" maxlength="120">
+            </div>
+            <div class="col-lg-6">
+                <label class="form-label" for="{{ p }}body">Texto <span class="text-secondary small">(markdown: **negrito**, *itálico*, listas com "-")</span></label>
+                <textarea class="form-control" id="{{ p }}body" name="{{ p }}body" rows="6" data-preview="prev-{{ item.id }}">{{ item.body }}</textarea>
+                {% if item.image_hint %}<div class="form-text"><i class="bi bi-image me-1"></i>{{ item.image_hint }}</div>{% endif %}
+            </div>
+            <div class="col-lg-6">
+                <span class="form-label d-block">Pré-visualização</span>
+                <div class="border rounded p-2 bg-body-tertiary small" id="prev-{{ item.id }}">{{ render_markdown(item.body) }}</div>
+            </div>
+        </div>
+        <div class="mt-3">
+            <span class="form-label d-block">Imagens</span>
+            <div class="d-flex flex-wrap gap-2 align-items-start" data-images>
+                {% for image in item.images %}
+                <div class="position-relative" data-image="{{ image.id }}">
+                    <img src="{{ url_for('novidades.imagem', image_id=image.id) }}" alt="" class="rounded border" style="max-height:120px;">
+                    {% if not locked %}<button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1 py-0 px-1"
+                            data-remove-image="{{ url_for('novidades_editor.excluir_imagem', image_id=image.id) }}" title="Remover imagem"><i class="bi bi-x"></i></button>{% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            {% if not locked %}
+            <div class="border border-2 border-dashed rounded p-3 mt-2 text-center small text-secondary pn-drop" tabindex="0"
+                 data-upload="{{ url_for('novidades_editor.enviar_imagem', item_id=item.id) }}">
+                <i class="bi bi-clipboard-plus me-1"></i>Clique aqui e cole (Ctrl+V) uma captura de tela, arraste uma imagem ou
+                <label class="link-primary text-decoration-underline" style="cursor:pointer;">escolha um arquivo
+                    <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="d-none" data-file></label>.
+                <div class="text-danger mt-1 d-none" data-upload-error></div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endfor %}
+</div>
+</fieldset>
+
+{% if not locked %}
+<div class="d-flex flex-wrap gap-2 mb-4">
+    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar rascunho</button>
+    <button type="button" class="btn btn-outline-secondary" id="add-item"><i class="bi bi-plus-lg me-1"></i>Adicionar item</button>
+    <button type="button" class="btn btn-success ms-auto" data-bs-toggle="modal" data-bs-target="#publicar-modal">
+        <i class="bi bi-megaphone me-1"></i>Publicar</button>
+</div>
+{% endif %}
+</form>
+
+{% if not locked %}
+<form method="post" action="{{ url_for('novidades_editor.excluir', edition_id=edition.id) }}" class="mb-4"
+      onsubmit="return confirm('Excluir este rascunho? As imagens dele também são apagadas.');">
+    <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash me-1"></i>Excluir rascunho</button>
+</form>
+
+<div class="modal fade" id="publicar-modal" tabindex="-1" aria-labelledby="publicar-titulo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="publicar-titulo">Publicar as Novidades?</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2">A edição vai para a tela Novidades e não poderá mais ser alterada. As alterações desta tela são salvas antes.</p>
+                <ul class="mb-3">
+                    <li>Público: <strong>{{ audience_label }}</strong></li>
+                    <li>Itens incluídos: <strong id="pub-items">{{ edition.enabled_items|length }}</strong></li>
+                    <li>Aviso no Teams para <strong>{{ recipient_count }}</strong> usuário(s) com e-mail
+                        {% if atlas_test_mode %}<span class="badge text-bg-warning ms-1">bloqueado no modo de teste</span>
+                        {% elif not webhook_configured %}<span class="badge text-bg-danger ms-1">webhook não configurado</span>{% endif %}</li>
+                </ul>
+                {% if without_email %}
+                <div class="alert alert-warning small mb-0">
+                    <div class="fw-semibold mb-1">{{ without_email|length }} usuário(s) ativo(s) do público sem e-mail no cadastro não receberão o aviso no Teams
+                        (a edição continua visível para eles no ATLAS):</div>
+                    <ul class="mb-0 ps-3">
+                        {% for u in without_email %}<li>{{ u.full_name or u.username }} ({{ u.username }}){% if u.obra_filiais %} — {{ u.obra_filiais|join(', ') }}{% endif %}</li>{% endfor %}
+                    </ul>
+                </div>
+                {% else %}
+                <div class="small text-secondary">Todos os usuários ativos do público têm e-mail.</div>
+                {% endif %}
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-success" id="confirmar-publicar"><i class="bi bi-megaphone me-1"></i>Publicar agora</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="d-flex flex-wrap gap-2 mb-4">
+    {% if edition.is_published %}
+    <form method="post" action="{{ url_for('novidades_editor.reenviar', edition_id=edition.id) }}">
+        <button class="btn btn-outline-secondary" type="submit"><i class="bi bi-send me-1"></i>Reenviar aviso no Teams</button>
+    </form>
+    {% endif %}
+    <a href="{{ url_for('novidades_editor.leituras', edition_id=edition.id) }}" class="btn btn-outline-primary"><i class="bi bi-eye me-1"></i>Quem abriu e quem leu</a>
+    {% if edition.is_published and can_unpublish %}
+    <form method="post" action="{{ url_for('novidades_editor.despublicar', edition_id=edition.id) }}" class="ms-auto d-flex gap-2"
+          onsubmit="return confirm('Despublicar esta edição? Ela sai da tela Novidades (fica no registro).');">
+        <input type="text" name="motivo" class="form-control form-control-sm" placeholder="Motivo (fica no registro)" maxlength="500">
+        <button class="btn btn-outline-danger btn-sm text-nowrap" type="submit">Despublicar</button>
+    </form>
+    {% endif %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if edition.is_draft %}
+<script>
+(function () {
+    var form = document.getElementById("edition-form");
+    var items = document.getElementById("items");
+    function updateOrder() {
+        document.getElementById("item-order").value = Array.prototype.map.call(
+            items.querySelectorAll(".pn-item"), function (el) { return el.dataset.item; }).join(",");
+    }
+    updateOrder();
+    form.addEventListener("submit", updateOrder);
+
+    // Pré-visualização com o mesmo renderizador da tela Novidades.
+    var timers = {};
+    document.querySelectorAll("[data-preview]").forEach(function (area) {
+        area.addEventListener("input", function () {
+            clearTimeout(timers[area.id]);
+            timers[area.id] = setTimeout(function () {
+                var data = new FormData();
+                data.append("text", area.value);
+                fetch("{{ url_for('novidades_editor.previa') }}", { method: "POST", body: data, credentials: "same-origin" })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        var box = document.getElementById(area.dataset.preview);
+                        box.innerHTML = res.html;
+                        if (res.emojis) box.insertAdjacentHTML("afterbegin",
+                            '<div class="text-warning small mb-1">Emojis não são publicados: serão removidos ao salvar.</div>');
+                    }).catch(function () {});
+            }, 400);
+        });
+    });
+
+    // Reordenar, ligar/desligar e excluir itens.
+    items.addEventListener("click", function (event) {
+        var move = event.target.closest("[data-move]");
+        var del = event.target.closest("[data-delete-item]");
+        var card = event.target.closest(".pn-item");
+        if (move) {
+            var sibling = move.dataset.move === "-1" ? card.previousElementSibling : card.nextElementSibling;
+            if (sibling) {
+                if (move.dataset.move === "-1") items.insertBefore(card, sibling); else items.insertBefore(sibling, card);
+                updateOrder();
+            }
+        } else if (del && confirm("Excluir este item do rascunho?")) {
+            card.querySelector("[data-delete-field]").value = "1";
+            card.classList.add("d-none");
+        }
+    });
+    items.addEventListener("change", function (event) {
+        if (event.target.matches("[data-toggle-item]")) {
+            event.target.closest(".pn-item").classList.toggle("opacity-75", !event.target.checked);
+            document.getElementById("pub-items").textContent = items.querySelectorAll("[data-toggle-item]:checked").length;
+        }
+    });
+    document.getElementById("add-item").addEventListener("click", function () {
+        document.getElementById("new-item-field").value = "1";
+        updateOrder();
+        form.submit();
+    });
+    document.getElementById("confirmar-publicar").addEventListener("click", function () {
+        document.getElementById("then-field").value = "publicar";
+        updateOrder();
+        form.submit();
+    });
+
+    // Imagens: colar (Ctrl+V), arrastar ou escolher arquivo.
+    function upload(zone, file) {
+        var error = zone.querySelector("[data-upload-error]");
+        error.classList.add("d-none");
+        var data = new FormData();
+        data.append("image", file, file.name || "colada.png");
+        fetch(zone.dataset.upload, { method: "POST", body: data, credentials: "same-origin" })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (!res.ok) { error.textContent = res.error; error.classList.remove("d-none"); return; }
+                var wrap = document.createElement("div");
+                wrap.className = "position-relative";
+                wrap.dataset.image = res.id;
+                wrap.innerHTML = '<img alt="" class="rounded border" style="max-height:120px;">';
+                wrap.querySelector("img").src = res.url;
+                zone.parentElement.querySelector("[data-images]").appendChild(wrap);
+            })
+            .catch(function () { error.textContent = "Não foi possível enviar a imagem."; error.classList.remove("d-none"); });
+    }
+    document.querySelectorAll("[data-upload]").forEach(function (zone) {
+        zone.addEventListener("paste", function (event) {
+            Array.prototype.forEach.call((event.clipboardData || {}).items || [], function (it) {
+                if (it.type.indexOf("image/") === 0) { event.preventDefault(); upload(zone, it.getAsFile()); }
+            });
+        });
+        zone.addEventListener("dragover", function (event) { event.preventDefault(); zone.classList.add("bg-body-tertiary"); });
+        zone.addEventListener("dragleave", function () { zone.classList.remove("bg-body-tertiary"); });
+        zone.addEventListener("drop", function (event) {
+            event.preventDefault();
+            zone.classList.remove("bg-body-tertiary");
+            Array.prototype.forEach.call(event.dataTransfer.files, function (f) { upload(zone, f); });
+        });
+        zone.querySelector("[data-file]").addEventListener("change", function (event) {
+            Array.prototype.forEach.call(event.target.files, function (f) { upload(zone, f); });
+            event.target.value = "";
+        });
+    });
+    document.addEventListener("click", function (event) {
+        var btn = event.target.closest("[data-remove-image]");
+        if (!btn || !confirm("Remover esta imagem?")) return;
+        fetch(btn.dataset.removeImage, { method: "POST", credentials: "same-origin" })
+            .then(function (r) { return r.json(); })
+            .then(function (res) { if (res.ok) btn.closest("[data-image]").remove(); });
+    });
+})();
+</script>
+{% endif %}
+{% endblock %}

@@ -46,6 +46,16 @@ try {
         $global:LASTEXITCODE = 0
         Log "OK termos -> $termosDest"
     }
+
+    # Imagens das Novidades (instance\patch_notes): mesma cópia incremental dos termos.
+    $novidades = Join-Path $root "instance\patch_notes"
+    if (Test-Path $novidades) {
+        $novidadesDest = Join-Path $Destino "patch_notes"
+        robocopy $novidades $novidadesDest /E /XO /R:2 /W:5 /NP /NFL /NDL /NJH /NJS | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy das imagens das Novidades saiu com código $LASTEXITCODE" }
+        $global:LASTEXITCODE = 0
+        Log "OK novidades -> $novidadesDest"
+    }
 } catch {
     Log "ERRO $_"
     exit 1

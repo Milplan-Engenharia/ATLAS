@@ -132,6 +132,7 @@ def index():
         **notificacoes_context(),
         **m365_settings_context(),
         **login_settings_context(),
+        **patch_notes_settings_context(),
         **_ei_context(),
     )
 
@@ -1096,3 +1097,4 @@ from atlas.blueprints.settings_m365 import settings_context as m365_settings_con
 
 # Configurações > Login Microsoft (aplicativo do login e a chave "só conta Microsoft").
 from atlas.blueprints.settings_login import settings_context as login_settings_context  # noqa: E402
+from atlas.blueprints.settings_patch_notes import settings_context as patch_notes_settings_context  # noqa: E402

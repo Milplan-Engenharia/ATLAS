@@ -1,0 +1,176 @@
+{# Aba Configurações > Patch notes (rotas em atlas/blueprints/settings_patch_notes.py; regras em atlas/patch_notes.py). #}
+{% from "_agenda.html" import schedule_fields %}
+<p class="small text-secondary" id="patch-notes">
+    Novidades semanais do ATLAS para os usuários de obra. A IA escreve o rascunho a partir das implementações implantadas;
+    Editores e Administradores revisam e publicam em <a href="{{ url_for('novidades_editor.index') }}">Novidades &gt; Rascunhos e publicação</a>.
+    Para a IA vão só textos para o usuário (linhas "Obra:" dos commits e tópicos já limpos) e nomes de tela, sem endereços,
+    servidores, APIs, arquivos nem código.
+</p>
+<form method="post" action="{{ url_for('settings.save_patch_notes') }}">
+<div class="card card-primary card-outline">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-stars me-1"></i>Inteligência artificial</h3>
+        <div class="card-tools">
+            {% if pn_has_key %}<span class="badge text-bg-success">Chave configurada</span>
+            {% else %}<span class="badge text-bg-secondary">Sem chave: rascunho pelo modelo fixo</span>{% endif %}
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-4">
+                <label for="pn_provider" class="form-label">Provedor</label>
+                <select class="form-select" id="pn_provider" name="provider">
+                    {% for value, label in pn_providers.items() %}
+                        <option value="{{ value }}" {{ 'selected' if pn_cfg.provider == value }}
+                                {{ 'disabled' if value not in pn_cfg.PROVIDER_LABELS }}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label for="pn_model" class="form-label">Modelo</label>
+                <input type="text" class="form-control" id="pn_model" name="model" value="{{ pn_cfg.model }}" list="pn_models" maxlength="120">
+                <datalist id="pn_models">{% for m in pn_model_suggestions %}<option value="{{ m }}">{% endfor %}</datalist>
+                <div class="form-text">Sugestão do plano gratuito: <code>{{ pn_model_suggestions[0] }}</code>. Confira o nome atual na
+                    lista de modelos do Google AI Studio.</div>
+            </div>
+            <div class="col-md-4">
+                <label for="pn_key" class="form-label">Chave de API</label>
+                <input type="password" class="form-control" id="pn_key" name="api_key" autocomplete="new-password"
+                       placeholder="{{ keep_placeholder if pn_has_key else '' }}">
+                {% if pn_has_key %}<div class="form-check mt-1">
+                    <input class="form-check-input" type="checkbox" id="pn_clear_key" name="clear_api_key" value="1">
+                    <label class="form-check-label small" for="pn_clear_key">Apagar a chave salva</label></div>{% endif %}
+            </div>
+        </div>
+        {% if pn_cfg.last_test_at %}
+            <div class="small mt-2 {{ 'text-success' if pn_cfg.last_test_ok else 'text-danger' }}">
+                Último teste em {{ pn_cfg.last_test_at|brt }}: {{ pn_cfg.last_test_message }}</div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-people me-1"></i>Público e telas consideradas</h3></div>
+    <div class="card-body">
+        <div class="d-flex flex-wrap gap-4 mb-3">
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" role="switch" id="pn_aud_obra" name="audience_obra" value="1" {{ 'checked' if pn_cfg.audience_obra }}>
+                <label class="form-check-label" for="pn_aud_obra">Obra</label>
+            </div>
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" role="switch" id="pn_aud_sede" disabled>
+                <label class="form-check-label text-secondary" for="pn_aud_sede">Sede (em breve)</label>
+            </div>
+        </div>
+        <span class="form-label d-block">Telas do perfil Obra que entram nas Novidades</span>
+        <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-1 mb-3">
+            {% for s in pn_screens %}
+            <div class="col"><div class="form-check">
+                <input class="form-check-input" type="checkbox" id="pn_screen_{{ s.key }}" name="screens" value="{{ s.key }}"
+                       {{ 'checked' if s.key not in pn_excluded }}>
+                <label class="form-check-label" for="pn_screen_{{ s.key }}">{{ s.label }}
+                    <span class="text-secondary small">({{ s.key }})</span></label>
+            </div></div>
+            {% endfor %}
+        </div>
+        <label for="pn_prefixes" class="form-label">Arquivos de cada tela <span class="text-secondary small">(uma linha por prefixo: <code>prefixo = tela</code>)</span></label>
+        <textarea class="form-control font-monospace small" id="pn_prefixes" name="file_prefixes" rows="6">{{ pn_prefixes_text }}</textarea>
+        <div class="form-text">Commit que altera um desses arquivos conta como mudança na tela. Fica só no ATLAS: os caminhos nunca vão para a IA.</div>
+    </div>
+</div>
+
+<div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-funnel me-1"></i>Palavras-chave e estilo</h3></div>
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label for="pn_include" class="form-label">Incluir sempre <span class="text-secondary small">(uma por linha)</span></label>
+                <textarea class="form-control" id="pn_include" name="include_keywords" rows="4">{{ pn_cfg.include_keywords }}</textarea>
+                <div class="form-text">Commit com uma destas palavras entra mesmo sem tela marcada.</div>
+            </div>
+            <div class="col-md-6">
+                <label for="pn_ignore" class="form-label">Ignorar <span class="text-secondary small">(uma por linha)</span></label>
+                <textarea class="form-control" id="pn_ignore" name="ignore_keywords" rows="4">{{ pn_cfg.ignore_keywords }}</textarea>
+                <div class="form-text">Vale para o assunto do commit. Commits com linhas "Obra:" entram sempre.</div>
+            </div>
+            <div class="col-12">
+                <label for="pn_style" class="form-label">Instruções de estilo e tom</label>
+                <textarea class="form-control" id="pn_style" name="style_instructions" rows="3">{{ pn_cfg.style_instructions or pn_default_style }}</textarea>
+                <div class="form-text">Regras fixas, que não dependem deste texto: português, nenhum emoji, nada inventado, sem nomes técnicos.</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card card-outline {{ 'card-success' if pn_cfg.schedule_enabled else 'card-secondary' }}">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-calendar-week me-1"></i>Rascunho automático</h3>
+        <div class="card-tools">
+            {% if pn_cfg.schedule_enabled %}<span class="badge text-bg-success">{{ pn_schedule_summary }}</span>
+            {% else %}<span class="badge text-bg-secondary">Desligado</span>{% endif %}
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" role="switch" id="pn_schedule" name="schedule_enabled" value="1" {{ 'checked' if pn_cfg.schedule_enabled }}>
+            <label class="form-check-label" for="pn_schedule">Gerar o rascunho automaticamente (tarefa "ATLAS - E-mails")</label>
+        </div>
+        {{ schedule_fields(pn_cfg, 'pn_') }}
+        <div class="row g-3 mt-0">
+            <div class="col-sm-6 col-lg-3">
+                <label for="pn_period" class="form-label">Período (dias)</label>
+                <input type="number" class="form-control" id="pn_period" name="period_days" min="1" max="90" value="{{ pn_cfg.period_days }}">
+            </div>
+            <div class="col-lg-6">
+                <label for="pn_notify" class="form-label">Conta que avisa os Editores por e-mail</label>
+                <select class="form-select" id="pn_notify" name="notify_account_id">
+                    <option value="">— só aviso no sistema —</option>
+                    {% for a in email_accounts if a.active or a.id == pn_cfg.notify_account_id %}
+                        <option value="{{ a.id }}" {{ 'selected' if a.id == pn_cfg.notify_account_id }}>{{ a.display }}{{ ' (desativada)' if not a.active }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="form-text mt-2">
+            {% if pn_next_run %}Próximo rascunho: {{ pn_next_run.strftime('%d/%m/%Y %H:%M') }}.{% endif %}
+            {% if pn_cfg.last_auto_message %} Última execução: {{ pn_cfg.last_auto_message }}{% endif %}
+            {% if atlas_test_mode %} No modo de teste a agenda não roda; use o botão "Gerar rascunho".{% endif %}
+        </div>
+    </div>
+</div>
+
+<div class="card card-outline card-secondary">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-microsoft-teams me-1"></i>Aviso no Teams (Power Automate)</h3>
+        <div class="card-tools">
+            {% if pn_has_webhook %}<span class="badge text-bg-success">Webhook configurado</span>
+            {% else %}<span class="badge text-bg-secondary">Não configurado</span>{% endif %}
+        </div>
+    </div>
+    <div class="card-body">
+        <label for="pn_webhook" class="form-label">URL do gatilho HTTP do fluxo</label>
+        <input type="password" class="form-control" id="pn_webhook" name="webhook_url" autocomplete="off"
+               placeholder="{{ keep_placeholder if pn_has_webhook else 'https://...' }}">
+        {% if pn_has_webhook %}<div class="form-check mt-1">
+            <input class="form-check-input" type="checkbox" id="pn_clear_webhook" name="clear_webhook" value="1">
+            <label class="form-check-label small" for="pn_clear_webhook">Apagar o webhook salvo</label></div>{% endif %}
+        <div class="form-text">Ao publicar, o ATLAS envia título, período, resumo, link da edição e os e-mails dos destinatários
+            (formato no DEPLOY.md, "Novidades"). A URL fica cifrada.</div>
+        {% if pn_cfg.last_webhook_test_at %}
+            <div class="small mt-2 {{ 'text-success' if pn_cfg.last_webhook_test_ok else 'text-danger' }}">
+                Último teste em {{ pn_cfg.last_webhook_test_at|brt }}: {{ pn_cfg.last_webhook_test_message }}</div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="d-flex flex-wrap gap-2 mb-2">
+    <button type="submit" class="btn btn-primary">Salvar</button>
+    <button type="submit" class="btn btn-outline-secondary" formaction="{{ url_for('settings.test_patch_notes_ai') }}"
+            {{ 'disabled' if not pn_has_key }}><i class="bi bi-plug me-1"></i>Testar conexão</button>
+    <button type="submit" class="btn btn-outline-secondary" formaction="{{ url_for('settings.test_patch_notes_webhook') }}"
+            {{ 'disabled' if not pn_has_webhook or atlas_test_mode }}
+            title="{{ 'Bloqueado no modo de teste' if atlas_test_mode else 'Envia um aviso de teste só para você' }}">
+        <i class="bi bi-send me-1"></i>Enviar teste</button>
+</div>
+<div class="form-text">Os botões de teste usam o que já está salvo. {% if pn_cfg.updated_at %}Alterado por {{ pn_cfg.updated_by }} em {{ pn_cfg.updated_at|brt }}.{% endif %}</div>
+</form>

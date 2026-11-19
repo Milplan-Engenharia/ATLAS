@@ -361,6 +361,61 @@ New-NetFirewallRule -DisplayName "ATLAS (8080)" -Direction Inbound -Protocol TCP
 Pedir ao responsável pelo DNS um registro `atlas.milplan.local` (A ou CNAME) para o servidor.
 A partir daí, qualquer pessoa autorizada acessa **http://atlas.milplan.local:8080**.
 
+### Saída para as Novidades (patch notes)
+
+O servidor precisa de saída HTTPS (443) para:
+
+- `generativelanguage.googleapis.com`: IA que escreve o rascunho (Google Gemini). Sem ela, o rascunho
+  sai pelo modelo fixo, montado a partir das linhas `Obra:` dos commits.
+- o host do webhook do Power Automate (o da URL do gatilho HTTP do fluxo, ex. `*.logic.azure.com` ou
+  `*.environment.api.powerplatform.com`): aviso no Teams ao publicar.
+
+### Novidades: chave da IA e aviso no Teams
+
+1. **Chave de API**: criar uma chave do Gemini no Google AI Studio (aistudio.google.com, "Get API key"),
+   no plano gratuito. Em **Configurações > Patch notes**: provedor Google Gemini, modelo
+   (sugestão `gemini-2.5-flash`; conferir o nome atual na lista de modelos do AI Studio), colar a chave
+   (fica cifrada) e **Salvar** → **Testar conexão**.
+2. Marcar o público **Obra**, revisar as telas, as palavras-chave e o estilo, e ligar o **rascunho
+   automático** (dia, horário, período em dias; a tarefa "ATLAS - E-mails" confere a agenda, não precisa
+   de tarefa nova). Escolher a conta de e-mail que avisa os Editores.
+3. Dar a permissão **Editor** (Usuários) a quem revisa e publica. Administradores já têm.
+4. **Power Automate**: fluxo com o gatilho *Quando uma solicitação HTTP for recebida* (esquema abaixo);
+   para cada item de `destinatarios`, postar um cartão no chat da pessoa no Teams (Flow bot) com
+   `titulo`, `resumo` e um botão para `url`. Colar a URL do gatilho em **Webhook do Power Automate**
+   (fica cifrada), Salvar e **Enviar teste**: o teste vai só para o e-mail do administrador logado.
+   No modo de teste o envio fica bloqueado.
+
+JSON enviado pelo ATLAS ao publicar (e no "Reenviar aviso"):
+
+```json
+{
+  "titulo": "Devoluções mais simples",
+  "periodo_inicio": "2026-11-13",
+  "periodo_fim": "2026-11-19",
+  "resumo": "Semana de ajustes que poupam cliques na obra.",
+  "url": "https://atlas.milplan.local/novidades/12",
+  "destinatarios": ["fulano@milplan.com.br", "ciclano@milplan.com.br"]
+}
+```
+
+`destinatarios` = usuários ativos do público com e-mail; `url` usa `ATLAS_BASE_URL` (passo 7). Falha no
+envio não desfaz a publicação: a tela mostra o erro e o botão "Reenviar aviso".
+
+Esquema para o gatilho HTTP:
+
+```json
+{"type": "object", "properties": {
+  "titulo": {"type": "string"}, "periodo_inicio": {"type": "string"}, "periodo_fim": {"type": "string"},
+  "resumo": {"type": "string"}, "url": {"type": "string"},
+  "destinatarios": {"type": "array", "items": {"type": "string"}}}}
+```
+
+**Implementações**: cada pacote traz `CHANGELOG_PACOTE.json` com os commits desde o pacote anterior
+(`build_package.ps1`, base = commit do zip mais recente em `-OutDir`/`dist\`, ou `-Desde <commit>`). O
+ATLAS importa o arquivo sozinho ao subir. Para reimportar à mão:
+`venv\Scripts\python.exe -m flask --app run.py patchnotes-importar C:\ATLAS\CHANGELOG_PACOTE.json`.
+
 ## 13. HTTPS com IIS na frente (obrigatório para publicar na internet)
 
 Sem HTTPS, a senha do login e o cookie de sessão trafegam em texto claro. O certificado fica no
@@ -494,7 +549,9 @@ cd C:\ATLAS
 
 ## 16. Backup
 
-Arquivos que precisam de backup: `instance\sami.db`, `instance\secret.key` e `.env`.
+Arquivos que precisam de backup: `instance\sami.db`, `instance\secret.key` e `.env` (o
+`scripts\backup.ps1` copia também `instance\termos_desbloqueio` e as imagens das Novidades em
+`instance\patch_notes`).
 O banco pode ser copiado com o ATLAS rodando usando o backup nativo do SQLite. O pacote já traz
 `scripts\backup.ps1` (parâmetros `-Destino` e `-Manter`, log em `logs\backup.log`); a versão
 mínima equivalente é:

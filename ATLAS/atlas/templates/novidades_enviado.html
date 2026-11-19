@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Novidades — conteúdo enviado à IA{% endblock %}
+{% block page_title %}Conteúdo enviado à IA{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Exatamente o que saiu do ATLAS para gerar "{{ edition.title }}" (a chave de API vai só no
+    cabeçalho da requisição e não aparece aqui). Passou pelo filtro de envio: só textos para o usuário e nomes de tela.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('novidades_editor.editar', edition_id=edition.id) }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
+{% endblock %}
+{% block content %}
+<div class="card"><div class="card-body">
+    <pre class="small mb-0" style="white-space:pre-wrap;">{{ edition.sent_payload or 'Nada foi enviado à IA (rascunho pelo modelo fixo).' }}</pre>
+</div></div>
+{% endblock %}

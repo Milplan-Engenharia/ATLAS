@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_ui.html" import empty_state %}
+{% block title %}Novidades{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">O que mudou no ATLAS, em poucas palavras. A edição mais recente vem primeiro.</p>
+{% endblock %}
+{% block page_actions %}
+{% if single %}<a href="{{ url_for('novidades.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Todas as edições</a>{% endif %}
+{% if is_editor %}<a href="{{ url_for('novidades_editor.index') }}" class="btn btn-outline-primary btn-sm ms-1"><i class="bi bi-pencil-square me-1"></i>Rascunhos e publicação</a>{% endif %}
+{% endblock %}
+
+{% block content %}
+{% if editions %}
+<div class="row justify-content-center">
+<div class="col-xl-9 col-xxl-8">
+{% for edition in editions %}
+<article class="card card-primary card-outline mb-4 novidades-edicao" data-edition="{{ edition.id }}"
+         data-read-url="{{ url_for('novidades.lida', edition_id=edition.id) }}">
+    <div class="card-header">
+        <h2 class="card-title fs-5 fw-semibold mb-0"><i class="bi bi-megaphone me-2 text-primary"></i>{{ edition.title }}</h2>
+        <div class="card-tools small text-secondary">
+            {{ edition.period_start.strftime('%d/%m') }} a {{ edition.period_end.strftime('%d/%m/%Y') }}
+            {% if is_editor %}<span class="badge text-bg-light border ms-1">{{ 'Obra' if edition.audience == 'obra' else 'Sede' }}</span>{% endif %}
+        </div>
+    </div>
+    <div class="card-body">
+        {% if edition.intro %}<div class="lead fs-6 mb-3">{{ render_markdown(edition.intro) }}</div>{% endif %}
+        {% for item in edition.enabled_items %}
+        <section class="novidades-item {{ 'border-top pt-3' if not loop.first }} mb-3">
+            <h3 class="h6 fw-semibold mb-1">{{ item.title }}</h3>
+            {% if item.screen %}<div class="small text-secondary mb-2"><i class="bi bi-window me-1"></i>{{ item.screen }}</div>{% endif %}
+            <div class="novidades-texto">{{ render_markdown(item.body) }}</div>
+            {% for image in item.images %}
+                <a href="{{ url_for('novidades.imagem', image_id=image.id) }}" target="_blank" rel="noopener">
+                    <img src="{{ url_for('novidades.imagem', image_id=image.id) }}" alt="Imagem: {{ item.title }}"
+                         class="img-fluid rounded border mt-2 d-block" style="max-height:420px;" loading="lazy"></a>
+            {% endfor %}
+        </section>
+        {% endfor %}
+    </div>
+    <div class="card-footer small text-secondary">Publicado em {{ edition.published_at|brt }}</div>
+</article>
+{% endfor %}
+</div>
+</div>
+{% else %}
+    {{ empty_state('bi-megaphone', 'Nenhuma novidade publicada por aqui ainda. Assim que sair a primeira edição, ela aparece nesta tela.') }}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+// "Lida": a edição ficou ao menos metade visível por 4 segundos (quem leu x quem só abriu).
+(function () {
+    if (!("IntersectionObserver" in window)) return;
+    var timers = {};
+    var observer = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+            var el = entry.target, id = el.dataset.edition;
+            if (entry.isIntersecting) {
+                if (!timers[id]) timers[id] = setTimeout(function () {
+                    fetch(el.dataset.readUrl, { method: "POST", credentials: "same-origin" }).catch(function () {});
+                    observer.unobserve(el);
+                }, 4000);
+            } else if (timers[id]) {
+                clearTimeout(timers[id]);
+                timers[id] = null;
+            }
+        });
+    }, { threshold: 0.5 });
+    document.querySelectorAll(".novidades-edicao").forEach(function (el) { observer.observe(el); });
+})();
+</script>
+{% endblock %}

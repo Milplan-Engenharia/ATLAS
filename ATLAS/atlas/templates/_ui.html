@@ -133,5 +133,9 @@
             <a class="nav-link {{ 'active' if active == 'licencas' }}" href="{{ url_for('registro.licencas') }}">
                 <i class="bi bi-key me-1"></i>Licenças</a>
         </li>
+        <li class="nav-item">
+            <a class="nav-link {{ 'active' if active == 'novidades' }}" href="{{ url_for('registro.novidades') }}">
+                <i class="bi bi-megaphone me-1"></i>Novidades</a>
+        </li>
     </ul>
 {% endmacro %}

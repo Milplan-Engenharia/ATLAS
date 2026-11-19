@@ -332,6 +332,22 @@ cópia em `v1.0\instance\prototipo\`, bloqueios desativados, templates em
   passa a apontar para `v1.2\`. A v1.0 continua rodável (`run.py`/`serve.py`), mas com o banco
   congelado — nunca usar as duas para bloqueios reais ao mesmo tempo.
 
+### 4.14 Novidades — patch notes semanais (2026-11-19)
+Pedido (`PROMPT_PATCH_NOTES.md`): edições curtas sobre o que mudou no ATLAS, voltadas ao perfil
+**Obra** (Sede preparado, desligado). Detalhes técnicos em `ATLAS/README.md`, "Novidades".
+- O servidor não tem git: o `build_package.ps1` grava no zip um `CHANGELOG_PACOTE.json` com os
+  commits desde o pacote anterior, e o ATLAS o importa ao subir (data de implantação = importação).
+  Decidido com o usuário: a base é o zip mais recente em `-OutDir` **e** em `dist\` (os pacotes vão
+  para a Área de Trabalho, não para `dist\`), com `-Desde` para forçar.
+- **Filtro de envio restritivo** (reforçado pelo usuário): para a IA vai só o estritamente necessário
+  para escrever um texto completo — linhas `Obra:`, assunto e tópicos limpos, nomes de tela. Nada de
+  endereços, IPs, servidores, contas, APIs, arquivos, código. Linha duvidosa é descartada inteira.
+- Nenhum emoji em lugar nenhum da funcionalidade (regra fixa no prompt + limpeza em todas as etapas).
+- Permissão nova **Editor** (`can_patch_notes`). Pedido extra do usuário: Editores/Administradores
+  veem **quem abriu e quem leu** cada edição (`patch_note_reads`); ninguém mais vê isso.
+- Sem dependência nova: Gemini e Power Automate por `requests`; markdown com renderizador próprio
+  que escapa o HTML. Primeiros testes automatizados do projeto em `ATLAS/tests/` (`unittest`).
+
 ---
 
 ## 5. Modelo de dados (SQLite, `instance/sami.db`)
@@ -477,6 +493,13 @@ nova que liste máquinas, **siga o padrão já estabelecido**:
     Brasília — `{{ dt|brt }}` nos templates, `sami/timezone.py::format_brasilia` no Python.
     Pedido do usuário em 2026-09-29 ("todos os registros no horário de Brasília"); decidido
     não converter o banco para não mexer nos dados reais já gravados em UTC.
+14. **Convenção de commit (desde 2026-11-19)**: no fim da mensagem, uma linha
+    `Obra: <texto em linguagem de usuário>` para cada mudança visível ao perfil Obra (e, quando o
+    público Sede for ligado, `Sede: ...`). Frase para quem usa o sistema — o que a pessoa pode fazer
+    agora e onde —, sem nomes técnicos, arquivos ou endereços e sem emojis. As Novidades
+    (`atlas/patch_notes.py`) usam essas linhas com prioridade; commit sem nada visível à obra não leva
+    a linha. Exemplo:
+    `Obra: Na tela Solicitar Devolução, agora você pode excluir uma solicitação enquanto ela está na primeira etapa.`
 
 ---
 

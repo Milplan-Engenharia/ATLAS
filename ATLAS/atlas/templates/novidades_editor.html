@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% from "_ui.html" import empty_state %}
+{% block title %}Novidades — rascunhos e publicação{% endblock %}
+{% block page_title %}Novidades{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Rascunhos, edições publicadas e quem leu cada uma. Visível só para Editores e Administradores.</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('novidades.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-eye me-1"></i>Ver como leitor</a>
+{% if current_user.is_admin %}<a href="{{ url_for('settings.index') }}#patch-notes" class="btn btn-outline-secondary btn-sm ms-1"><i class="bi bi-gear me-1"></i>Configurações</a>{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="card card-primary card-outline">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-stars me-1"></i>Gerar rascunho</h3>
+        <div class="card-tools small text-secondary">
+            Agenda: {{ 'ligada' if cfg.schedule_enabled else 'desligada' }}
+            {% if cfg.last_auto_message %} — última execução: {{ cfg.last_auto_message[:160] }}{% endif %}
+        </div>
+    </div>
+    <div class="card-body">
+        <p class="small text-secondary mb-3">Usa as implementações implantadas de {{ period[0].strftime('%d/%m') }} a
+            {{ period[1].strftime('%d/%m/%Y') }} ({{ cfg.period_days }} dias) que ainda não saíram numa edição publicada.
+            Regerar substitui o rascunho atual do público; se ele tiver edições manuais, o ATLAS pede confirmação.</p>
+        <form method="post" action="{{ url_for('novidades_editor.gerar') }}" class="d-flex flex-wrap gap-2 align-items-center">
+            {% for audience in cfg.audiences %}
+                <button type="submit" name="audience" value="{{ audience }}" class="btn btn-primary">
+                    <i class="bi bi-stars me-1"></i>Gerar rascunho — {{ audience_tag(audience) }}</button>
+            {% else %}
+                <span class="text-secondary small">Nenhum público ligado em Configurações &gt; Patch notes.</span>
+            {% endfor %}
+        </form>
+    </div>
+</div>
+
+{% if editions %}
+<div class="card">
+    <div class="card-header"><h3 class="card-title fw-semibold">Edições</h3></div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Edição</th>
+                    <th>Público</th>
+                    <th>Período</th>
+                    <th>Situação</th>
+                    <th>Aviso no Teams</th>
+                    <th>Leitura</th>
+                    <th class="text-end pe-3">Ações</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for e in editions %}
+                {% set r = reports.get(e.id) %}
+                <tr>
+                    <td class="ps-3">
+                        <a href="{{ url_for('novidades_editor.editar', edition_id=e.id) }}" class="fw-semibold">{{ e.title or '(sem título)' }}</a>
+                        <div class="small text-secondary">{{ e.items|length }} item(ns) · {{ e.ORIGIN_LABELS.get(e.origin, e.origin) }}
+                            {% if e.edited %}· editado{% endif %}</div>
+                    </td>
+                    <td>{{ audience_tag(e.audience) }}</td>
+                    <td class="text-nowrap small">{{ e.period_start.strftime('%d/%m') }} a {{ e.period_end.strftime('%d/%m/%Y') }}</td>
+                    <td class="small">
+                        {% if e.is_draft %}<span class="badge text-bg-warning">Rascunho</span>
+                            <div class="text-secondary">gerado {{ e.generated_at|brt }}</div>
+                        {% elif e.is_published %}<span class="badge text-bg-success">Publicado</span>
+                            <div class="text-secondary">{{ e.published_at|brt }} por {{ e.published_by }}</div>
+                        {% else %}<span class="badge text-bg-secondary">Despublicado</span>
+                            <div class="text-secondary">{{ e.unpublished_at|brt }} por {{ e.unpublished_by }}</div>{% endif %}
+                    </td>
+                    <td class="small">
+                        {% if e.notice_status == 'ok' %}<span class="text-success"><i class="bi bi-check-circle me-1"></i>Enviado</span>
+                        {% elif e.notice_status %}<span class="text-{{ 'warning' if e.notice_status == 'bloqueado' else 'danger' }}" title="{{ e.notice_message }}">
+                            <i class="bi bi-exclamation-triangle me-1"></i>{{ 'Bloqueado' if e.notice_status == 'bloqueado' else 'Falhou' }}</span>
+                        {% else %}—{% endif %}
+                        {% if e.notice_message %}<div class="text-secondary">{{ e.notice_message[:120] }}</div>{% endif %}
+                    </td>
+                    <td class="small text-nowrap">
+                        {% if r %}
+                            <a href="{{ url_for('novidades_editor.leituras', edition_id=e.id) }}" title="Quem abriu e quem leu">
+                                <i class="bi bi-eye me-1"></i>{{ r.opened }}/{{ r.audience_total }} abriram ·
+                                {{ r.read }} leram</a>
+                        {% else %}—{% endif %}
+                    </td>
+                    <td class="text-end pe-3 text-nowrap">
+                        {% if e.is_draft %}
+                            <a href="{{ url_for('novidades_editor.editar', edition_id=e.id) }}" class="btn btn-sm btn-primary">Revisar</a>
+                        {% else %}
+                            {% if e.is_published %}
+                            <form method="post" action="{{ url_for('novidades_editor.reenviar', edition_id=e.id) }}" class="d-inline">
+                                <button class="btn btn-sm btn-outline-secondary" type="submit"><i class="bi bi-send me-1"></i>Reenviar aviso</button>
+                            </form>
+                            {% endif %}
+                            <a href="{{ url_for('novidades_editor.leituras', edition_id=e.id) }}" class="btn btn-sm btn-outline-primary">Leituras</a>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+    {{ empty_state('bi-megaphone', 'Nenhuma edição ainda. Gere o primeiro rascunho acima.') }}
+{% endif %}
+{% endblock %}
