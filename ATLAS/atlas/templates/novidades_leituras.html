@@ -14,14 +14,14 @@
 {% block content %}
 {% set total = report.audience_total %}
 <div class="row g-3 mb-1">
-    <div class="col-sm-4">{{ info_box('bi-people', 'secondary', 'Usuários do público', total) }}</div>
+    <div class="col-sm-4">{{ info_box('bi-people', 'secondary', 'Usuários ativos', total) }}</div>
     <div class="col-sm-4">{{ info_box('bi-envelope-open', 'info', 'Abriram',
         report.opened ~ (' (' ~ ((100 * report.opened / total)|round|int) ~ '%)' if total else '')) }}</div>
     <div class="col-sm-4">{{ info_box('bi-check2-circle', 'success', 'Leram',
         report.read ~ (' (' ~ ((100 * report.read / total)|round|int) ~ '%)' if total else '')) }}</div>
 </div>
 <p class="small text-secondary">"Abriu" = a edição apareceu na tela Novidades da pessoa. "Leu" = a edição ficou na tela dela por
-    alguns segundos. O público é o de hoje (usuários ativos com o perfil {{ audience_tag(edition.audience) }}).</p>
+    alguns segundos. Todos os usuários ativos podem ler as Novidades; a lista é a de hoje. O conteúdo desta edição é focado no perfil {{ audience_tag(edition.audience) }}.</p>
 
 <div class="card">
     <div class="card-body p-0 table-scroll">

@@ -399,7 +399,7 @@ JSON enviado pelo ATLAS ao publicar (e no "Reenviar aviso"):
 }
 ```
 
-`destinatarios` = usuários ativos do público com e-mail; `url` usa `ATLAS_BASE_URL` (passo 7). Falha no
+`destinatarios` = todos os usuários ativos com e-mail (o conteúdo é focado na obra, mas todos leem); `url` usa `ATLAS_BASE_URL` (passo 7). Falha no
 envio não desfaz a publicação: a tela mostra o erro e o botão "Reenviar aviso".
 
 Esquema para o gatilho HTTP:

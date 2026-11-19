@@ -674,18 +674,16 @@ def remove_item_images(item: PatchNoteItem) -> None:
             pass
 
 
-def audience_users(audience: str):
-    """Usuários ativos e aprovados do público (perfil). Administrador nunca conta como obra."""
-    query = User.query.filter(User.active.is_(True), User.access_status == User.ACCESS_APPROVED,
-                              User.perfil == audience)
-    if audience == User.PERFIL_OBRA:
-        query = query.filter(User.is_admin.is_(False))
-    return query.order_by(User.first_name, User.last_name, User.username).all()
+def reader_users():
+    """Quem lê as Novidades: todos os usuários ativos e aprovados (obra, sede e administradores).
+    O público da edição (obra) só define o foco do conteúdo, não quem pode ver."""
+    return (User.query.filter(User.active.is_(True), User.access_status == User.ACCESS_APPROVED)
+            .order_by(User.first_name, User.last_name, User.username).all())
 
 
-def recipients(audience: str) -> tuple[list[str], list[User]]:
-    """(e-mails que recebem o aviso, usuários do público sem e-mail)."""
-    users = audience_users(audience)
+def recipients(audience: str | None = None) -> tuple[list[str], list[User]]:
+    """(e-mails que recebem o aviso, usuários sem e-mail). O aviso vai para todos os leitores."""
+    users = reader_users()
     return [u.email for u in users if u.email], [u for u in users if not u.email]
 
 
@@ -733,7 +731,7 @@ def send_notice(edition: PatchNoteEdition, performed_by: str) -> tuple[bool, str
     elif not webhook_url(cfg):
         ok, message, status, action = False, "webhook do Power Automate não configurado", "erro", "aviso_erro"
     elif not payload["destinatarios"]:
-        ok, message, status, action = False, "nenhum destinatário com e-mail no público", "erro", "aviso_erro"
+        ok, message, status, action = False, "nenhum usuário ativo com e-mail", "erro", "aviso_erro"
     else:
         ok, message = post_webhook(webhook_url(cfg), payload)
         status, action = ("ok", "aviso_ok") if ok else ("erro", "aviso_erro")
@@ -753,7 +751,7 @@ def publish(edition: PatchNoteEdition, performed_by: str) -> tuple[int, bool, st
         log_action("emojis_removidos", performed_by, f"{removed} campo(s) na publicação", edition.id, commit=False)
     edition.status = PatchNoteEdition.STATUS_PUBLISHED
     edition.published_at, edition.published_by = datetime.utcnow(), performed_by[:80]
-    log_action("publicado", performed_by, f"{len(edition.enabled_items)} item(ns), público {audience_tag(edition.audience)}",
+    log_action("publicado", performed_by, f"{len(edition.enabled_items)} item(ns), foco {audience_tag(edition.audience)}",
                edition.id, commit=False)
     db.session.commit()
     ok, message = send_notice(edition, performed_by)
@@ -763,25 +761,14 @@ def publish(edition: PatchNoteEdition, performed_by: str) -> tuple[int, bool, st
 # --- leitura --------------------------------------------------------------------------------
 
 
-def visible_audiences(user) -> list[str]:
-    """Públicos cujas edições o usuário lê na tela Novidades."""
-    if user.is_admin or user.has_permission("patch_notes"):
-        return ["obra", "sede"]
-    perfil = "obra" if user.is_obra else "sede"
-    return [perfil] if perfil in get_config().audiences else []
-
-
 def published_for(user):
-    audiences = visible_audiences(user)
-    if not audiences:
-        return []
-    return (PatchNoteEdition.query.filter(PatchNoteEdition.status == PatchNoteEdition.STATUS_PUBLISHED,
-                                          PatchNoteEdition.audience.in_(audiences))
+    """Todas as edições publicadas: todo usuário logado lê as Novidades, qualquer que seja o perfil."""
+    return (PatchNoteEdition.query.filter(PatchNoteEdition.status == PatchNoteEdition.STATUS_PUBLISHED)
             .order_by(PatchNoteEdition.published_at.desc()).all())
 
 
 def shows_megaphone(user) -> bool:
-    return bool(user and user.is_authenticated and visible_audiences(user))
+    return bool(user and user.is_authenticated)
 
 
 def unread_count(user) -> int:
@@ -790,10 +777,8 @@ def unread_count(user) -> int:
 
     if not shows_megaphone(user):
         return 0
-    audiences = visible_audiences(user)
     last = get_pref(user.id, READ_PREF_KEY)
-    query = PatchNoteEdition.query.filter(PatchNoteEdition.status == PatchNoteEdition.STATUS_PUBLISHED,
-                                          PatchNoteEdition.audience.in_(audiences))
+    query = PatchNoteEdition.query.filter(PatchNoteEdition.status == PatchNoteEdition.STATUS_PUBLISHED)
     if last:
         try:
             query = query.filter(PatchNoteEdition.published_at > datetime.fromisoformat(last))
@@ -838,9 +823,9 @@ def mark_read(user, edition: PatchNoteEdition) -> None:
 
 
 def readers_report(edition: PatchNoteEdition) -> dict:
-    """Quem abriu e quem leu a edição (público + quem mais abriu). Só Editores/Administradores."""
+    """Quem abriu e quem leu a edição (todos os leitores + inativos que abriram). Só Editores/Administradores."""
     reads = {r.user_id: r for r in PatchNoteRead.query.filter_by(edition_id=edition.id).all()}
-    audience = audience_users(edition.audience)
+    audience = reader_users()
     rows = [{"user": u, "read": reads.get(u.id), "in_audience": True} for u in audience]
     audience_ids = {u.id for u in audience}
     rows += [{"user": r.user, "read": r, "in_audience": False} for uid, r in reads.items()

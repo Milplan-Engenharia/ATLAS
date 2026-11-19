@@ -334,8 +334,14 @@ class AccessTests(PatchNotesTestCase):
         client.post(f"/novidades/{edition.id}/lida")
         db.session.refresh(read)
         self.assertIsNotNone(read.read_at)
-        report = pn.readers_report(edition)
-        self.assertEqual((report["audience_total"], report["opened"], report["read"]), (2, 1, 1))
+        report = pn.readers_report(edition)  # todos os ativos: obra2, obra3 e editor2
+        self.assertEqual((report["audience_total"], report["opened"], report["read"]), (3, 1, 1))
+        sede = _user("sede2")
+        self.assertTrue(pn.shows_megaphone(sede))
+        self.assertEqual(pn.unread_count(sede), 1)  # conteúdo focado na obra, mas a sede também lê
+        sede_client = app.test_client()
+        self.login(sede_client, sede)
+        self.assertIn("Edição", sede_client.get("/novidades/").get_data(as_text=True))
         self.assertEqual(client.get(f"/novidades/editor/{edition.id}/leituras").status_code, 302)  # obra não vê
         editor_client = app.test_client()
         self.login(editor_client, editor)
@@ -363,7 +369,7 @@ class AccessTests(PatchNotesTestCase):
         self.assertEqual(edition.notice_status, "bloqueado")
         self.assertEqual(edition.notice_message, pn.TEST_MODE_TEAMS_MESSAGE)
         payload = pn.teams_payload(edition)
-        self.assertEqual(payload["destinatarios"], ["obra4@exemplo.test"])
+        self.assertEqual(sorted(payload["destinatarios"]), ["editor3@exemplo.test", "obra4@exemplo.test"])  # todos os ativos
         self.assertTrue(payload["url"].startswith("https://atlas.exemplo.test/novidades/"))
         self.assertEqual(set(payload), {"titulo", "periodo_inicio", "periodo_fim", "resumo", "url", "destinatarios"})
         # Publicado é imutável.

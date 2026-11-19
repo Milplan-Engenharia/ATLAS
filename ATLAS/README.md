@@ -978,7 +978,8 @@ marcar Obra + Administrador. Regras em `atlas/obras.py`:
 
 ## Novidades (patch notes semanais)
 
-Edições curtas sobre o que mudou no ATLAS, hoje para o perfil **Obra** (Sede preparado, desligado).
+Edições curtas sobre o que mudou no ATLAS. O **conteúdo** é focado no que mudou para o perfil **Obra**
+(Sede preparado, desligado), mas **todos** os usuários ativos (obra, sede, administradores) leem e recebem o aviso.
 Regras em `atlas/patch_notes.py`, IA em `atlas/patch_notes_ai.py`, telas em `atlas/blueprints/novidades.py`
 e configuração em `atlas/blueprints/settings_patch_notes.py`.
 
@@ -1007,7 +1008,7 @@ e configuração em `atlas/blueprints/settings_patch_notes.py`.
 - **Revisão** (Editor ou Administrador): título, introdução e itens em markdown com pré-visualização,
   ligar/desligar, reordenar, colar/arrastar imagens por item (`instance\patch_notes\`, no backup).
   Regerar com edições manuais pede confirmação.
-- **Publicar**: pop-up com o público, quantos recebem o aviso e quem do público está sem e-mail. Publicado
+- **Publicar**: pop-up com o foco, quantos recebem o aviso e quem está sem e-mail. Publicado
   é imutável; "Despublicar" só administrador, com motivo no registro.
 - **Aviso no Teams**: POST no webhook do Power Automate (formato em DEPLOY.md, "Novidades"). Falha não
   desfaz a publicação ("Reenviar aviso"); bloqueado no modo de teste.
@@ -1016,7 +1017,7 @@ e configuração em `atlas/blueprints/settings_patch_notes.py`.
   escapado (sem dependência nova).
 - **Quem abriu e quem leu** (`patch_note_reads`), visível só para Editores/Administradores: "abriu" = a
   edição apareceu na tela Novidades da pessoa; "leu" = ficou ao menos metade visível por 4 segundos.
-  Lista o público inteiro, inclusive quem não abriu.
+  Lista todos os usuários ativos, inclusive quem não abriu.
 - **Registro > Novidades** (`patch_note_log`): importação, rascunho gerado/editado, imagens, emojis
   removidos, publicação, despublicação, aviso enviado/falhou/bloqueado, configuração.
 - Testes: `venv\Scripts\python.exe -m unittest discover -s tests -v`.

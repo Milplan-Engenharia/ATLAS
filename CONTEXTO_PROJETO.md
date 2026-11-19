@@ -334,7 +334,8 @@ cópia em `v1.0\instance\prototipo\`, bloqueios desativados, templates em
 
 ### 4.14 Novidades — patch notes semanais (2026-11-19)
 Pedido (`PROMPT_PATCH_NOTES.md`): edições curtas sobre o que mudou no ATLAS, voltadas ao perfil
-**Obra** (Sede preparado, desligado). Detalhes técnicos em `ATLAS/README.md`, "Novidades".
+**Obra** (Sede preparado, desligado). Ajuste do usuário: o conteúdo é focado na obra, mas **todos**
+os usuários ativos visualizam (megafone, tela, aviso no Teams e "quem leu"). Detalhes técnicos em `ATLAS/README.md`, "Novidades".
 - O servidor não tem git: o `build_package.ps1` grava no zip um `CHANGELOG_PACOTE.json` com os
   commits desde o pacote anterior, e o ATLAS o importa ao subir (data de implantação = importação).
   Decidido com o usuário: a base é o zip mais recente em `-OutDir` **e** em `dist\` (os pacotes vão

@@ -2,7 +2,7 @@
 {% block title %}Novidades — {{ 'revisar rascunho' if edition.is_draft else 'edição' }}{% endblock %}
 {% block page_title %}{{ 'Revisar rascunho' if edition.is_draft else 'Edição ' ~ edition.status_label|lower }}{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">Público {{ audience_label }} · período {{ edition.period_start.strftime('%d/%m') }} a
+<p class="text-secondary mb-0 small">Foco: perfil {{ audience_label }} · visível para todos · período {{ edition.period_start.strftime('%d/%m') }} a
     {{ edition.period_end.strftime('%d/%m/%Y') }} · {{ edition.ORIGIN_LABELS.get(edition.origin, edition.origin) }}
     {% if edition.generated_at %} em {{ edition.generated_at|brt }}{% endif %}
     {% if edition.updated_by %} · editado por {{ edition.updated_by }} em {{ edition.updated_at|brt }}{% endif %}</p>
@@ -151,7 +151,7 @@
             <div class="modal-body">
                 <p class="mb-2">A edição vai para a tela Novidades e não poderá mais ser alterada. As alterações desta tela são salvas antes.</p>
                 <ul class="mb-3">
-                    <li>Público: <strong>{{ audience_label }}</strong></li>
+                    <li>Conteúdo focado no perfil <strong>{{ audience_label }}</strong>; todos os usuários ativos podem ler e recebem o aviso</li>
                     <li>Itens incluídos: <strong id="pub-items">{{ edition.enabled_items|length }}</strong></li>
                     <li>Aviso no Teams para <strong>{{ recipient_count }}</strong> usuário(s) com e-mail
                         {% if atlas_test_mode %}<span class="badge text-bg-warning ms-1">bloqueado no modo de teste</span>
@@ -159,14 +159,14 @@
                 </ul>
                 {% if without_email %}
                 <div class="alert alert-warning small mb-0">
-                    <div class="fw-semibold mb-1">{{ without_email|length }} usuário(s) ativo(s) do público sem e-mail no cadastro não receberão o aviso no Teams
+                    <div class="fw-semibold mb-1">{{ without_email|length }} usuário(s) ativo(s) sem e-mail no cadastro não receberão o aviso no Teams
                         (a edição continua visível para eles no ATLAS):</div>
                     <ul class="mb-0 ps-3">
                         {% for u in without_email %}<li>{{ u.full_name or u.username }} ({{ u.username }}){% if u.obra_filiais %} — {{ u.obra_filiais|join(', ') }}{% endif %}</li>{% endfor %}
                     </ul>
                 </div>
                 {% else %}
-                <div class="small text-secondary">Todos os usuários ativos do público têm e-mail.</div>
+                <div class="small text-secondary">Todos os usuários ativos têm e-mail.</div>
                 {% endif %}
             </div>
             <div class="modal-footer">
