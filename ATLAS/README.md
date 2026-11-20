@@ -990,11 +990,15 @@ e configuração em `atlas/blueprints/settings_patch_notes.py`.
 - **Convenção de commit**: linhas no fim da mensagem `Obra: <texto em linguagem de usuário>` (e
   futuramente `Sede: ...`) para tudo que muda algo visível àquele perfil. O rascunho dá prioridade a elas.
 - **Rascunho**: implementações do período (padrão 7 dias) que ainda não saíram numa edição publicada →
-  telas consideradas (de `OBRA_ENDPOINTS`, com mapa prefixo de arquivo → tela) e palavras-chave
+  telas consideradas (de `OBRA_ENDPOINTS`, com mapa prefixo de arquivo → tela; `base.html`, `_ui.html`,
+  `_listagem.html` e `static/adminlte/js/atlas*` contam como a tela virtual "Todas as telas", porque o
+  que muda neles aparece também para a obra) e palavras-chave
   (incluir sempre / ignorar) → **filtro de envio** → IA (Gemini, `generateContent` com
   `responseMimeType: application/json`, chave só no cabeçalho `x-goog-api-key`).
 - **Filtro de envio** (`sanitize_line`, `build_payload`): para a IA vão só as linhas `Obra:`, o assunto e
-  até 4 tópicos do commit (estes só quando não há linhas `Obra:`), já limpos, e o nome amigável das telas.
+  até 4 tópicos do commit (estes só quando não há linhas `Obra:`; primeiro os que citam as telas
+  consideradas), já limpos, e o nome amigável das telas. `>` entre espaços (caminho de menu,
+  "Configurações > Notificações") é texto; grudado (`->`, `a>b`) é tratado como código.
   São removidos e-mails, URLs, IPs, caminhos UNC/locais, pastas e arquivos, nomes de servidor, contas de
   serviço, variáveis, identificadores de código, hashes e tokens; linha que fala de API, chave, senha,
   servidor, banco, script, log etc. é descartada inteira. README/CONTEXTO/DEPLOY nunca vão. O conteúdo

@@ -156,11 +156,13 @@ def log_action(action: str, performed_by: str, detail: str = "", edition_id: int
 
 # --- telas do perfil Obra ------------------------------------------------------------------
 
+ALL_SCREENS = "todas"  # tela "virtual": arquivos comuns a todas as telas (layout, tabelas, scripts)
 # Nome amigável das telas que não estão no catálogo de módulos (atlas/catalog.py).
 _EXTRA_SCREEN_LABELS = {
     "auth": "Login e senha",
     "dashboard": "Início",
     "novidades": "Novidades",
+    ALL_SCREENS: "Todas as telas (recursos comuns)",
 }
 # Arquivos que pertencem a uma tela sem ter o nome do blueprint (padrão do mapa prefixo -> tela).
 _EXTRA_PREFIXES = {
@@ -174,6 +176,11 @@ _EXTRA_PREFIXES = {
     "atlas/templates/login": "auth",
     "atlas/templates/change_password": "auth",
     "atlas/patch_notes.py": "novidades",
+    # Comuns a todas as telas (inclusive as da obra): mudança aqui aparece para a obra também.
+    "atlas/templates/base.html": ALL_SCREENS,
+    "atlas/templates/_ui.html": ALL_SCREENS,
+    "atlas/templates/_listagem.html": ALL_SCREENS,
+    "atlas/static/adminlte/js/atlas": ALL_SCREENS,
 }
 
 
@@ -197,6 +204,7 @@ def screen_catalog() -> list[dict]:
         else:
             label = _EXTRA_SCREEN_LABELS.get(blueprint, blueprint)
         screens.append({"key": blueprint, "label": label, "endpoints": endpoints})
+    screens.append({"key": ALL_SCREENS, "label": _EXTRA_SCREEN_LABELS[ALL_SCREENS], "endpoints": []})
     return sorted(screens, key=lambda s: s["label"].casefold())
 
 
@@ -367,7 +375,9 @@ _SENSITIVE_WORDS = re.compile(
     re.I,
 )
 # Sobras que denunciam código depois da limpeza.
-_CODE_RESIDUE = re.compile(r"[{}<>=\[\]|\\$#@]|->|=>|::|\(\s*\)")
+# ">" só conta como código grudado em algo ("->", "a>b"); entre espaços é caminho de menu
+# ("Configurações > Notificações"), que é texto de usuário.
+_CODE_RESIDUE = re.compile(r"[{}<=\[\]|\\$#@]|->|=>|::|\(\s*\)|(?<!\s)>|>(?!\s)")
 
 
 @dataclass
@@ -395,7 +405,7 @@ def sanitize_line(text: str, max_len: int = 240) -> str | None:
     line = re.sub(r"([,;:])(?:\s*[,;:])+", r"\1", line)
     line = re.sub(r"\s{2,}", " ", line).strip(" ,;:-")
     # Preposição solta no fim (sobrou de "... em arquivo.py").
-    line = re.sub(r"\s+(?:em|de|do|da|dos|das|no|na|nos|nas|com|para|pelo|pela|via|e|ou)$", "", line, flags=re.I).strip(" ,;:-")
+    line = re.sub(r"\s+(?:em|de|do|da|dos|das|no|na|nos|nas|com|para|por|pelo|pela|via|e|ou)$", "", line, flags=re.I).strip(" ,;:-")
     if not line or _CODE_RESIDUE.search(line):
         return None
     words = len(line.split())
@@ -496,6 +506,34 @@ def select_implementations(cfg: PatchNoteConfig, start: date, end: date, audienc
     return selected
 
 
+MAX_TOPICS = 4
+_ALL_SCREENS_WORDS = ("todas as telas", "todas as tabelas", "todas as listas", "todas as páginas")
+
+
+def _screen_words(labels: list[str]) -> set[str]:
+    """Palavras que identificam as telas (último trecho do nome amigável: "Solicitar Devolução")."""
+    words = set()
+    for label in labels:
+        for word in re.findall(r"[A-Za-zÀ-ú]+", label.split(">")[-1].split("(")[0]):
+            if len(word) >= 5:
+                words.add(word.casefold())
+    return words
+
+
+def _ranked_topics(sel: Selection) -> list[str]:
+    """Tópicos limpos, primeiro os que falam das telas consideradas (um commit costuma misturar
+    obra e sede, e só cabem MAX_TOPICS)."""
+    words = _screen_words([l for l in sel.screens if l != _EXTRA_SCREEN_LABELS[ALL_SCREENS]])
+    common = _EXTRA_SCREEN_LABELS[ALL_SCREENS] in sel.screens
+    topics = [t for t in (sanitize_line(x) for x in _body_topics(sel.implementation.body, "obra")) if t]
+
+    def relevant(topic: str) -> bool:
+        low = topic.casefold()
+        return any(w in low for w in words) or (common and any(w in low for w in _ALL_SCREENS_WORDS))
+
+    return sorted(topics, key=lambda t: not relevant(t))  # sorted é estável: mantém a ordem do commit
+
+
 def build_payload(selections: list[Selection]) -> list[dict]:
     """O que vai para a IA: só texto de usuário já limpo. Implementação sem nada aproveitável
     fica de fora."""
@@ -503,7 +541,7 @@ def build_payload(selections: list[Selection]) -> list[dict]:
     for sel in selections:
         lines = [l for l in (sanitize_line(x) for x in sel.obra_lines) if l]
         subject = sanitize_line(sel.implementation.subject, 160)
-        topics = [] if lines else [t for t in (sanitize_line(x) for x in _body_topics(sel.implementation.body, "obra")) if t][:4]
+        topics = [] if lines else _ranked_topics(sel)[:MAX_TOPICS]
         if not (lines or subject or topics):
             continue
         entry = {"telas": sel.screens}

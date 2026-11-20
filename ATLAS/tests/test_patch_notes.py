@@ -166,6 +166,30 @@ class FilterTests(PatchNotesTestCase):
         self.assertIn("Nunca use emojis", system)
         self.assertNotIn("SRVTIRPA", system + user)
 
+    def test_menu_path_and_common_files(self):
+        # ">" entre espaços é caminho de menu (texto de usuário); grudado continua sendo código.
+        line = "Sininho em cada dispositivo: quem liga recebe e-mail; conta em Configurações > Notificações > Avisos."
+        self.assertEqual(pn.sanitize_line(line), line)
+        self.assertIsNone(pn.sanitize_line("Agora retorna lista->dict quando a>b no cliente"))
+        # Arquivos comuns (layout, scripts das tabelas) contam como "Todas as telas"; o tópico
+        # que fala delas vem antes, mesmo sendo o último do commit.
+        body = "\n".join(["- Após cada snapshot Microsoft, Copilot e Project espelham o contratado",
+                          "- Botões \"Atualizar licenças agora\" e \"Sincronizar com Microsoft 365\"",
+                          "- Lista: Setor no lugar de Status na ficha do contratado",
+                          "- Licenças da Microsoft não geram pendência por vencimento",
+                          "- Todas as tabelas: arrastar cabeçalho reorganiza colunas; botão escolhe as visíveis"])
+        _impl("f" * 40, "Contratados e colunas reorganizáveis", body,
+              ["ATLAS/atlas/blueprints/contratados.py", "ATLAS/atlas/static/adminlte/js/atlas-colunas.js",
+               "ATLAS/atlas/templates/base.html"])
+        cfg = pn.get_config()
+        start, end = pn.period_for(cfg)
+        selections = pn.select_implementations(cfg, start, end, "obra")
+        self.assertEqual(len(selections), 1)
+        payload = pn.build_payload(selections)[0]
+        self.assertEqual(payload["telas"], ["Todas as telas (recursos comuns)"])
+        self.assertTrue(payload["detalhes"][0].startswith("Todas as tabelas"))
+        self.assertEqual(len(payload["detalhes"]), pn.MAX_TOPICS)
+
     def test_keywords_and_screens(self):
         cfg = pn.get_config()
         _impl("b" * 40, "Refatoração do cliente", "", ["ATLAS/atlas/blueprints/geral.py"])
