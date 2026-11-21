@@ -1,0 +1,43 @@
+{# Blocos do e-mail da solicitação de locação para a EMC: viram os marcadores {{ dados }},
+   {{ itens }} e {{ vagas }} do modelo editável (atlas/locacoes.py::email_values). Sem links do
+   ATLAS: quem recebe é o fornecedor. #}
+{% set th = 'border:1px solid #d0d0d0;text-align:left;background:#f2f2f2;' %}
+{% set td = 'border:1px solid #d0d0d0;' %}
+
+{% macro dados(req) -%}
+<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin-bottom:12px;">
+    <tr><th style="{{ th }}">Solicitação</th><td style="{{ td }}"><strong>{{ req.numero }}</strong></td></tr>
+    <tr><th style="{{ th }}">Filial</th><td style="{{ td }}">{{ req.filial }}</td></tr>
+    <tr><th style="{{ th }}">Contrato EMC</th><td style="{{ td }}">{{ req.numero_contrato or '—' }}</td></tr>
+    <tr><th style="{{ th }}">Solicitante</th><td style="{{ td }}">{{ req.requested_by_name or req.requested_by }}{% if req.requested_by_email %} ({{ req.requested_by_email }}){% endif %}</td></tr>
+    <tr><th style="{{ th }}">Data</th><td style="{{ td }}">{{ req.requested_at|brt }}</td></tr>
+</table>
+{%- endmacro %}
+
+{% macro itens(req, tipo_labels) -%}
+<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin-bottom:12px;">
+    <tr><th style="{{ th }}">Tipo</th><th style="{{ th }}">Quantidade</th></tr>
+    {% for line in req.lines %}
+    <tr>
+        <td style="{{ td }}">{{ tipo_labels.get(line.tipo, line.tipo) }}{% if line.origem == 'desktop' %} (um por desktop){% endif %}</td>
+        <td style="{{ td }}" align="right">{{ line.quantidade }}</td>
+    </tr>
+    {% endfor %}
+</table>
+{%- endmacro %}
+
+{% macro vagas(req, tipo_labels) -%}
+<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin-bottom:12px;">
+    <tr><th style="{{ th }}">#</th><th style="{{ th }}">Tipo</th><th style="{{ th }}">Colaborador</th>
+        <th style="{{ th }}">Motivo</th><th style="{{ th }}">Patrimônio a substituir</th></tr>
+    {% for s in req.slots %}
+    <tr>
+        <td style="{{ td }}">{{ loop.index }}</td>
+        <td style="{{ td }}">{{ tipo_labels.get(s.tipo, s.tipo) }}{% if s.parent_slot_id %} (do desktop){% endif %}</td>
+        <td style="{{ td }}">{{ s.colaborador or '—' }}</td>
+        <td style="{{ td }}">{{ s.motivo_label }}</td>
+        <td style="{{ td }}">{{ s.patrimonio_substituir or '—' }}</td>
+    </tr>
+    {% endfor %}
+</table>
+{%- endmacro %}

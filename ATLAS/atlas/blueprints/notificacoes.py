@@ -28,6 +28,7 @@ from atlas.models import (
     InconformityReportBranch,
     LicenseNotificationConfig,
     LicenseNotificationRecipient,
+    RentalSlotWatch,
     ReturnItemWatch,
     SoftwareProduct,
     TelecomReportException,
@@ -101,6 +102,7 @@ def settings_context() -> dict:
         "newhire_cfg": get_newhire_config(),
         "return_cfg": get_return_config(),
         "return_watch_count": ReturnItemWatch.query.count(),
+        "rental_watch_count": RentalSlotWatch.query.count(),
         "newhire": pending_summary(),
         "newhire_retro_max": RETROACTIVE_MAX_DAYS,
         "newhire_max_age": MAX_AGE_DAYS,
@@ -313,7 +315,7 @@ def _accounts_in_use(account: EmailAccount) -> list[str]:
     if get_newhire_config().account_id == account.id:
         uses.append("novos colaboradores")
     if get_return_config().account_id == account.id:
-        uses.append("sininho das devoluções")
+        uses.append("sininho das devoluções e locações")
     if mfa.get_config().account_id == account.id:
         uses.append("verificação em duas etapas do login")
     return uses
@@ -610,13 +612,18 @@ def edit_template():
     with_data = [b.filial for b in branches if collected.get(b.filial)]
     return render_template(
         "email_modelo.html",
-        cfg=cfg,
+        page_title="Modelo do e-mail de inconformidades",
+        page_subtitle="E-mail enviado aos responsáveis de cada filial/obra (Configurações > Notificações).",
+        back_url=url_for("settings.index") + "#notificacoes",
+        preview_url=url_for("notificacoes.preview_template"),
+        preview_options=[(b.filial, b.filial) for b in branches] or [("", "Filial de exemplo")],
+        preview_selected=(with_data[0] if with_data else (branches[0].filial if branches else "")),
+        updated_at=cfg.template_updated_at,
+        updated_by=cfg.template_updated_by,
         subject=cfg.subject_template or DEFAULT_SUBJECT,
         body=cfg.body_template or DEFAULT_BODY,
         is_default=not cfg.subject_template and not cfg.body_template,
         placeholders=PLACEHOLDERS,
-        branches=branches,
-        preview_filial=(with_data[0] if with_data else (branches[0].filial if branches else "")),
     )
 
 
@@ -629,7 +636,8 @@ def preview_template():
     subject, html = build_inconformity_email(
         get_inconformity_config(), report, request.form.get("subject") or " ", request.form.get("body") or " "
     )
-    return jsonify(subject=subject, html=html, total=report.total)
+    return jsonify(subject=subject, html=html, total=report.total,
+                   note=f"Dados atuais da filial escolhida: {report.total} inconformidade(s) nos módulos marcados para ela.")
 
 
 # ---------------------------------------------------------------------------

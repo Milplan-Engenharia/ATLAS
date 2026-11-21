@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NF-e de remessa de locação da EMC usada nos testes (tests/test_locacao.py).
+     Números da NF real de exemplo: NF 101553, PAT 162101, contrato 23240, O.S 130266, movimentação 130311.
+     SEM a assinatura digital (<Signature>) e com CNPJs, chave e nome de contato fictícios. -->
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+    <infNFe Id="NFe31261111222333000181550010001015531000000000" versao="4.00">
+      <ide>
+        <cUF>31</cUF>
+        <cNF>00000000</cNF>
+        <natOp>Remessa de Locação</natOp>
+        <mod>55</mod>
+        <serie>1</serie>
+        <nNF>101553</nNF>
+        <dhEmi>2026-11-10T09:15:00-03:00</dhEmi>
+        <tpNF>1</tpNF>
+        <idDest>1</idDest>
+        <tpImp>1</tpImp>
+        <tpEmis>1</tpEmis>
+        <tpAmb>1</tpAmb>
+        <finNFe>1</finNFe>
+      </ide>
+      <emit>
+        <CNPJ>11222333000181</CNPJ>
+        <xNome>EMC TECNOLOGIA LTDA</xNome>
+        <enderEmit><xMun>CIDADE TESTE</xMun><UF>MG</UF></enderEmit>
+        <IE>0000000000000</IE>
+        <CRT>3</CRT>
+      </emit>
+      <dest>
+        <CNPJ>99888777000101</CNPJ>
+        <xNome>EMPRESA DESTINATARIA DE TESTE S.A</xNome>
+        <enderDest><xMun>CIDADE TESTE</xMun><UF>MG</UF></enderDest>
+        <indIEDest>1</indIEDest>
+      </dest>
+      <det nItem="1">
+        <prod>
+          <cProd>NB-E14</cProd>
+          <cEAN>SEM GTIN</cEAN>
+          <xProd>NOTEBOOK LENOVO THINKPAD E14 I5 16GB 512SSD PAT: 162101</xProd>
+          <NCM>84713012</NCM>
+          <CFOP>5949</CFOP>
+          <uCom>UN</uCom>
+          <qCom>1.0000</qCom>
+          <vUnCom>4500.00</vUnCom>
+          <vProd>4500.00</vProd>
+          <cEANTrib>SEM GTIN</cEANTrib>
+          <uTrib>UN</uTrib>
+          <qTrib>1.0000</qTrib>
+          <vUnTrib>4500.00</vUnTrib>
+          <indTot>1</indTot>
+        </prod>
+        <imposto><ICMS><ICMS40><orig>0</orig><CST>41</CST></ICMS40></ICMS></imposto>
+      </det>
+      <total><ICMSTot><vProd>4500.00</vProd><vNF>4500.00</vNF></ICMSTot></total>
+      <transp><modFrete>0</modFrete></transp>
+      <infAdic>
+        <infCpl>REMESSA PARA LOCACAO CONFORME CONTRATO No 23240 - MOVIMENTAÇÃO 130311 - O.S 130266 - CONTATO: FULANO DE TESTE</infCpl>
+      </infAdic>
+    </infNFe>
+  </NFe>
+  <protNFe versao="4.00">
+    <infProt>
+      <tpAmb>1</tpAmb>
+      <chNFe>31261111222333000181550010001015531000000000</chNFe>
+      <dhRecbto>2026-11-10T09:16:02-03:00</dhRecbto>
+      <cStat>100</cStat>
+      <xMotivo>Autorizado o uso da NF-e</xMotivo>
+    </infProt>
+  </protNFe>
+</nfeProc>

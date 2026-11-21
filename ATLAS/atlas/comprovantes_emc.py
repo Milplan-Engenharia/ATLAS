@@ -19,6 +19,7 @@ Roda pela tarefa "ATLAS - Comprovantes" (scripts/sync_fontes.py comprovantes --a
 pelo botão "Ler comprovantes agora" do Envio à Obra.
 """
 import base64
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import quote
@@ -30,6 +31,8 @@ from atlas.models import DispatchItem, EmcContractItem, EmcReceipt, EmcReceiptCo
 from atlas.security import decrypt_secret
 from atlas.sharepoint_client import SharePointClient, SharePointError
 from atlas.timezone import now_brasilia, to_brasilia
+
+log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5  # tentativas de ler um comprovante com erro antes de desistir
 
@@ -252,6 +255,14 @@ def process_receipts() -> ReceiptsResult:
             row.os_numero = parsed.os_numero or row.os_numero
             row.contrato = parsed.contrato or row.contrato
             row.data_documento = parsed.data or row.data_documento
+            try:  # Solicitar Locação: O.S., data de entrega e chamado (= número da solicitação)
+                from atlas.locacoes import apply_receipt
+
+                with db.session.begin_nested():
+                    apply_receipt(parsed.os_numero, [i.patrimonio for i in parsed.items], parsed.data,
+                                  ticket=parsed.ticket, contrato=parsed.contrato)
+            except Exception:  # noqa: BLE001 — a locação não pode impedir o registro do comprovante
+                log.exception("Comprovante O.S. %s: falha ao ligar à Solicitar Locação", parsed.os_numero)
             total += len(parsed.items)
             registered += _register(row, received_local, name, parsed, keywords, emc)
 

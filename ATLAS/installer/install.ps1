@@ -87,8 +87,8 @@ param(
     # confere a agenda a cada -FontesIntervalMinutes. (Nome mantido por compatibilidade.)
     [int]$DespachosIntervalHours = 1,
     # Intervalo (minutos) em que as tarefas "ATLAS - Absolute", "ATLAS - EMC", "ATLAS - Softwares",
-    # "ATLAS - Comprovantes", "ATLAS - Licencas M365", "ATLAS - Snapshot Microsoft" e "ATLAS - Snapshot EMC"
-    # conferem se está na hora de atualizar (a periodicidade em si fica em Configurações). 0 remove as sete tarefas.
+    # "ATLAS - Comprovantes", "ATLAS - NFs EMC", "ATLAS - Licencas M365", "ATLAS - Snapshot Microsoft" e "ATLAS - Snapshot EMC"
+    # conferem se está na hora de atualizar (a periodicidade em si fica em Configurações). 0 remove as oito tarefas.
     # ("ATLAS - Protheus" é sempre removida: as licenças de software passaram a ser geridas no ATLAS.)
     [int]$FontesIntervalMinutes = 5,
     # Intervalo (minutos) da conferência do formulário de desbloqueio (scripts\processar_solicitacoes.py).
@@ -116,6 +116,7 @@ $TaskEmc = "ATLAS - EMC"
 $TaskSoftwares = "ATLAS - Softwares"
 $TaskSolicitacoes = "ATLAS - Solicitacoes"
 $TaskComprovantes = "ATLAS - Comprovantes"
+$TaskNfs = "ATLAS - NFs EMC"
 $TaskProtheus = "ATLAS - Protheus"
 $TaskM365 = "ATLAS - Licencas M365"
 $TaskSnapshot = "ATLAS - Snapshot Microsoft"
@@ -615,6 +616,7 @@ Set-SourceTask $TaskAbsolute "`"$scriptsDir\sync_fontes.py`" absolute --agendado
 Set-SourceTask $TaskEmc "`"$scriptsDir\sync_fontes.py`" emc --agendado" $FontesIntervalMinutes $fontesGiven 2
 Set-SourceTask $TaskSoftwares "`"$scriptsDir\sync_softwares.py`" --agendado" $FontesIntervalMinutes $fontesGiven 4
 Set-SourceTask $TaskComprovantes "`"$scriptsDir\sync_fontes.py`" comprovantes --agendado" $FontesIntervalMinutes $fontesGiven 3
+Set-SourceTask $TaskNfs "`"$scriptsDir\sync_fontes.py`" nfs --agendado" $FontesIntervalMinutes $fontesGiven 3
 # Licenças de software passaram a ser geridas no ATLAS (nov/2026): a view não é mais lida.
 Set-SourceTask $TaskProtheus "" 0 $false 0
 Set-SourceTask $TaskM365 "`"$scriptsDir\sync_fontes.py`" m365 --agendado" $FontesIntervalMinutes $fontesGiven 3

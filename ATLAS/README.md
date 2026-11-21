@@ -967,8 +967,8 @@ O cadastro tem o **Perfil** (`users.perfil`): **Sede** (como sempre) ou **Obra**
 ter mais de uma). Administrador acessa tudo, qualquer que seja o perfil — o cadastro não deixa
 marcar Obra + Administrador. Regras em `atlas/obras.py`:
 
-- Usuário de obra só vê a seção **Dispositivos** (Geral, Nome do Dispositivo, Windows 10 e
-  Solicitar Devolução) — sem Início, Registro, Envio à Obra, Usuários e Configurações.
+- Usuário de obra só vê a seção **Dispositivos** (Geral, Nome do Dispositivo, Windows 10,
+  Solicitar Devolução e Solicitar Locação) — sem Início, Registro, Envio à Obra, Usuários e Configurações.
 - Nunca bloqueia/desbloqueia nem dispara "Atualizar dados" (sem seleção nem barra de ações).
 - Só enxerga as máquinas das obras marcadas (filial pela EMC), inclusive nos CSVs.
 - A trava vale para todas as requisições (`before_app_request` em `atlas/auth.py`,
@@ -1065,6 +1065,156 @@ No `C6_DESCRI` o patrimônio tem que aparecer como número inteiro; números de 
 a solicitação sai da lista e da conferência de status e os itens ficam livres para outra
 devolução. O registro continua no banco (`return_requests.deleted_at`/`deleted_by`, mais um
 evento no histórico).
+
+## Dispositivos > Solicitar Locação
+
+Pedido de equipamentos locados da EMC (desktop, monitor, notebook, tablet) — regras em
+`atlas/locacoes.py`, tela no blueprint `locacao` (mesmo desenho da Solicitar Devolução: uma
+**vaga** por linha, pop-up da solicitação, exclusão lógica, histórico de eventos, status da vaga
+que só avança). Número sequencial `LOC-000123` (`rental_requests.id`).
+
+### Parte 1 — abertura, aprovação e envio à EMC
+
+- **Linhas** (tipo + quantidade) e uma **vaga** (`rental_slots`) por unidade: matrícula e nome
+  do colaborador (opcionais), motivo **Aquisição** ou **Troca** e, na Troca, o **patrimônio a
+  substituir** — obrigatório e validado contra os itens de contrato da EMC da filial (de-para
+  contrato -> filial). Vaga sem matrícula ou nome torna a **Observação** obrigatória.
+- **1 desktop = 1 monitor**: N desktops geram uma linha automática de N monitores
+  (`rental_request_lines.origem = "desktop"`), cada monitor ligado ao desktop
+  (`parent_slot_id`) e com o mesmo colaborador. O monitor gerado pode ter um patrimônio a
+  substituir próprio (opcional; preenchido, vira Troca). Monitores avulsos são outra linha.
+- **"De Acordo"** do gerente/responsável obrigatório: `.msg`, `.eml`, imagem (JPG, PNG, WEBP,
+  GIF) ou PDF, até 20 MB, conferido pela assinatura do arquivo; guardado em
+  `instance/locacao_de_acordo/<ano>/<uuid>.<ext>` (fora do git; `LOCACAO_DE_ACORDO_DIR` muda a
+  pasta nos testes) e baixado pelo pop-up.
+- **Perfis**: obra pede só para as obras dela e precisa da aprovação de um usuário sede;
+  rejeição exige justificativa; o solicitante corrige e **reenvia** a rejeitada (mesmo número,
+  evento "reenviada"). Aberta pela sede, vai direto à EMC.
+- **Envio**: e-mail para os endereços de Configurações > Conexões > EMC, "Solicitações de
+  locação" (vários, separados por `;`), pela conta escolhida lá, com **cópia para o
+  solicitante** e o "De Acordo" anexo (`mailer.send_mail` ganhou `cc` e `attachments`, SMTP e
+  Graph; registro em `email_log`, tipo "Solicitação de locação (EMC)"). Assunto padrão
+  `[ATLAS LOC-000123] Solicitação de locação — <filial>`; corpo com filial, contrato, itens,
+  vagas e observação, e o destaque `{{ aviso_chamado }}` pedindo o código no TICKET do
+  comprovante. **O código vai sempre**: se o modelo personalizado tirar `{{ numero }}` do assunto
+  ou `{{ aviso_chamado }}` do corpo, `email_subject`/`email_html` os acrescentam. Assunto e corpo são **editáveis** em Configurações > Conexões > EMC >
+  "Modelo do e-mail" (mesma tela do modelo das inconformidades, `templates/email_modelo.html`):
+  marcadores `{{ numero }}`, `{{ filial }}`, `{{ contrato }}`, `{{ solicitante }}`,
+  `{{ solicitante_email }}`, `{{ data }}`, `{{ total }}`, `{{ aviso_chamado }}`, `{{ dados }}`, `{{ itens }}`,
+  `{{ vagas }}` e `{{ observacao }}` (tabelas em `templates/email/locacao_emc_blocos.html`),
+  pré-visualização ao vivo com um exemplo fictício ou uma solicitação existente, "Restaurar
+  padrão"; vazio no banco = padrão de `locacoes.DEFAULT_SUBJECT/DEFAULT_BODY`. "Ver e-mail para
+  a EMC" no pop-up mostra o e-mail daquela solicitação sem enviar. Falhou ou falta configuração: fica "Aprovada — envio à EMC pendente" e a
+  sede reenvia pelo pop-up. **Modo de teste: nada é enviado** (o fluxo segue, com evento
+  avisando).
+
+Situação da solicitação: Aguardando aprovação → Rejeitada ↔ Reenviada → (Aprovada — envio
+pendente) → Enviada à EMC → Parcialmente atendida → Atendida / Encerrada com saldo.
+
+### Parte 2 — recebimento (remessas da EMC)
+
+A EMC não devolve número de pedido, O.S. nem NF ao registrar o pedido, e uma solicitação pode
+chegar em várias NFs/O.S. A ligação é **pelo chamado do comprovante de entrega**: o e-mail à EMC
+pede o código da locação (`LOC-000123`) no campo **TICKET** do comprovante (texto livre: hoje vem
+"CHAMADO #56577", "CHAMDO: 59772"), e o ATLAS lê esse campo (`comprovante_pdf.TICKET_RE`).
+
+- **Remessa** (`emc_remessas`, uma por `nNF`) e seus patrimônios (`emc_remessa_itens`):
+  - **XML da NF-e por e-mail** (`atlas/nfs_emc.py`): mesmo `MailboxClient` e mesma caixa/login
+    dos comprovantes (Graph Mail.Read, somente leitura; controle em `emc_nf_messages`),
+    remetente/assunto próprios em Configurações > Conexões > Comprovantes EMC, "NF-e de
+    remessa de locação". Só o anexo XML; só NF-e do emitente com o CNPJ configurado (vazio =
+    nome do emitente com "EMC") e `natOp` "Remessa de Locação". Lê `nNF`, chave, `dhEmi`,
+    `PAT: <patrimônio>` em `xProd`, e no `infCpl` `CONTRATO No`, `MOVIMENTAÇÃO`, `O.S`,
+    `CONTATO:` e um eventual `LOC-xxxxxx`. Destinatário com CNPJ de filial `0001` = matriz.
+    XML com DTD/entidades é recusado. Tarefa "ATLAS - NFs EMC" (`scripts/sync_fontes.py nfs
+    --agendado`), botão "Ler NFs agora" e "Importar XML" (à mão) na tela Recebidos.
+  - **API como reserva**: `sync_emc` grava `nf_remessa` e `data_troca` em
+    `emc_contract_items`. Só **item novo no cache** (série que não existia; o primeiro sync não
+    conta) com `nf_remessa` ainda sem remessa e `dataInicio` dos últimos 60 dias gera a remessa
+    (origem `api`). Quando o XML chega depois, completa O.S., movimentação, contato e chave, sem
+    duplicar patrimônios.
+  - **Comprovante de entrega** lido (`locacoes.apply_receipt`, chamado por
+    `comprovantes_emc.process_receipts`): grava O.S. e data de entrega na remessa (por O.S. ou
+    patrimônio) e, por patrimônio, o chamado (`emc_comprovante_refs`), que vale também se o
+    comprovante chegar antes da remessa (até 30 dias).
+- **Transferência entre obras nunca abate saldo**: o item muda de contrato mas mantém
+  `nfRemessa`; não é item novo no cache e a NF de remessa é do envio original.
+- **Vínculo** (`locacoes.link_item` / `_apply_ref`), por patrimônio novo:
+  - remessa sem comprovante → **Aguardando comprovante** (aba própria; não é pendência). Sem
+    comprovante em `AGUARDANDO_DIAS` (10) dias, vira pendência;
+  - chamado com o número de uma solicitação (`ticket_request_id`: "LOC-000123", "LOC 123",
+    "CHAMADO: 123"; sem "LOC", só um número único) que está na EMC, é da mesma filial da remessa
+    e tem vaga livre do tipo (tipo pela descrição: `device_type.rental_tipo`) → vínculo
+    **automático** na primeira vaga livre do tipo;
+  - qualquer outro caso (sem chamado, chamado que não é de solicitação, outra filial, sem saldo,
+    solicitação encerrada) → **Recebidos sem solicitação**, com o motivo (`chamado_nota`) e
+    sugestão: a solicitação citada, se estiver aberta; senão a `LOC-xxxxxx` citada no `infCpl`
+    da NF ou a mais antiga da filial com saldo do tipo. O saldo sozinho **não vincula**.
+  - Tela Recebidos (sede), abas **Pendências / Aguardando comprovante / Removidos**: vincular a
+    qualquer solicitação aberta, corrigir o tipo, **remover da lista** (um ou vários marcados,
+    motivo opcional; enquanto nem todas as obras pedem pelo ATLAS chegam muitos equipamentos sem
+    solicitação) e "Voltar às pendências". Removido só volta sozinho se um comprovante citar o
+    número de uma solicitação válida (aí vincula).
+  - Todo vínculo, desvínculo e troca entra no histórico. Entrega parcial deixa "Parcialmente
+    atendida"; a sede pode **encerrar o saldo** restante (com motivo).
+- **Vaga x colaborador**: a sede reorganiza os patrimônios entre as vagas do mesmo tipo
+  ("Salvar troca de patrimônios entre vagas"); a obra troca na **confirmação do recebimento**
+  (marca as vagas recebidas). O andamento acompanha a máquina; a troca registra quem fez.
+  Por vaga, o pop-up mostra o **usuário logado no Absolute** da máquina com aquela série (só
+  conferência).
+
+Status da vaga (só avança; desvincular é a exceção, como correção da sede):
+Solicitado → Aguardando aprovação (só obra) → Enviado à EMC → Remessa emitida → Recebido na
+sede (só notebook/tablet, confirmado pela sede) → Enviado à obra (patrimônio no Envio à Obra —
+mapas ou comprovante — a partir da emissão da remessa, pela tarefa da EMC/NFs; ou confirmação
+manual) → Concluído (recebimento confirmado). "Dias em cada etapa" como na devolução
+(`RentalSlot.stage_days`).
+
+**Troca → devolução**: vaga de Troca concluída mostra **"Devolução pendente"** (pop-up, lista,
+Início da sede e da obra) com botão que abre Solicitar Devolução já com o patrimônio marcado;
+quando existe uma devolução desse patrimônio, as duas solicitações ficam ligadas (link nos dois
+pop-ups) e o aviso some. A devolução nunca é criada sozinha.
+
+**Sininho por vaga** (coluna da lista, como na Solicitar Devolução; `rental_slot_watches`): começa
+desligado para todos; qualquer usuário que vê a solicitação liga/desliga
+(`locacao.sininho`). Cada mudança de status da vaga, a rejeição e a exclusão entram numa fila da
+sessão do banco (`locacoes._queue`) e `notify_watchers` manda um e-mail por usuário e solicitação,
+pela conta de Configurações > Notificações > Avisos (a mesma das devoluções) — ao fim de cada
+requisição (`after_request`) e no fim de cada execução de `scripts/sync_fontes.py`. Quem fez a
+mudança não é avisado; rollback esvazia a fila; modo de teste ou usuário sem e-mail: só o sininho
+do topo.
+
+Exclusão: o solicitante enquanto não foi à EMC; administrador sempre (patrimônios já
+vinculados voltam para Recebidos sem solicitação). Testes em `tests/test_locacao.py`; a NF-e de
+exemplo fica em `tests/fixtures/` sem a assinatura digital.
+
+## Sininho do topo (notificações)
+
+Ícone de sino ao lado do megafone das Novidades (`templates/base.html`; regras em
+`atlas/avisos.py`, telas no blueprint `avisos`, tabela `user_notifications`). **Todo e-mail que
+o ATLAS manda** passa por `notifications._send_logged`, que grava uma notificação para cada
+destinatário (para e cópia) que é usuário ativo do ATLAS — com assunto, começo do texto, o corpo
+do e-mail e o caminho da tela (`link`, quando quem envia informa: locação, devolução, aprovações,
+pedidos de acesso, Novidades, licenças). Grava mesmo quando o e-mail falhou; no modo de teste,
+os avisos que existiriam (sininho das devoluções/locações, cópia da solicitação à EMC) ficam só
+no sininho. Fora: código de verificação do login e e-mail de teste da conta.
+
+- Número vermelho = não lidas; o menu mostra as 8 mais recentes (não lidas em destaque),
+  "Marcar todas como lidas" e "Ver mais" (`/avisos/`, com filtro "Só as não lidas").
+- Clicar marca como lida e abre a tela do ATLAS (ou o e-mail, `/avisos/<id>`, num iframe
+  `srcdoc` com sandbox sem scripts). Cada usuário só vê as próprias (perfil Obra incluído).
+- Notificações com mais de 180 dias são apagadas pela tarefa "ATLAS - E-mails".
+
+## Nome do colaborador pela matrícula
+
+Em toda tela com campo de matrícula (Solicitar Locação, Desbloqueio, Contratados: nova licença e
+"Trocar colaborador"), o nome vem sozinho ao digitar (pausa de 600 ms, a partir de 3 caracteres)
+ou ao sair do campo: `static/adminlte/js/atlas-matricula.js` (marcação `data-matricula-lookup`,
+`data-matricula-nome`, `data-matricula-cc`, `data-matricula-scope`) e a rota
+`colaborador.matricula` (liberada para o perfil Obra). Consulta a view de colaboradores do
+Protheus (`colaboradores.find_by_matricula`); sem Protheus, o último snapshot do Faturamento
+Microsoft. Só troca um nome vazio ou preenchido pela própria busca (nome digitado à mão fica);
+matrícula com mais de um registro fica com o ativo e oferece os outros como sugestão.
 
 ## Login e sessão
 

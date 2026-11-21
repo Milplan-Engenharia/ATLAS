@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% from "_ui.html" import empty_state %}
+{% block title %}{{ 'Corrigir ' ~ req.numero if req else 'Nova solicitação de locação' }}{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">
+    {% if req %}Corrija o que a sede apontou e reenvie: a solicitação mantém o número {{ req.numero }}.
+    {% else %}Equipamentos locados da EMC para a obra: informe os tipos e as quantidades e preencha uma vaga por equipamento.{% endif %}
+    {% if needs_approval %}A solicitação vai para a aprovação da sede antes de seguir para a EMC.
+    {% else %}Aberta pela sede, segue direto para a EMC por e-mail.{% endif %}
+</p>
+{% endblock %}
+{% block page_actions %}
+<a href="{{ url_for('locacao.index', abrir=req.id if req else None) }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
+{% endblock %}
+
+{% block content %}
+{% if req and req.rejection_reason %}
+<div class="alert alert-danger small"><strong>Motivo da rejeição:</strong> {{ req.rejection_reason }}
+    <span class="text-secondary">({{ req.rejected_by }}, {{ req.rejected_at|brt }})</span></div>
+{% endif %}
+
+{% if not req %}
+<form method="get" action="{{ url_for('locacao.nova') }}" class="card card-outline card-primary mb-3">
+    <div class="card-body d-flex flex-wrap align-items-end gap-3">
+        <div>
+            <label for="filial" class="form-label small mb-1">Obra / filial</label>
+            <select class="form-select form-select-sm" id="filial" name="filial" onchange="this.form.submit()" style="min-width:200px">
+                {% if not filial %}<option value="">Selecione...</option>{% endif %}
+                {% for f in filiais %}<option value="{{ f }}" {{ 'selected' if f == filial }}>{{ f }}</option>{% endfor %}
+            </select>
+        </div>
+        {% if filial %}<div class="small text-secondary">{{ patrimonios|length }} item(ns) de contrato da EMC nesta filial (para a Troca).</div>{% endif %}
+        <noscript><button type="submit" class="btn btn-primary btn-sm">Abrir</button></noscript>
+    </div>
+</form>
+{% endif %}
+
+{% if not filiais %}
+    {{ empty_state('bi-buildings', 'Nenhuma obra disponível: peça a um administrador para vincular suas obras no cadastro de usuários.') }}
+{% elif not filial %}
+    {{ empty_state('bi-buildings', 'Selecione a obra para montar a solicitação.') }}
+{% else %}
+<form method="post" enctype="multipart/form-data" id="locacao-form"
+      action="{{ url_for('locacao.corrigir', request_id=req.id) if req else url_for('locacao.nova') }}">
+    <input type="hidden" name="filial" value="{{ filial }}">
+
+    <div class="card mb-3">
+        <div class="card-header"><h3 class="card-title fw-semibold">1. Itens — {{ filial }}</h3></div>
+        <div class="card-body">
+            <p class="small text-secondary mb-2">Uma linha por tipo. Cada <strong>desktop</strong> já leva um <strong>monitor</strong>
+                (gerado automaticamente); peça monitores à parte só se forem avulsos.</p>
+            <div id="linhas" class="d-flex flex-column gap-2 mb-2"></div>
+            <button type="button" class="btn btn-outline-primary btn-sm" data-add-line><i class="bi bi-plus-lg me-1"></i>Adicionar tipo</button>
+            <div class="small text-secondary mt-2" data-summary></div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header"><h3 class="card-title fw-semibold">2. Vagas (um equipamento por colaborador)</h3></div>
+        <div class="card-body p-0 table-scroll">
+            <table class="table table-sm align-middle mb-0 table-atlas" data-no-sort>
+                <thead class="table-light">
+                    <tr><th class="ps-3">Vaga</th><th style="min-width:110px">Matrícula</th><th style="min-width:200px">Nome</th>
+                        <th>Motivo</th><th style="min-width:180px">Patrimônio a substituir</th></tr>
+                </thead>
+                <tbody id="vagas"></tbody>
+            </table>
+            <div class="p-3 small text-secondary" data-no-vagas>Adicione os itens acima para montar as vagas.</div>
+        </div>
+        <div class="card-footer small text-secondary">
+            Ao digitar a matrícula, o nome vem do cadastro de colaboradores (Protheus).
+            Matrícula e nome não são obrigatórios; se alguma vaga ficar sem eles, explique na Observação.
+            Na <strong>Troca</strong>, o patrimônio a substituir é obrigatório e precisa ser um item de contrato da EMC desta filial.
+        </div>
+    </div>
+    <datalist id="patrimonios-filial">
+        {% for p in patrimonios %}<option value="{{ p.imobilizado }}">{{ p.modelo or '' }}</option>{% endfor %}
+    </datalist>
+
+    <div class="card mb-3">
+        <div class="card-header"><h3 class="card-title fw-semibold">3. "De Acordo" e observação</h3></div>
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-lg-5">
+                    <label for="de_acordo" class="form-label">"De Acordo" do gerente ou responsável {% if not req %}<span class="text-danger">*</span>{% endif %}</label>
+                    <input type="file" class="form-control" id="de_acordo" name="de_acordo" accept="{{ accept }}" {{ 'required' if not req }}>
+                    <div class="form-text">E-mail (.msg ou .eml), imagem ou PDF, até {{ max_mb }} MB.
+                        {% if req %}Em branco, mantém o anexo atual ({{ req.de_acordo_name }}).{% endif %}
+                        {% if reposted %}<span class="text-warning">Anexe o arquivo de novo antes de enviar.</span>{% endif %}</div>
+                </div>
+                <div class="col-lg-7">
+                    <label for="observacao" class="form-label">Observação <span class="text-danger d-none" data-obs-required>* (há vaga sem colaborador)</span></label>
+                    <textarea class="form-control" id="observacao" name="observacao" rows="3" maxlength="2000">{{ observacao }}</textarea>
+                </div>
+            </div>
+        </div>
+        <div class="card-footer d-flex gap-2">
+            <button type="submit" class="btn btn-primary"><i class="bi bi-send me-1"></i>{{ 'Reenviar para aprovação' if req else ('Enviar para aprovação' if needs_approval else 'Registrar e enviar à EMC') }}</button>
+            <a href="{{ url_for('locacao.index') }}" class="btn btn-outline-secondary">Cancelar</a>
+        </div>
+    </div>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if filial %}
+<script>
+(() => {
+    const TIPOS = {{ tipo_labels|tojson }};
+    const MOTIVOS = {{ motivos|tojson }};
+    const initialLines = {{ lines|tojson }};
+    const values = {{ values|tojson }};
+    const linhas = document.getElementById('linhas');
+    const vagas = document.getElementById('vagas');
+    const noVagas = document.querySelector('[data-no-vagas]');
+    const summary = document.querySelector('[data-summary]');
+    const obsRequired = document.querySelector('[data-obs-required]');
+    const obs = document.getElementById('observacao');
+
+    function esc(text) { const d = document.createElement('div'); d.textContent = text ?? ''; return d.innerHTML; }
+
+    // Guarda o que já foi digitado nas vagas ao remontar a tabela.
+    function snapshot() {
+        vagas.querySelectorAll('input, select').forEach((el) => { values[el.name] = el.value; });
+    }
+
+    function addLine(tipo = 'notebook', qtd = 1) {
+        const row = document.createElement('div');
+        row.className = 'd-flex flex-wrap align-items-center gap-2';
+        row.innerHTML = `<select class="form-select form-select-sm" name="linha_tipo" style="max-width:180px" aria-label="Tipo">
+                ${Object.entries(TIPOS).map(([k, v]) => `<option value="${k}" ${k === tipo ? 'selected' : ''}>${v}</option>`).join('')}
+            </select>
+            <input type="number" class="form-control form-control-sm" name="linha_qtd" min="1" max="50" value="${qtd}" style="max-width:100px" aria-label="Quantidade">
+            <button type="button" class="btn btn-outline-danger btn-sm" title="Remover" data-remove><i class="bi bi-x-lg"></i></button>`;
+        linhas.appendChild(row);
+    }
+
+    function currentLines() {
+        const totals = {};
+        linhas.querySelectorAll('.d-flex').forEach((row) => {
+            const tipo = row.querySelector('[name=linha_tipo]').value;
+            const qtd = parseInt(row.querySelector('[name=linha_qtd]').value, 10) || 0;
+            if (qtd > 0) totals[tipo] = (totals[tipo] || 0) + Math.min(qtd, 50);
+        });
+        return totals;
+    }
+
+    function field(name, attrs = '') {
+        return `<input type="text" class="form-control form-control-sm" name="${name}" value="${esc(values[name] || '')}" ${attrs}>`;
+    }
+
+    function render() {
+        snapshot();
+        const totals = currentLines();
+        const rows = [];
+        const parts = [];
+        let monitores = 0;
+        for (const [tipo, qtd] of Object.entries(totals)) {
+            parts.push(`${qtd} ${TIPOS[tipo].toLowerCase()}`);
+            for (let n = 1; n <= qtd; n++) {
+                const key = `${tipo}-${n}`;
+                const motivo = values[`${key}__motivo`] || 'aquisicao';
+                rows.push(`<tr data-vaga="${key}" data-matricula-scope>
+                    <td class="ps-3 fw-semibold text-nowrap">${TIPOS[tipo]} ${n}</td>
+                    <td>${field(`${key}__matricula`, 'maxlength="20" aria-label="Matrícula" inputmode="numeric" autocomplete="off" data-matricula-lookup')}</td>
+                    <td>${field(`${key}__nome`, 'maxlength="200" aria-label="Nome" autocomplete="off" data-matricula-nome')}</td>
+                    <td><select class="form-select form-select-sm" name="${key}__motivo" data-motivo aria-label="Motivo">
+                        ${Object.entries(MOTIVOS).map(([k, v]) => `<option value="${k}" ${k === motivo ? 'selected' : ''}>${v}</option>`).join('')}
+                    </select></td>
+                    <td>${field(`${key}__patrimonio`, `list="patrimonios-filial" maxlength="50" aria-label="Patrimônio a substituir" data-pat ${motivo === 'troca' ? 'required' : 'disabled placeholder="só na Troca"'}`)}</td>
+                </tr>`);
+                if (tipo === 'desktop') {
+                    monitores++;
+                    rows.push(`<tr class="bg-body-tertiary" data-parent="${key}">
+                        <td class="ps-4 small text-nowrap"><i class="bi bi-arrow-return-right me-1"></i>Monitor do desktop ${n}</td>
+                        <td colspan="3" class="small text-secondary">Mesmo colaborador do desktop ${n} (gerado automaticamente).</td>
+                        <td>${field(`${key}-monitor__patrimonio`, 'list="patrimonios-filial" maxlength="50" placeholder="opcional: trocar o monitor" aria-label="Monitor a substituir"')}</td>
+                    </tr>`);
+                }
+            }
+        }
+        if (monitores) parts.push(`${monitores} monitor(es) dos desktops`);
+        vagas.innerHTML = rows.join('');
+        noVagas.classList.toggle('d-none', rows.length > 0);
+        summary.textContent = parts.length ? `Total: ${parts.join(', ')} — ${rows.length} vaga(s).` : '';
+        checkObs();
+    }
+
+    function checkObs() {
+        const empty = [...vagas.querySelectorAll('tr[data-vaga]')].some((tr) =>
+            !tr.querySelector('[name$="__matricula"]').value.trim() || !tr.querySelector('[name$="__nome"]').value.trim());
+        obsRequired.classList.toggle('d-none', !empty);
+        obs.required = empty;
+    }
+
+    linhas.addEventListener('change', render);
+    linhas.addEventListener('input', (e) => { if (e.target.name === 'linha_qtd') render(); });
+    linhas.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-remove]');
+        if (btn) { btn.parentElement.remove(); render(); }
+    });
+    document.querySelector('[data-add-line]').addEventListener('click', () => { addLine(); render(); });
+    vagas.addEventListener('input', checkObs);
+    vagas.addEventListener('change', (e) => {
+        if (!e.target.matches('[data-motivo]')) return;
+        const pat = e.target.closest('tr').querySelector('[data-pat]');
+        const troca = e.target.value === 'troca';
+        pat.disabled = !troca; pat.required = troca;
+        pat.placeholder = troca ? '' : 'só na Troca';
+        if (!troca) pat.value = '';
+    });
+
+    (initialLines.length ? initialLines : [['notebook', 1]]).forEach(([t, q]) => addLine(t, q));
+    render();
+})();
+</script>
+{% endif %}
+{% endblock %}

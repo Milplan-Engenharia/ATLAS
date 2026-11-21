@@ -106,6 +106,13 @@ _CATEGORIES = (
                 "Devolução de itens locados da EMC pelas obras à sede, com o andamento até a EMC.",
             ),
             ToolModule(
+                "locacao",
+                "Solicitar Locação",
+                "locacao.index",
+                "Pedido de equipamentos locados da EMC (desktop, monitor, notebook, tablet), com aprovação da sede e o "
+                "recebimento de cada vaga.",
+            ),
+            ToolModule(
                 "desbloqueio",
                 "Bloqueio/Desbloqueio",
                 "desbloqueio.index",

@@ -353,6 +353,11 @@
     }
 
     matricula.addEventListener('change', () => lookup(false));
+    let timer = null;  // ao digitar: busca depois de uma pausa (como nas outras telas com matrícula)
+    matricula.addEventListener('input', () => {
+        clearTimeout(timer);
+        if (matricula.value.trim().length >= 3) timer = setTimeout(() => lookup(false), 600);
+    });
     matricula.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); lookup(true); } });
     buscar.addEventListener('click', () => lookup(true));
     form.addEventListener('submit', () => {

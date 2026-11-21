@@ -251,13 +251,14 @@
                     <div class="list-group position-absolute w-100 shadow d-none" style="z-index: 1060; max-height: 260px; overflow-y: auto;" data-resultados></div>
                     <div class="form-text">Cadastro de colaboradores do Protheus (último snapshot do Faturamento Microsoft). Também dá para digitar direto nos campos abaixo.</div>
                 </div>
-                <div class="row g-3" data-campos-colab>
+                <div class="row g-3" data-campos-colab data-matricula-scope>
                     <div class="col-md-3"><label for="c_matricula" class="form-label">Matrícula</label>
-                        <input type="text" class="form-control" id="c_matricula" name="matricula" maxlength="20"></div>
+                        <input type="text" class="form-control" id="c_matricula" name="matricula" maxlength="20" autocomplete="off" data-matricula-lookup>
+                        <div class="form-text" data-matricula-hint></div></div>
                     <div class="col-md-6"><label for="c_nome" class="form-label">Nome</label>
-                        <input type="text" class="form-control" id="c_nome" name="colaborador" maxlength="255"></div>
+                        <input type="text" class="form-control" id="c_nome" name="colaborador" maxlength="255" data-matricula-nome></div>
                     <div class="col-md-3"><label for="c_cc" class="form-label">Centro de custo</label>
-                        <input type="text" class="form-control" id="c_cc" name="centro_custo" maxlength="50"></div>
+                        <input type="text" class="form-control" id="c_cc" name="centro_custo" maxlength="50" data-matricula-cc></div>
                     <div class="col-md-4"><label for="c_desde" class="form-label">A partir de</label>
                         <input type="date" class="form-control" id="c_desde" name="desde" value="{{ today.isoformat() }}"></div>
                     <div class="col-md-8"><label for="c_obs" class="form-label">Observação</label>
@@ -324,9 +325,11 @@ document.addEventListener("DOMContentLoaded", function () {
                         a.textContent = e.matricula + " — " + e.nome + (e.centro_custo ? " · CC " + e.centro_custo : "") + (e.filial ? " · filial " + e.filial : "") + (e.demitido ? " (desligado)" : "");
                         if (e.demitido) a.classList.add("text-danger");
                         a.addEventListener("click", function () {
-                            document.getElementById("c_matricula").value = e.matricula;
-                            document.getElementById("c_nome").value = e.nome;
-                            document.getElementById("c_cc").value = e.centro_custo;
+                            // dataset: o nome/CC escolhidos aqui podem ser trocados se a matrícula for redigitada (atlas-matricula.js).
+                            var mat = document.getElementById("c_matricula"), nome = document.getElementById("c_nome"), cc = document.getElementById("c_cc");
+                            mat.value = mat.dataset.matriculaLast = e.matricula;
+                            nome.value = nome.dataset.matriculaFilled = e.nome;
+                            cc.value = cc.dataset.matriculaFilled = e.centro_custo || "";
                             box.classList.add("d-none");
                             busca.value = "";
                         });

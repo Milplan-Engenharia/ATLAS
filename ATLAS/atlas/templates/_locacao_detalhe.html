@@ -1,0 +1,209 @@
+{# Conteúdo do pop-up de uma solicitação de locação (rota locacao.detalhe). #}
+{% set back = url_for('locacao.index', abrir=req.id) %}
+<div class="modal-header">
+    <h5 class="modal-title" id="locacao-modal-title">
+        <i class="bi bi-box-arrow-in-right me-1"></i>Locação {{ req.numero }}
+        <span class="badge text-bg-{{ req.status_color }} ms-1 fw-normal">{{ req.status_label }}</span>
+        {% set saldo = req.saldo_by_tipo() %}
+        {% if saldo and req.status in ('enviada_emc', 'parcial') %}
+        <span class="badge text-bg-light border ms-1 fw-normal">Saldo a receber:
+            {% for t, n in saldo.items() %}{{ n }} {{ tipo_labels.get(t, t)|lower }}{{ ', ' if not loop.last }}{% endfor %}</span>
+        {% endif %}
+    </h5>
+    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+</div>
+<div class="modal-body">
+    <dl class="row small mb-3">
+        <dt class="col-sm-2 text-secondary fw-normal">Filial</dt><dd class="col-sm-4">{{ req.filial }} <span class="text-secondary">(contrato EMC {{ req.numero_contrato or '—' }})</span></dd>
+        <dt class="col-sm-2 text-secondary fw-normal">Solicitante</dt><dd class="col-sm-4">{{ req.requested_by_name or req.requested_by }} <span class="text-secondary">({{ req.requested_by }}, {{ 'obra' if req.requested_by_perfil == 'obra' else 'sede' }})</span></dd>
+        <dt class="col-sm-2 text-secondary fw-normal">Data</dt><dd class="col-sm-4">{{ req.requested_at|brt }}</dd>
+        <dt class="col-sm-2 text-secondary fw-normal">"De Acordo"</dt>
+        <dd class="col-sm-4">{% if req.de_acordo_file %}<a href="{{ url_for('locacao.de_acordo', request_id=req.id) }}" target="_blank" rel="noopener"><i class="bi bi-paperclip me-1"></i>{{ req.de_acordo_name }}</a>
+            · <a href="{{ url_for('locacao.de_acordo', request_id=req.id, baixar=1) }}">baixar</a>{% else %}—{% endif %}</dd>
+        {% if req.approved_at %}<dt class="col-sm-2 text-secondary fw-normal">Aprovação</dt><dd class="col-sm-4">{{ req.approved_by }} em {{ req.approved_at|brt }}</dd>{% endif %}
+        {% if req.sent_at %}<dt class="col-sm-2 text-secondary fw-normal">Enviada à EMC</dt><dd class="col-sm-4">{{ req.sent_at|brt }}</dd>{% endif %}
+        {% if req.observacao %}<dt class="col-sm-2 text-secondary fw-normal">Observação</dt><dd class="col-sm-10">{{ req.observacao }}</dd>{% endif %}
+    </dl>
+
+    {% if req.status == 'rejeitada' %}
+    <div class="alert alert-danger small"><strong>Rejeitada</strong> por {{ req.rejected_by }} em {{ req.rejected_at|brt }}: {{ req.rejection_reason }}
+        {% if can_edit %}<a href="{{ url_for('locacao.corrigir', request_id=req.id) }}" class="alert-link ms-2">Corrigir e reenviar</a>{% endif %}</div>
+    {% endif %}
+    {% if req.send_error and req.status == 'aprovada' %}
+    <div class="alert alert-warning small"><strong>E-mail para a EMC não enviado:</strong> {{ req.send_error }}</div>
+    {% endif %}
+    {% if req.closed_at %}
+    <div class="alert alert-secondary small"><strong>Saldo encerrado</strong> por {{ req.closed_by }} em {{ req.closed_at|brt }}: {{ req.closed_reason }}</div>
+    {% endif %}
+
+    {% for s in req.slots if s.patrimonio_substituir and s.status == 'concluido' %}
+        {% set ret = returns.get(s.id) %}
+        {% if ret %}
+        <div class="alert alert-success small py-2"><i class="bi bi-link-45deg me-1"></i>Troca de {{ slot_label(s) }}: o patrimônio {{ s.patrimonio_substituir }} está na devolução
+            <a href="{{ url_for('devolucao.index', abrir=ret.id) }}" class="alert-link">{{ ret.numero }}</a>.</div>
+        {% else %}
+        <div class="alert alert-warning small py-2 d-flex flex-wrap align-items-center gap-2"><i class="bi bi-arrow-repeat"></i>
+            <span><strong>Devolução pendente:</strong> {{ slot_label(s) }} recebeu {{ s.patrimonio }}; falta devolver o patrimônio <strong>{{ s.patrimonio_substituir }}</strong>.</span>
+            <a href="{{ url_for('devolucao.nova', filial=req.filial, patrimonio=s.patrimonio_substituir) }}" class="btn btn-warning btn-sm ms-auto">Solicitar devolução</a>
+        </div>
+        {% endif %}
+    {% endfor %}
+
+    {% if slot %}
+    <h6 class="fw-semibold">Andamento da vaga {{ slot_label(slot) }}
+        <span class="fw-normal text-secondary">{{ slot.motivo_label }}{% if slot.patrimonio %} · patrimônio {{ slot.patrimonio }}{% endif %}</span></h6>
+    <div class="row g-2 mb-3">
+        {% for step in timeline %}
+        <div class="col-6 col-md-4 col-xl">
+            <div class="border rounded p-2 h-100 {{ 'border-primary bg-primary-subtle' if step.current else ('bg-body-tertiary' if step.done else '') }}">
+                <div class="small fw-semibold {{ '' if step.done else 'text-secondary' }}">
+                    <i class="bi {{ 'bi-check-circle-fill text-success' if step.done else 'bi-circle' }} me-1"></i>{{ step.label }}
+                </div>
+                <div class="small text-secondary">{{ step.at|brt if step.at else ('—' if not step.done else '') }}</div>
+                {% if step.days is not none %}
+                <div class="small {{ 'fw-semibold' if step.current else 'text-secondary' }}"><i class="bi bi-hourglass-split me-1"></i>{{ step.days }} dia{{ 's' if step.days != 1 }}{{ ' (em andamento)' if step.current }}</div>
+                {% elif step.done and step.status != 'concluido' %}
+                <div class="small text-secondary"><i class="bi bi-skip-forward me-1"></i>etapa pulada</div>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <h6 class="fw-semibold">Vagas ({{ req.slots|length }})
+        <span class="fw-normal small text-secondary">— {% for l in req.lines %}{{ l.quantidade }} {{ tipo_labels.get(l.tipo, l.tipo)|lower }}{{ ' (dos desktops)' if l.origem == 'desktop' }}{{ ', ' if not loop.last }}{% endfor %}</span></h6>
+    {% set editable = can_confirm and patrimonios_by_tipo %}
+    <form method="post" action="{{ url_for('locacao.receber', request_id=req.id) }}" id="vagas-form">
+    <input type="hidden" name="voltar" value="{{ back }}">
+    <div class="table-responsive mb-2">
+        <table class="table table-sm table-striped align-middle mb-0">
+            <thead class="table-light">
+                <tr><th>Vaga</th><th>Colaborador</th><th>Motivo</th><th>Patrimônio recebido</th><th>Remessa</th>
+                    <th title="Usuário logado na máquina com esta série no Absolute (só para conferência)">Absolute</th>
+                    <th>Status</th><th class="text-nowrap">Dias</th>{% if editable %}<th class="text-center" title="Marque as vagas cujo equipamento chegou ao colaborador">Recebido</th>{% endif %}{% if is_sede %}<th></th>{% endif %}</tr>
+            </thead>
+            <tbody>
+                {% for s in req.slots %}
+                {% set item = items.get(s.remessa_item_id) %}
+                {% set dev = absolute.get(s.id) %}
+                <tr class="{{ 'table-primary' if slot and s.id == slot.id }}">
+                    <td class="text-nowrap"><a href="#" data-locacao="{{ url_for('locacao.detalhe', request_id=req.id, vaga=s.id) }}">{{ slot_name(s) }}</a>
+                        {% if s.parent_slot_id %}<div class="small text-secondary">monitor do desktop</div>{% endif %}</td>
+                    <td>{{ s.colaborador or '—' }}</td>
+                    <td>{{ s.motivo_label }}{% if s.patrimonio_substituir %}<div class="small text-secondary">substitui {{ s.patrimonio_substituir }}</div>{% endif %}</td>
+                    <td>
+                        {% if editable and s.tipo in patrimonios_by_tipo and s.status != 'concluido' and not s.is_cancelled %}
+                        <select class="form-select form-select-sm" name="vaga_{{ s.id }}" aria-label="Patrimônio da vaga" style="min-width:130px">
+                            <option value="" {{ 'selected' if not s.patrimonio }}>(sem patrimônio)</option>
+                            {% for p in patrimonios_by_tipo[s.tipo] %}<option value="{{ p }}" {{ 'selected' if p == s.patrimonio }}>{{ p }}</option>{% endfor %}
+                        </select>
+                        {% else %}<span class="fw-semibold">{{ s.patrimonio or '—' }}</span>{% endif %}
+                        {% if item and item.modelo %}<div class="small text-secondary">{{ item.modelo }}</div>{% endif %}
+                    </td>
+                    <td class="small">{% if item %}NF {{ item.remessa.nf_numero }}{% if item.remessa.os_numero %}<div class="text-secondary">O.S. {{ item.remessa.os_numero }}</div>{% endif %}
+                        <div class="text-secondary">{{ item.vinculo_label }}</div>{% else %}—{% endif %}</td>
+                    <td class="small">{% if dev %}{{ dev.current_username or '(sem usuário)' }}<div class="text-secondary">{{ dev.device_name }}</div>{% else %}—{% endif %}</td>
+                    <td><span class="badge text-bg-{{ s.status_color }}">{{ s.status_label }}</span>
+                        <div class="small text-secondary">desde {{ s.status_since|brt }}</div>
+                        {% if s.sent_obra_source %}<div class="small text-secondary">{{ s.sent_obra_source }}</div>{% endif %}</td>
+                    {% set days = s.stage_days() %}
+                    <td class="small text-nowrap">total {{ days.total if days.total is not none else '—' }}</td>
+                    {% if editable %}<td class="text-center">{% if s.patrimonio and s.status != 'concluido' %}<input class="form-check-input" type="checkbox" name="concluir" value="{{ s.id }}" aria-label="Recebido">{% endif %}</td>{% endif %}
+                    {% if is_sede %}
+                    <td class="text-nowrap">
+                        {% if s.patrimonio and s.status == 'remessa_emitida' and s.needs_sede_stage %}
+                        <button type="submit" form="sede-{{ s.id }}" class="btn btn-outline-primary btn-sm py-0" title="Confirmar que chegou à TI da sede">Recebido na sede</button>
+                        {% endif %}
+                        {% if s.patrimonio and s.status in ('remessa_emitida', 'recebido_sede') %}
+                        <button type="submit" form="envio-{{ s.id }}" class="btn btn-outline-primary btn-sm py-0" title="Confirmar o envio à obra (quando não houver mapa/comprovante)">Enviado à obra</button>
+                        {% endif %}
+                        {% if item and s.status != 'concluido' %}
+                        <button type="submit" form="desv-{{ s.id }}" class="btn btn-outline-danger btn-sm py-0" title="Tirar o patrimônio desta vaga (volta ao saldo)"><i class="bi bi-x-lg"></i></button>
+                        {% endif %}
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if editable %}
+    <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
+        <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-check2-all me-1"></i>Confirmar recebimento das marcadas</button>
+        {% if is_sede %}
+        <button type="submit" class="btn btn-outline-primary btn-sm" formaction="{{ url_for('locacao.reorganizar', request_id=req.id) }}"><i class="bi bi-arrow-left-right me-1"></i>Salvar troca de patrimônios entre vagas</button>
+        {% endif %}
+        <span class="small text-secondary">Para trocar as máquinas entre colaboradores, mude o patrimônio das vagas (do mesmo tipo) — a troca fica no histórico.</span>
+    </div>
+    {% endif %}
+    </form>
+    {% if is_sede %}
+        {% for s in req.slots if s.patrimonio %}
+        <form method="post" action="{{ url_for('locacao.vaga_sede', slot_id=s.id) }}" id="sede-{{ s.id }}"><input type="hidden" name="voltar" value="{{ back }}"></form>
+        <form method="post" action="{{ url_for('locacao.vaga_envio_obra', slot_id=s.id) }}" id="envio-{{ s.id }}"><input type="hidden" name="voltar" value="{{ back }}"></form>
+        {% if s.remessa_item_id %}
+        <form method="post" action="{{ url_for('locacao.item_desvincular', item_id=s.remessa_item_id) }}" id="desv-{{ s.id }}"
+              data-confirm="Desvincular o patrimônio {{ s.patrimonio }} desta vaga? Ele vai para Recebidos sem solicitação e a vaga volta ao saldo."></form>
+        {% endif %}
+        {% endfor %}
+    {% endif %}
+
+    {% if can_approve %}
+    <div class="card card-outline card-warning mb-3">
+        <div class="card-header"><h3 class="card-title fw-semibold">Aprovação da sede</h3></div>
+        <div class="card-body d-flex flex-wrap gap-3 align-items-start">
+            <form method="post" action="{{ url_for('locacao.aprovar', request_id=req.id) }}">
+                <input type="hidden" name="voltar" value="{{ back }}">
+                <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-check-lg me-1"></i>Aprovar e enviar à EMC</button>
+            </form>
+            <form method="post" action="{{ url_for('locacao.rejeitar', request_id=req.id) }}" class="flex-grow-1">
+                <input type="hidden" name="voltar" value="{{ back }}">
+                <div class="input-group input-group-sm">
+                    <input type="text" class="form-control" name="justificativa" required maxlength="2000" placeholder="Justificativa da rejeição (obrigatória)" aria-label="Justificativa">
+                    <button type="submit" class="btn btn-outline-danger"><i class="bi bi-x-lg me-1"></i>Rejeitar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if is_sede and req.status in ('enviada_emc', 'parcial') and req.saldo_total %}
+    <form method="post" action="{{ url_for('locacao.encerrar_saldo', request_id=req.id) }}" class="mb-3"
+          data-confirm="Encerrar o saldo de {{ req.saldo_total }} vaga(s) de {{ req.numero }}? Patrimônios que chegarem depois não entram mais nela.">
+        <input type="hidden" name="voltar" value="{{ back }}">
+        <div class="input-group input-group-sm" style="max-width:720px">
+            <input type="text" class="form-control" name="motivo" required maxlength="2000" placeholder="Motivo (ex.: EMC informou que não vai atender)" aria-label="Motivo do encerramento">
+            <button type="submit" class="btn btn-outline-dark"><i class="bi bi-slash-circle me-1"></i>Encerrar saldo restante</button>
+        </div>
+    </form>
+    {% endif %}
+
+    <h6 class="fw-semibold">Histórico</h6>
+    <ul class="list-unstyled small mb-0">
+        {% for e in req.events|reverse %}
+        <li class="mb-1"><span class="text-secondary">{{ e.at|brt }}</span> —
+            <span class="badge text-bg-light border">{{ e.status_label }}</span>
+            {{ e.note or '' }} <span class="text-secondary">({{ e.performed_by or '—' }})</span></li>
+        {% endfor %}
+    </ul>
+</div>
+<div class="modal-footer">
+    {% if can_delete %}
+    <form method="post" action="{{ url_for('locacao.excluir', request_id=req.id) }}" class="me-2"
+          data-confirm="Excluir a solicitação {{ req.numero }} ({{ req.filial }})? Ela sai da lista e do saldo; o histórico fica guardado.">
+        <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-trash me-1"></i>Excluir</button>
+    </form>
+    {% endif %}
+    {% if can_edit %}<a href="{{ url_for('locacao.corrigir', request_id=req.id) }}" class="btn btn-primary btn-sm"><i class="bi bi-pencil me-1"></i>Corrigir e reenviar</a>{% endif %}
+    {% if is_sede %}
+    <a href="{{ url_for('locacao.email_preview', request_id=req.id) }}" class="btn btn-outline-secondary btn-sm me-auto"><i class="bi bi-envelope me-1"></i>Ver e-mail para a EMC</a>
+    {% if req.status == 'aprovada' %}
+    <form method="post" action="{{ url_for('locacao.enviar_emc', request_id=req.id) }}">
+        <input type="hidden" name="voltar" value="{{ back }}">
+        <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-send me-1"></i>Enviar à EMC</button>
+    </form>
+    {% endif %}
+    {% else %}<span class="me-auto"></span>{% endif %}
+    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Fechar</button>
+</div>

@@ -184,13 +184,18 @@ class SendResult:
 
 
 def _send_logged(kind: str, account: EmailAccount | None, to: list[str], subject: str, html: str,
-                 triggered_by: str, filial: str | None = None) -> SendResult:
+                 triggered_by: str, filial: str | None = None, cc: list[str] | None = None,
+                 attachments: list[tuple[str, bytes, str]] | None = None, link: str | None = None) -> SendResult:
+    """Envia, grava no email_log e põe no sininho de cada destinatário que é usuário do ATLAS
+    (atlas/avisos.py; `link` = tela do ATLAS que a notificação abre)."""
+    from atlas import avisos
+
     error = None
     if account is None:
         error = "nenhuma conta de envio selecionada"
     else:
         try:
-            send_mail(account, to, subject, html)
+            send_mail(account, to, subject, html, cc=cc, attachments=attachments)
         except MailError as exc:
             error = str(exc)
         except Exception as exc:  # cifra corrompida etc. — não derruba a tarefa
@@ -201,13 +206,18 @@ def _send_logged(kind: str, account: EmailAccount | None, to: list[str], subject
             kind=kind,
             filial=filial,
             account=account.display[:255] if account else None,
-            recipients="; ".join(to),
+            recipients="; ".join(to) + (f" (cópia: {'; '.join(cc)})" if cc else ""),
             subject=subject[:500],
             status="erro" if error else "ok",
             error=error,
             triggered_by=triggered_by[:80],
         )
     )
+    try:
+        with db.session.begin_nested():
+            avisos.record(kind, [*to, *(cc or [])], subject, html, link=link, email_status="erro" if error else "ok")
+    except Exception:  # o sininho nunca impede o registro do envio
+        log.exception("Erro ao gravar a notificação do sininho")
     db.session.commit()
     if error:
         return SendResult("erro", error)
@@ -340,7 +350,7 @@ def notify_new_pending(triggered_by: str = SCHEDULED) -> SendResult | None:
         else f"ATLAS | {count} solicitações de desbloqueio aguardando aprovação"
     )
     subject, html = _approval_email("email/aprovacao_nova.html", requests, subject)
-    result = _send_logged(EmailLog.KIND_APROVACAO_NOVA, cfg.account, to, subject, html, triggered_by)
+    result = _send_logged(EmailLog.KIND_APROVACAO_NOVA, cfg.account, to, subject, html, triggered_by, link="/geral/#pendentes")
     if result.status == "ok":
         now = datetime.utcnow()
         for request in requests:
@@ -359,7 +369,8 @@ def send_approval_report(triggered_by: str = SCHEDULED, manual: bool = False) ->
         return SendResult("vazio", "nenhuma solicitação aguardando aprovação: e-mail não enviado")
     subject = f"ATLAS | Solicitações de desbloqueio aguardando aprovação ({len(requests)})"
     subject, html = _approval_email("email/aprovacoes_relatorio.html", requests, subject)
-    return _send_logged(EmailLog.KIND_APROVACOES_RELATORIO, cfg.account, to, subject, html, triggered_by)
+    return _send_logged(EmailLog.KIND_APROVACOES_RELATORIO, cfg.account, to, subject, html, triggered_by,
+                        link="/geral/#pendentes")
 
 
 # --- licenças de software vencendo ----------------------------------------------------
@@ -492,7 +503,8 @@ def send_license_alerts(triggered_by: str = SCHEDULED, manual: bool = False) -> 
     delivered, failed, errors, branches_sent = set(), set(), [], []
     for filial, to, group in targets:
         subject, html = _license_email(group, filial, filial_by_license)
-        result = _send_logged(EmailLog.KIND_LICENCAS, cfg.account, to, subject, html, triggered_by, filial)
+        result = _send_logged(EmailLog.KIND_LICENCAS, cfg.account, to, subject, html, triggered_by, filial,
+                              link="/softwares/contratados/")
         ids = {lic.id for lic, _left, _reached in group}
         if result.status == "ok":
             delivered |= ids
@@ -532,6 +544,15 @@ def run_scheduled(now_local: datetime | None = None) -> list[str]:
         return []
     now_local = now_local or now_brasilia()
     lines = []
+    try:  # sininho do topo: notificações com mais de 180 dias saem (atlas/avisos.py)
+        from atlas.avisos import purge_old
+
+        purged = purge_old()
+        if purged:
+            lines.append(f"Sininho: {purged} notificação(ões) antiga(s) apagada(s).")
+    except Exception:
+        db.session.rollback()
+        log.exception("Erro ao apagar notificações antigas do sininho")
 
     cfg = get_inconformity_config()
     if cfg.enabled and due_occurrence(cfg, now_local):

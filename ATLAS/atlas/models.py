@@ -260,6 +260,17 @@ class EmcCredential(db.Model):
     updated_by = db.Column(db.String(80), nullable=True)
     # Dias que os snapshots diários da API ficam guardados (1 a 180), como os do Microsoft.
     snapshot_retention_days = db.Column(db.Integer, nullable=False, default=90)
+    # Dispositivos > Solicitar Locação (atlas/locacoes.py): endereços da EMC que recebem as
+    # solicitações (separados por ";") e a conta do ATLAS que envia.
+    locacao_emails = db.Column(db.Text, nullable=True)
+    locacao_account_id = db.Column(db.Integer, db.ForeignKey("email_accounts.id"), nullable=True)
+    # Modelo do e-mail (vazio = padrão de atlas/locacoes.py; marcadores {{ nome }}).
+    locacao_subject_template = db.Column(db.String(500), nullable=True)
+    locacao_body_template = db.Column(db.Text, nullable=True)
+    locacao_template_updated_at = db.Column(db.DateTime, nullable=True)
+    locacao_template_updated_by = db.Column(db.String(80), nullable=True)
+
+    locacao_account = db.relationship("EmailAccount")
 
     def is_configured(self) -> bool:
         return bool(self.cnpj and self.api_key_encrypted)
@@ -645,6 +656,10 @@ class EmcContractItem(db.Model):
     valor = db.Column(db.Float, nullable=True)
     data_inicio = db.Column(db.String(20), nullable=True)
     cnpj = db.Column(db.String(20), nullable=True)
+    # Número da NF de remessa (nNF da NF-e "Remessa de Locação"; 0/vazio em itens antigos) e
+    # data de troca, da API — ligam o item às remessas da Solicitar Locação (atlas/locacoes.py).
+    nf_remessa = db.Column(db.String(20), nullable=True, index=True)
+    data_troca = db.Column(db.String(20), nullable=True)
     last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
@@ -802,6 +817,15 @@ class EmcReceiptConfig(db.Model):
     last_error = db.Column(db.Text, nullable=True)
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
+    # NF-e de remessa de locação (XML anexo) -> Solicitar Locação (atlas/nfs_emc.py): mesma caixa
+    # e mesmo login; remetente/assunto próprios. Só NF-e do emitente com este CNPJ (vazio = nome
+    # do emitente contém "EMC") e natureza "Remessa de Locação".
+    nf_sender = db.Column(db.String(255), nullable=True)
+    nf_subject_contains = db.Column(db.String(255), nullable=True)
+    nf_emitente_cnpj = db.Column(db.String(20), nullable=True)
+    nf_process_since = db.Column(db.DateTime, nullable=True)  # UTC
+    nf_last_checked_at = db.Column(db.DateTime, nullable=True)
+    nf_last_error = db.Column(db.Text, nullable=True)
 
     def is_configured(self) -> bool:
         return bool(self.mailbox and self.sender and self.updated_at)
@@ -1492,6 +1516,8 @@ class EmailLog(db.Model):
     KIND_ACESSO = "acesso"
     KIND_DEVOLUCAO = "devolucao"
     KIND_NOVIDADES = "novidades"
+    KIND_LOCACAO = "locacao"
+    KIND_LOCACAO_AVISO = "locacao_aviso"
     KIND_LABELS = {
         KIND_INCONFORMIDADES: "Inconformidades",
         KIND_APROVACAO_NOVA: "Nova aprovação pendente",
@@ -1503,6 +1529,8 @@ class EmailLog(db.Model):
         KIND_ACESSO: "Pedido de acesso",
         KIND_DEVOLUCAO: "Devolução (sininho)",
         KIND_NOVIDADES: "Novidades: rascunho para revisar",
+        KIND_LOCACAO: "Solicitação de locação (EMC)",
+        KIND_LOCACAO_AVISO: "Locação (sininho)",
     }
 
     id = db.Column(db.Integer, primary_key=True)
@@ -2343,6 +2371,48 @@ class ReturnNotificationConfig(db.Model):
     account = db.relationship("EmailAccount")
 
 
+class RentalSlotWatch(db.Model):
+    """Sininho da tela Solicitar Locação: quem ligou recebe e-mail (e aviso no sininho do topo) a
+    cada mudança de status da vaga (atlas/locacoes.py::notify_watchers). O solicitante já começa
+    com o sininho ligado nas vagas que pediu."""
+
+    __tablename__ = "rental_slot_watches"
+    __table_args__ = (db.UniqueConstraint("slot_id", "user_id", name="uq_rental_slot_watch"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    slot_id = db.Column(db.Integer, db.ForeignKey("rental_slots.id"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    user = db.relationship("User")
+    slot = db.relationship("RentalSlot")
+
+
+class UserNotification(db.Model):
+    """Sininho do topo (atlas/avisos.py): uma linha por usuário do ATLAS para cada e-mail que o
+    ATLAS mandou a ele (para ou cópia), gravada em notifications._send_logged — e também quando o
+    e-mail não saiu (falha ou modo de teste). Código de verificação do login não entra."""
+
+    __tablename__ = "user_notifications"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)  # UTC
+    kind = db.Column(db.String(30), nullable=False)  # EmailLog.KIND_*
+    title = db.Column(db.String(500), nullable=False)  # assunto do e-mail
+    summary = db.Column(db.String(500), nullable=True)  # começo do texto do e-mail
+    html = db.Column(db.Text, nullable=True)  # corpo do e-mail (aberto num iframe isolado)
+    link = db.Column(db.String(500), nullable=True)  # caminho dentro do ATLAS ("/locacao/?abrir=3")
+    email_status = db.Column(db.String(10), nullable=True)  # "ok" | "erro" | "teste"
+    read_at = db.Column(db.DateTime, nullable=True, index=True)
+
+    user = db.relationship("User")
+
+    @property
+    def kind_label(self) -> str:
+        return EmailLog.KIND_LABELS.get(self.kind, self.kind)
+
+
 class MfaConfig(db.Model):
     """Verificação em duas etapas no login (Configurações > Contas de E-mail). Linha única (id=1).
 
@@ -2626,3 +2696,437 @@ class PatchNoteLog(db.Model):
     detail = db.Column(db.Text, nullable=True)
     performed_by = db.Column(db.String(80), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
+# ---------------------------------------------------------------------------------------
+# Dispositivos > Solicitar Locação (equipamentos locados da EMC) — regras em atlas/locacoes.py
+# ---------------------------------------------------------------------------------------
+
+
+class RentalRequest(db.Model):
+    """Solicitação de locação de equipamentos à EMC (número LOC-000123).
+
+    Obra abre -> sede aprova (ou rejeita com justificativa; a obra corrige e reenvia) -> o ATLAS
+    manda o e-mail à EMC. Solicitação aberta pela sede vai direto à EMC. Depois, as remessas da
+    EMC (NF-e "Remessa de Locação", atlas/nfs_emc.py, ou a API) preenchem as vagas pelo saldo
+    por tipo. O andamento de cada equipamento fica na vaga (RentalSlot)."""
+
+    __tablename__ = "rental_requests"
+
+    STATUS_AGUARDANDO = "aguardando_aprovacao"
+    STATUS_REJEITADA = "rejeitada"
+    STATUS_REENVIADA = "reenviada"  # corrigida pela obra, aguardando nova aprovação
+    STATUS_APROVADA = "aprovada"  # aprovada, e-mail para a EMC ainda não enviado (falha/configuração)
+    STATUS_ENVIADA = "enviada_emc"
+    STATUS_PARCIAL = "parcial"
+    STATUS_ATENDIDA = "atendida"
+    STATUS_ENCERRADA = "encerrada"  # saldo restante encerrado pela sede
+    STATUS_ORDER = (STATUS_AGUARDANDO, STATUS_REJEITADA, STATUS_REENVIADA, STATUS_APROVADA, STATUS_ENVIADA,
+                    STATUS_PARCIAL, STATUS_ATENDIDA, STATUS_ENCERRADA)
+    STATUS_LABELS = {
+        STATUS_AGUARDANDO: "Aguardando aprovação",
+        STATUS_REJEITADA: "Rejeitada",
+        STATUS_REENVIADA: "Reenviada",
+        STATUS_APROVADA: "Aprovada — envio à EMC pendente",
+        STATUS_ENVIADA: "Enviada à EMC",
+        STATUS_PARCIAL: "Parcialmente atendida",
+        STATUS_ATENDIDA: "Atendida",
+        STATUS_ENCERRADA: "Encerrada com saldo",
+    }
+    STATUS_COLORS = {
+        STATUS_AGUARDANDO: "warning",
+        STATUS_REJEITADA: "danger",
+        STATUS_REENVIADA: "warning",
+        STATUS_APROVADA: "secondary",
+        STATUS_ENVIADA: "info",
+        STATUS_PARCIAL: "primary",
+        STATUS_ATENDIDA: "success",
+        STATUS_ENCERRADA: "dark",
+    }
+    AWAITING_APPROVAL = (STATUS_AGUARDANDO, STATUS_REENVIADA)
+    OPEN_AT_EMC = (STATUS_ENVIADA, STATUS_PARCIAL)  # com saldo a receber
+
+    id = db.Column(db.Integer, primary_key=True)
+    filial = db.Column(db.String(120), nullable=False, index=True)
+    numero_contrato = db.Column(db.String(50), nullable=True)  # contrato(s) EMC da filial (de-para)
+    requested_by = db.Column(db.String(80), nullable=False)
+    requested_by_name = db.Column(db.String(200), nullable=True)
+    requested_by_email = db.Column(db.String(255), nullable=True)
+    requested_by_perfil = db.Column(db.String(10), nullable=False, default="obra")  # User.PERFIL_*
+    requested_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
+    observacao = db.Column(db.Text, nullable=True)
+    # "De Acordo" do gerente/responsável: arquivo em instance/locacao_de_acordo/ (fora do git).
+    de_acordo_file = db.Column(db.String(255), nullable=True)
+    de_acordo_name = db.Column(db.String(255), nullable=True)
+    de_acordo_type = db.Column(db.String(100), nullable=True)
+    status = db.Column(db.String(30), nullable=False, default=STATUS_AGUARDANDO, index=True)
+    status_changed_at = db.Column(db.DateTime, nullable=True)
+    approved_at = db.Column(db.DateTime, nullable=True)
+    approved_by = db.Column(db.String(80), nullable=True)
+    rejected_at = db.Column(db.DateTime, nullable=True)
+    rejected_by = db.Column(db.String(80), nullable=True)
+    rejection_reason = db.Column(db.Text, nullable=True)
+    sent_at = db.Column(db.DateTime, nullable=True)  # e-mail para a EMC
+    send_error = db.Column(db.Text, nullable=True)
+    closed_at = db.Column(db.DateTime, nullable=True)  # saldo encerrado
+    closed_by = db.Column(db.String(80), nullable=True)
+    closed_reason = db.Column(db.Text, nullable=True)
+    deleted_at = db.Column(db.DateTime, nullable=True, index=True)  # exclusão lógica
+    deleted_by = db.Column(db.String(80), nullable=True)
+
+    lines = db.relationship("RentalRequestLine", cascade="all, delete-orphan", order_by="RentalRequestLine.id",
+                            back_populates="request")
+    slots = db.relationship("RentalSlot", cascade="all, delete-orphan", order_by="RentalSlot.position",
+                            back_populates="request")
+    events = db.relationship("RentalRequestEvent", cascade="all, delete-orphan",
+                             order_by="RentalRequestEvent.id", back_populates="request")
+
+    @property
+    def numero(self) -> str:
+        return f"LOC-{self.id:06d}"
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def status_color(self) -> str:
+        return self.STATUS_COLORS.get(self.status, "secondary")
+
+    @property
+    def awaiting_approval(self) -> bool:
+        return self.status in self.AWAITING_APPROVAL
+
+    def saldo_by_tipo(self) -> dict[str, int]:
+        """Vagas ainda sem patrimônio (e sem saldo encerrado), por tipo."""
+        result: dict[str, int] = {}
+        for s in self.slots:
+            if s.is_open:
+                result[s.tipo] = result.get(s.tipo, 0) + 1
+        return result
+
+    @property
+    def saldo_total(self) -> int:
+        return sum(self.saldo_by_tipo().values())
+
+
+class RentalRequestLine(db.Model):
+    """Linha pedida (tipo + quantidade). `origem` = "desktop": monitores gerados pelos desktops."""
+
+    __tablename__ = "rental_request_lines"
+
+    ORIGEM_PEDIDO = "pedido"
+    ORIGEM_DESKTOP = "desktop"
+
+    id = db.Column(db.Integer, primary_key=True)
+    request_id = db.Column(db.Integer, db.ForeignKey("rental_requests.id"), nullable=False, index=True)
+    tipo = db.Column(db.String(20), nullable=False)
+    quantidade = db.Column(db.Integer, nullable=False)
+    origem = db.Column(db.String(10), nullable=False, default=ORIGEM_PEDIDO)
+
+    request = db.relationship("RentalRequest", back_populates="lines")
+
+
+class RentalSlot(db.Model):
+    """Vaga: uma unidade pedida, para um colaborador (opcional), com o andamento próprio.
+
+    Status só avança (STATUS_ORDER), como os itens da devolução. Desktop/monitor pulam "Recebido
+    na sede". O monitor gerado por um desktop aponta para ele (`parent_slot_id`) e herda o
+    colaborador."""
+
+    __tablename__ = "rental_slots"
+
+    STATUS_SOLICITADO = "solicitado"
+    STATUS_AGUARDANDO = "aguardando_aprovacao"
+    STATUS_ENVIADO_EMC = "enviado_emc"
+    STATUS_REMESSA = "remessa_emitida"
+    STATUS_RECEBIDO_SEDE = "recebido_sede"
+    STATUS_ENVIADO_OBRA = "enviado_obra"
+    STATUS_CONCLUIDO = "concluido"
+    STATUS_ORDER = (STATUS_SOLICITADO, STATUS_AGUARDANDO, STATUS_ENVIADO_EMC, STATUS_REMESSA,
+                    STATUS_RECEBIDO_SEDE, STATUS_ENVIADO_OBRA, STATUS_CONCLUIDO)
+    STATUS_LABELS = {
+        STATUS_SOLICITADO: "Solicitado",
+        STATUS_AGUARDANDO: "Aguardando aprovação",
+        STATUS_ENVIADO_EMC: "Enviado à EMC",
+        STATUS_REMESSA: "Remessa emitida",
+        STATUS_RECEBIDO_SEDE: "Recebido na sede",
+        STATUS_ENVIADO_OBRA: "Enviado à obra",
+        STATUS_CONCLUIDO: "Concluído",
+    }
+    STATUS_SHORT = {
+        STATUS_SOLICITADO: "1. Solicitado", STATUS_AGUARDANDO: "2. Aprovação", STATUS_ENVIADO_EMC: "3. EMC",
+        STATUS_REMESSA: "4. Remessa", STATUS_RECEBIDO_SEDE: "5. Sede", STATUS_ENVIADO_OBRA: "6. Envio obra",
+    }
+    STATUS_COLORS = {
+        STATUS_SOLICITADO: "secondary",
+        STATUS_AGUARDANDO: "warning",
+        STATUS_ENVIADO_EMC: "info",
+        STATUS_REMESSA: "primary",
+        STATUS_RECEBIDO_SEDE: "primary",
+        STATUS_ENVIADO_OBRA: "primary",
+        STATUS_CONCLUIDO: "success",
+    }
+    MOTIVO_AQUISICAO = "aquisicao"
+    MOTIVO_TROCA = "troca"
+    MOTIVO_LABELS = {MOTIVO_AQUISICAO: "Aquisição", MOTIVO_TROCA: "Troca"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    request_id = db.Column(db.Integer, db.ForeignKey("rental_requests.id"), nullable=False, index=True)
+    position = db.Column(db.Integer, nullable=False, default=0)
+    tipo = db.Column(db.String(20), nullable=False, index=True)  # desktop | monitor | notebook | tablet
+    parent_slot_id = db.Column(db.Integer, nullable=True)  # monitor gerado por este desktop
+    matricula = db.Column(db.String(20), nullable=True)
+    nome = db.Column(db.String(200), nullable=True)
+    motivo = db.Column(db.String(10), nullable=False, default=MOTIVO_AQUISICAO)
+    patrimonio_substituir = db.Column(db.String(50), nullable=True, index=True)
+    status = db.Column(db.String(30), nullable=False, default=STATUS_SOLICITADO)
+    status_changed_at = db.Column(db.DateTime, nullable=True)
+    # Equipamento recebido (remessa da EMC).
+    patrimonio = db.Column(db.String(50), nullable=True, index=True)
+    remessa_item_id = db.Column(db.Integer, nullable=True, index=True)
+    received_sede_at = db.Column(db.DateTime, nullable=True)
+    received_sede_by = db.Column(db.String(80), nullable=True)
+    sent_obra_at = db.Column(db.DateTime, nullable=True)
+    sent_obra_source = db.Column(db.String(200), nullable=True)
+    concluded_at = db.Column(db.DateTime, nullable=True)
+    concluded_by = db.Column(db.String(80), nullable=True)
+    # Saldo encerrado (a EMC não vai atender esta vaga).
+    cancelled_at = db.Column(db.DateTime, nullable=True)
+    cancelled_reason = db.Column(db.String(500), nullable=True)
+
+    request = db.relationship("RentalRequest", back_populates="slots")
+
+    @property
+    def is_open(self) -> bool:
+        """Vaga no saldo a receber."""
+        return self.patrimonio is None and self.cancelled_at is None
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self.cancelled_at is not None and self.patrimonio is None
+
+    @property
+    def status_label(self) -> str:
+        if self.is_cancelled:
+            return "Saldo encerrado"
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def status_color(self) -> str:
+        if self.is_cancelled:
+            return "dark"
+        return self.STATUS_COLORS.get(self.status, "secondary")
+
+    @property
+    def motivo_label(self) -> str:
+        return self.MOTIVO_LABELS.get(self.motivo, self.motivo)
+
+    @property
+    def colaborador(self) -> str:
+        return " - ".join(p for p in (self.matricula, self.nome) if p)
+
+    @property
+    def needs_sede_stage(self) -> bool:
+        """Notebooks/tablets passam pela TI da sede; desktop/monitor vão direto à obra."""
+        return self.tipo in ("notebook", "tablet")
+
+    def stage_starts(self) -> dict:
+        """Dia (Brasília) em que a vaga chegou a cada etapa (pelo histórico)."""
+        from atlas.timezone import to_brasilia
+
+        req = self.request
+        reached = {}
+        for e in (req.events if req else []):
+            if e.slot_id is not None and e.slot_id == self.id and e.status in self.STATUS_LABELS:
+                reached.setdefault(e.status, e.at)
+        if req:
+            reached.setdefault(self.STATUS_SOLICITADO, req.requested_at)
+        rank = self.STATUS_ORDER.index(self.status)
+        return {s: to_brasilia(at).date() for s, at in reached.items()
+                if at and self.STATUS_ORDER.index(s) <= rank}
+
+    def stage_days(self, today=None) -> dict:
+        """Dias em cada etapa, como ReturnRequestItem.stage_days (etapa pulada: None)."""
+        from atlas.timezone import today_brasilia
+
+        today = today or today_brasilia()
+        starts = self.stage_starts()
+        order = [s for s in self.STATUS_ORDER if s in starts]
+        result = {s: None for s in self.STATUS_ORDER if s != self.STATUS_CONCLUIDO}
+        for idx, status in enumerate(order):
+            if status == self.STATUS_CONCLUIDO:
+                continue
+            end = starts[order[idx + 1]] if idx + 1 < len(order) else today
+            result[status] = max((end - starts[status]).days, 0)
+        first = starts.get(self.STATUS_SOLICITADO)
+        end = starts.get(self.STATUS_CONCLUIDO) or today
+        result["total"] = max((end - first).days, 0) if first else None
+        return result
+
+    @property
+    def status_since(self):
+        return self.status_changed_at or (self.request.requested_at if self.request else None)
+
+
+class RentalRequestEvent(db.Model):
+    """Histórico da solicitação de locação (e de cada vaga: `slot_id`)."""
+
+    __tablename__ = "rental_request_events"
+
+    # Eventos da solicitação inteira (além dos status de RentalRequest e RentalSlot).
+    EVENT_LABELS = {
+        "registrada": "Registrada",
+        "aprovada": "Aprovada",
+        "rejeitada": "Rejeitada",
+        "reenviada": "Reenviada",
+        "email": "E-mail à EMC",
+        "email_erro": "Falha no e-mail à EMC",
+        "vinculo": "Patrimônio vinculado",
+        "desvinculo": "Patrimônio desvinculado",
+        "troca": "Patrimônios trocados entre vagas",
+        "saldo": "Saldo encerrado",
+        "excluida": "Excluída",
+        "devolucao": "Devolução ligada",
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    request_id = db.Column(db.Integer, db.ForeignKey("rental_requests.id"), nullable=False, index=True)
+    slot_id = db.Column(db.Integer, nullable=True)
+    status = db.Column(db.String(30), nullable=False)
+    at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
+    performed_by = db.Column(db.String(120), nullable=True)
+    note = db.Column(db.String(1000), nullable=True)
+
+    request = db.relationship("RentalRequest", back_populates="events")
+
+    @property
+    def status_label(self) -> str:
+        return (self.EVENT_LABELS.get(self.status) or RentalSlot.STATUS_LABELS.get(self.status)
+                or RentalRequest.STATUS_LABELS.get(self.status) or self.status)
+
+
+class EmcRemessa(db.Model):
+    """Um envio da EMC = uma NF de remessa de locação (nNF). Vem do XML da NF-e (e-mail) ou, na
+    falta dele, da API (`nfRemessa` de um item novo); o XML completa O.S., movimentação etc."""
+
+    __tablename__ = "emc_remessas"
+
+    ORIGEM_XML = "xml"
+    ORIGEM_API = "api"
+    ORIGEM_LABELS = {ORIGEM_XML: "NF-e (XML)", ORIGEM_API: "API da EMC"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    nf_numero = db.Column(db.String(20), unique=True, nullable=False)
+    chave_nfe = db.Column(db.String(50), nullable=True)
+    emitida_em = db.Column(db.DateTime, nullable=True)  # UTC
+    numero_contrato = db.Column(db.String(50), nullable=True, index=True)
+    filial = db.Column(db.String(120), nullable=True, index=True)
+    os_numero = db.Column(db.String(30), nullable=True, index=True)
+    movimentacao = db.Column(db.String(30), nullable=True)
+    contato = db.Column(db.String(200), nullable=True)
+    destinatario_cnpj = db.Column(db.String(20), nullable=True)
+    destinatario_nome = db.Column(db.String(200), nullable=True)
+    destino_matriz = db.Column(db.Boolean, nullable=True)  # NF para a matriz (notebooks passam pela sede)
+    info_complementar = db.Column(db.Text, nullable=True)
+    loc_citado = db.Column(db.String(20), nullable=True)  # "LOC-000123" escrito no infCpl (só sugere)
+    origem = db.Column(db.String(10), nullable=False, default=ORIGEM_XML)
+    comprovante_em = db.Column(db.Date, nullable=True)  # data de entrega do comprovante
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    items = db.relationship("EmcRemessaItem", cascade="all, delete-orphan", order_by="EmcRemessaItem.id",
+                            back_populates="remessa")
+
+    @property
+    def origem_label(self) -> str:
+        return self.ORIGEM_LABELS.get(self.origem, self.origem)
+
+
+class EmcRemessaItem(db.Model):
+    """Patrimônio de uma remessa e o vínculo com a vaga de uma solicitação de locação."""
+
+    __tablename__ = "emc_remessa_itens"
+    __table_args__ = (db.UniqueConstraint("remessa_id", "patrimonio", name="uq_emc_remessa_item"),)
+
+    VINCULO_AGUARDANDO = "aguardando"  # remessa chegou, comprovante de entrega ainda não
+    VINCULO_AUTO = "auto"  # pelo chamado (TICKET) do comprovante de entrega = número LOC
+    VINCULO_MANUAL = "manual"  # escolhido/confirmado pela sede
+    VINCULO_SUGERIDO = "a_confirmar"  # comprovante sem chamado válido, mas há solicitação provável
+    VINCULO_SEM = "sem_solicitacao"  # comprovante sem chamado válido e nenhuma candidata
+    VINCULO_FORA = "fora"  # removido pela sede da lista de pendências (motivo opcional)
+    VINCULO_LABELS = {
+        VINCULO_AGUARDANDO: "Aguardando comprovante",
+        VINCULO_AUTO: "Automático (chamado)",
+        VINCULO_MANUAL: "Manual",
+        VINCULO_SUGERIDO: "A confirmar",
+        VINCULO_SEM: "Sem solicitação",
+        VINCULO_FORA: "Removido das pendências",
+    }
+    PENDING = (VINCULO_SUGERIDO, VINCULO_SEM)  # esperando a sede (e aguardando há muito tempo)
+    FORA_MOTIVOS = ("Substituição por defeito", "Pedido feito fora do ATLAS", "Envio errado", "Outro")
+
+    id = db.Column(db.Integer, primary_key=True)
+    remessa_id = db.Column(db.Integer, db.ForeignKey("emc_remessas.id"), nullable=False, index=True)
+    patrimonio = db.Column(db.String(50), nullable=False, index=True)
+    serie = db.Column(db.String(100), nullable=True)
+    modelo = db.Column(db.String(255), nullable=True)
+    tipo = db.Column(db.String(20), nullable=True)
+    slot_id = db.Column(db.Integer, nullable=True, index=True)
+    vinculo = db.Column(db.String(20), nullable=True, index=True)
+    suggested_request_id = db.Column(db.Integer, nullable=True)
+    fora_motivo = db.Column(db.String(500), nullable=True)
+    chamado = db.Column(db.String(60), nullable=True)  # texto do TICKET do comprovante de entrega
+    chamado_nota = db.Column(db.String(300), nullable=True)  # por que o chamado não ligou sozinho
+    comprovante_at = db.Column(db.DateTime, nullable=True)  # quando o comprovante deste patrimônio foi lido
+    vinculado_por = db.Column(db.String(120), nullable=True)
+    vinculado_em = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    remessa = db.relationship("EmcRemessa", back_populates="items")
+
+    @property
+    def vinculo_label(self) -> str:
+        return self.VINCULO_LABELS.get(self.vinculo, self.vinculo or "—")
+
+
+class EmcComprovanteRef(db.Model):
+    """Patrimônio de um comprovante de entrega da EMC e o chamado (campo TICKET) dele — o
+    chamado é o número da solicitação de locação (LOC-000123). Guardado à parte porque o
+    comprovante pode ser lido antes de a remessa (NF/API) do patrimônio existir."""
+
+    __tablename__ = "emc_comprovante_refs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    patrimonio_key = db.Column(db.String(50), nullable=False, index=True)  # normalize_patrimonio
+    ticket = db.Column(db.String(60), nullable=True)
+    request_id = db.Column(db.Integer, nullable=True)  # LOC lido no ticket (pode não existir)
+    os_numero = db.Column(db.String(30), nullable=True)
+    numero_contrato = db.Column(db.String(50), nullable=True)
+    data_entrega = db.Column(db.Date, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class EmcNfMessage(db.Model):
+    """E-mail da EMC com NF-e já processado (não é lido de novo) — atlas/nfs_emc.py."""
+
+    __tablename__ = "emc_nf_messages"
+
+    STATUS_OK = "ok"
+    STATUS_IGNORED = "ignorado"  # sem XML de remessa de locação da EMC
+    STATUS_ERROR = "erro"
+    STATUS_LABELS = {STATUS_OK: "Lido", STATUS_IGNORED: "Sem NF de remessa", STATUS_ERROR: "Erro na leitura"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(db.String(512), unique=True, nullable=False)
+    received_at = db.Column(db.DateTime, nullable=True, index=True)  # UTC
+    subject = db.Column(db.String(500), nullable=True)
+    attachments = db.Column(db.String(1000), nullable=True)
+    nf_numeros = db.Column(db.String(200), nullable=True)
+    status = db.Column(db.String(10), nullable=False)
+    error = db.Column(db.Text, nullable=True)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    processed_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)

@@ -66,6 +66,47 @@
     </div>
 </div>
 
+{# Solicitar Locação: Troca concluída cuja máquina antiga ainda não tem devolução (atlas/locacoes.py). #}
+{% if locacao_devolucoes %}
+<div class="alert alert-warning small">
+    <div class="fw-semibold mb-1"><i class="bi bi-arrow-repeat me-1"></i>Devolução pendente ({{ locacao_devolucoes|length }}): a máquina nova da Troca foi entregue, falta devolver a antiga.</div>
+    <ul class="mb-0">
+        {% for s in locacao_devolucoes[:10] %}
+        <li>{{ s.request.numero }} ({{ s.request.filial }}): patrimônio <strong>{{ s.patrimonio_substituir }}</strong>{% if s.colaborador %} — {{ s.colaborador }}{% endif %}.
+            <a href="{{ url_for('devolucao.nova', filial=s.request.filial, patrimonio=s.patrimonio_substituir) }}" class="alert-link">Solicitar devolução</a></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+{% if locacao_aprovacao or locacao_recebidos %}
+<div class="card card-outline card-info mb-3" id="locacoes-pendentes">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-box-arrow-in-right me-1"></i>Solicitações de locação</h3>
+        <div class="card-tools d-flex gap-2">
+            {% if locacao_recebidos %}<a href="{{ url_for('locacao.recebidos') }}" class="btn btn-outline-secondary btn-sm">Recebidos sem solicitação <span class="badge text-bg-danger ms-1">{{ locacao_recebidos }}</span></a>{% endif %}
+            <a href="{{ url_for('locacao.index') }}" class="btn btn-info btn-sm">Abrir <i class="bi bi-arrow-right"></i></a>
+        </div>
+    </div>
+    {% if locacao_aprovacao %}
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-sm table-hover align-middle mb-0 table-atlas">
+            <thead class="table-light"><tr><th class="ps-3">Aguardando aprovação</th><th>Filial</th><th>Itens</th><th>Solicitante</th><th>Data</th></tr></thead>
+            <tbody>
+                {% for r in locacao_aprovacao[:5] %}
+                <tr><td class="ps-3"><a href="{{ url_for('locacao.index', abrir=r.id) }}" class="fw-semibold">{{ r.numero }}</a>
+                        {% if r.status == 'reenviada' %}<span class="badge text-bg-warning ms-1">Reenviada</span>{% endif %}</td>
+                    <td>{{ r.filial }}</td>
+                    <td class="small">{% for l in r.lines %}{{ l.quantidade }} {{ l.tipo }}{{ ', ' if not loop.last }}{% endfor %}</td>
+                    <td>{{ r.requested_by_name or r.requested_by }}</td><td class="small">{{ r.requested_at|brt }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
+
 {# Acesso rápido às solicitações de bloqueio das obras aguardando aprovação. #}
 {% if pending_blocks %}
 <div class="card card-outline card-danger mb-3" id="bloqueios-pendentes">

@@ -1,0 +1,36 @@
+{# Aviso do sininho das locações (atlas/locacoes.py::notify_watchers). #}
+{% set th = 'border:1px solid #d0d0d0;text-align:left;background:#f2f2f2;' %}
+{% set td = 'border:1px solid #d0d0d0;' %}
+<p>Olá, {{ user.first_name or user.full_name or user.username }},</p>
+{% if event and event.kind == 'excluida' %}
+<p>A solicitação de locação <strong>{{ req.numero }}</strong> ({{ req.filial }}) foi excluída por {{ event.note }}.</p>
+{% elif event %}
+<p>A solicitação de locação <strong>{{ req.numero }}</strong> ({{ req.filial }}) foi <strong>rejeitada</strong> pela sede.</p>
+<p><strong>Justificativa:</strong> {{ event.note }}</p>
+<p>Quem pediu pode corrigir e reenviar a solicitação pela tela Dispositivos &gt; Solicitar Locação (o número continua o mesmo).</p>
+{% endif %}
+{% if rows %}
+<p>{{ 'A vaga que você acompanha teve o status atualizado' if rows|length == 1 else 'Vagas que você acompanha tiveram o status atualizado' }}
+na solicitação <strong>{{ req.numero }}</strong> ({{ req.filial }}):</p>
+<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
+    <tr>
+        <th style="{{ th }}">Tipo</th><th style="{{ th }}">Colaborador</th><th style="{{ th }}">Motivo</th>
+        <th style="{{ th }}">Patrimônio</th><th style="{{ th }}">Status anterior</th><th style="{{ th }}">Novo status</th>
+    </tr>
+    {% for slot, old in rows %}
+    <tr>
+        <td style="{{ td }}">{{ tipo_labels.get(slot.tipo, slot.tipo) }}{% if slot.parent_slot_id %} (do desktop){% endif %}</td>
+        <td style="{{ td }}">{{ slot.colaborador or '—' }}</td>
+        <td style="{{ td }}">{{ slot.motivo_label }}{% if slot.patrimonio_substituir %} (substitui {{ slot.patrimonio_substituir }}){% endif %}</td>
+        <td style="{{ td }}"><strong>{{ slot.patrimonio or '—' }}</strong></td>
+        <td style="{{ td }}color:#6c757d;">{{ labels.get(old, old) }}</td>
+        <td style="{{ td }}"><strong>{{ slot.status_label }}</strong></td>
+    </tr>
+    {% endfor %}
+</table>
+{% endif %}
+{% if not req.deleted_at %}
+<p><a href="{{ base_url }}/locacao/?abrir={{ req.id }}">Abrir a solicitação no ATLAS</a></p>
+{% endif %}
+<p style="color:#6c757d;font-size:12px;">Você recebe este aviso porque o sininho da vaga está ligado em Dispositivos &gt; Solicitar Locação
+(quem pede a locação já começa com ele ligado). Para parar, desligue o sininho na mesma tela. Mensagem automática do ATLAS. Não responda este e-mail.</p>

@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+{% from "_ui.html" import empty_state %}
+{% block title %}Recebidos sem solicitação{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">
+    Patrimônios das remessas da EMC (NF-e "Remessa de Locação" ou API). O ATLAS liga cada um à solicitação pelo
+    <strong>chamado (campo TICKET) do comprovante de entrega</strong>, que é o número da solicitação (LOC-000123).
+    Aqui ficam os que o comprovante não ligou: sem chamado, chamado que não é de nenhuma solicitação, ou solicitação sem saldo do tipo.
+</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex gap-2">
+    <form method="post" action="{{ url_for('locacao.ler_nfs') }}">
+        <button type="submit" class="btn btn-outline-secondary btn-sm" title="Lê agora os e-mails da EMC com o XML das NF-e (a tarefa agendada faz o mesmo)">
+            <i class="bi bi-envelope-arrow-down me-1"></i>Ler NFs agora</button>
+    </form>
+    <a href="{{ url_for('locacao.index') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="card card-outline card-secondary mb-3">
+    <div class="card-body small d-flex flex-wrap align-items-center gap-3">
+        <span>Leitura das NF-e por e-mail:
+            {% if nf_config.nf_sender %}remetente <strong>{{ nf_config.nf_sender }}</strong> na caixa {{ nf_config.mailbox }}
+                {% if nf_config.nf_last_checked_at %}· última leitura {{ nf_config.nf_last_checked_at|brt }}{% endif %}
+                {% if nf_config.nf_last_error %}<span class="text-danger"> — erro: {{ nf_config.nf_last_error }}</span>{% endif %}
+            {% else %}<span class="text-warning">não configurada</span> (Configurações &gt; Conexões &gt; Comprovantes EMC){% endif %}</span>
+        <form method="post" action="{{ url_for('locacao.importar_xml') }}" enctype="multipart/form-data" class="d-flex gap-2 ms-auto">
+            <input type="file" class="form-control form-control-sm" name="xml" accept=".xml" multiple required aria-label="XML da NF-e">
+            <button type="submit" class="btn btn-outline-primary btn-sm text-nowrap"><i class="bi bi-upload me-1"></i>Importar XML</button>
+        </form>
+    </div>
+</div>
+
+<ul class="nav nav-tabs mb-3">
+    {% for key, label in [('pendencias', 'Pendências'), ('aguardando', 'Aguardando comprovante'), ('removidos', 'Removidos')] %}
+    <li class="nav-item"><a class="nav-link {{ 'active' if aba == key }}" href="{{ url_for('locacao.recebidos', aba=None if key == 'pendencias' else key) }}">
+        {{ label }} <span class="badge {{ 'text-bg-warning' if key == 'pendencias' and counts[key] else 'text-bg-light border' }}">{{ counts[key] }}</span></a></li>
+    {% endfor %}
+</ul>
+
+{% if aba == 'removidos' %}
+{% if removed %}
+<div class="card mb-3">
+    <div class="card-header"><h3 class="card-title fw-semibold">Removidos da lista de pendências</h3>
+        <div class="card-tools small text-secondary">Voltam sozinhos se um comprovante citar o número de uma solicitação.</div></div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-sm table-hover align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr><th class="ps-3">Patrimônio</th><th>Tipo / descrição</th><th>Filial</th><th>NF / O.S.</th><th>Chamado</th>
+                    <th>Motivo</th><th>Removido por</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for i in removed %}
+                {% set r = i.remessa %}
+                <tr>
+                    <td class="ps-3 fw-semibold">{{ i.patrimonio }}<div class="small text-secondary">{{ i.serie or '' }}</div></td>
+                    <td class="small">{{ tipo_labels.get(i.tipo, '(não identificado)') }}<div class="text-secondary">{{ i.modelo or '' }}</div></td>
+                    <td>{{ r.filial or '—' }}<div class="small text-secondary">contrato {{ r.numero_contrato or '?' }}</div></td>
+                    <td class="small">NF {{ r.nf_numero }}{% if r.os_numero %}<div>O.S. {{ r.os_numero }}</div>{% endif %}</td>
+                    <td class="small">{{ i.chamado or '—' }}</td>
+                    <td class="small">{{ i.fora_motivo or '—' }}</td>
+                    <td class="small">{{ i.vinculado_por or '' }}<div class="text-secondary">{{ i.vinculado_em|brt if i.vinculado_em else '' }}</div></td>
+                    <td class="text-end pe-3">
+                        <form method="post" action="{{ url_for('locacao.item_restaurar', item_id=i.id) }}">
+                            <button type="submit" class="btn btn-outline-secondary btn-sm text-nowrap"><i class="bi bi-arrow-counterclockwise me-1"></i>Voltar às pendências</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+    {{ empty_state('bi-inbox', 'Nenhum patrimônio removido da lista de pendências.') }}
+{% endif %}
+
+{% elif items %}
+<form id="remover-form" method="post" action="{{ url_for('locacao.remover_pendencias') }}">
+    <input type="hidden" name="aba" value="{{ '' if aba == 'pendencias' else aba }}">
+</form>
+<div class="card mb-3">
+    <div class="card-header d-flex flex-wrap align-items-center gap-2">
+        <h3 class="card-title fw-semibold me-auto">
+            {% if aba == 'aguardando' %}Aguardando o comprovante de entrega ({{ items|length }})
+            {% else %}Esperando a sede ({{ items|length }}){% endif %}</h3>
+        <select name="motivo" form="remover-form" class="form-select form-select-sm w-auto" aria-label="Motivo (opcional)">
+            <option value="">Motivo (opcional)...</option>
+            {% for m in fora_motivos %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+        </select>
+        <input type="text" name="detalhe" form="remover-form" class="form-control form-control-sm w-auto" placeholder="detalhe (opcional)" maxlength="300" aria-label="Detalhe">
+        <button type="submit" form="remover-form" class="btn btn-outline-danger btn-sm text-nowrap" data-remover disabled
+                title="Tira os patrimônios marcados desta lista (ficam na aba Removidos)">
+            <i class="bi bi-eye-slash me-1"></i>Remover da lista (<span data-remover-count>0</span>)</button>
+    </div>
+    {% if aba == 'aguardando' %}
+    <div class="card-body small text-secondary py-2 border-bottom">
+        A remessa chegou (NF ou API) e o comprovante de entrega ainda não: quando ele for lido, o chamado liga o patrimônio à solicitação.
+        Sem comprovante em {{ aguardando_dias }} dias, o patrimônio passa para Pendências. Dá para vincular antes, à mão.
+    </div>
+    {% endif %}
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-sm table-hover align-middle mb-0 table-atlas" data-no-sort>
+            <thead class="table-light">
+                <tr><th class="ps-3" style="width:32px"><input type="checkbox" class="form-check-input" data-marcar-todos aria-label="Marcar todos"></th>
+                    <th>Patrimônio</th><th>Tipo / descrição</th><th>Filial</th><th>NF / O.S.</th><th>Situação</th>
+                    <th style="min-width:280px">Vincular a</th></tr>
+            </thead>
+            <tbody>
+                {% for i in items %}
+                {% set r = i.remessa %}
+                {% set cands = candidates[i.id] %}
+                <tr>
+                    <td class="ps-3"><input type="checkbox" class="form-check-input" name="item_id" value="{{ i.id }}" form="remover-form" data-item aria-label="Marcar {{ i.patrimonio }}"></td>
+                    <td class="fw-semibold">{{ i.patrimonio }}<div class="small text-secondary">{{ i.serie or '' }}</div></td>
+                    <td class="small">
+                        <form method="post" action="{{ url_for('locacao.item_tipo', item_id=i.id) }}" class="d-flex gap-1 mb-1">
+                            <select name="tipo" class="form-select form-select-sm" style="max-width:130px" onchange="this.form.submit()" aria-label="Tipo">
+                                {% if not i.tipo %}<option value="">(não identificado)</option>{% endif %}
+                                {% for k, v in tipo_labels.items() %}<option value="{{ k }}" {{ 'selected' if k == i.tipo }}>{{ v }}</option>{% endfor %}
+                            </select>
+                        </form>
+                        <span class="text-secondary">{{ i.modelo or '' }}</span>
+                    </td>
+                    <td>{{ r.filial or '—' }}<div class="small text-secondary">contrato {{ r.numero_contrato or '?' }}</div></td>
+                    <td class="small">NF {{ r.nf_numero }} <span class="text-secondary">({{ r.origem_label }})</span>
+                        {% if r.os_numero %}<div>O.S. {{ r.os_numero }}</div>{% endif %}
+                        {% if r.emitida_em %}<div class="text-secondary">{{ r.emitida_em|brt('%d/%m/%Y') }}</div>{% endif %}
+                        {% if r.loc_citado %}<div class="text-secondary">NF cita {{ r.loc_citado }}</div>{% endif %}</td>
+                    <td class="small" style="max-width:280px">
+                        <span class="badge {{ 'text-bg-warning' if i.vinculo == 'a_confirmar' else ('text-bg-info' if i.vinculo == 'aguardando' else 'text-bg-secondary') }}">{{ i.vinculo_label }}</span>
+                        {% if i.vinculo == 'aguardando' and aba == 'pendencias' %}<div class="text-secondary">sem comprovante há mais de {{ aguardando_dias }} dias</div>{% endif %}
+                        {% if i.comprovante_at %}<div>Chamado no comprovante: <strong>{{ i.chamado or '(vazio)' }}</strong></div>{% endif %}
+                        {% if i.chamado_nota %}<div class="text-secondary">{{ i.chamado_nota }}</div>{% endif %}
+                        {% if i.suggested_request_id and requests_by_id.get(i.suggested_request_id) %}
+                        <div>sugestão: <strong>{{ requests_by_id[i.suggested_request_id].numero }}</strong></div>{% endif %}</td>
+                    <td>
+                        {% set options = cands if cands else all_open %}
+                        <form method="post" action="{{ url_for('locacao.item_vincular', item_id=i.id) }}" class="d-flex gap-1">
+                            <select name="request_id" class="form-select form-select-sm" required aria-label="Solicitação">
+                                <option value="">Escolha...</option>
+                                {% for req in options %}
+                                <option value="{{ req.id }}" {{ 'selected' if req.id == i.suggested_request_id }}>
+                                    {{ req.numero }} — {{ req.filial }} — {{ req.requested_at|brt('%d/%m/%Y') }}
+                                    (saldo {{ req.saldo_by_tipo().get(i.tipo, 0) }} {{ tipo_labels.get(i.tipo, '')|lower }})</option>
+                                {% endfor %}
+                            </select>
+                            <button type="submit" class="btn btn-primary btn-sm text-nowrap">{{ 'Confirmar' if i.vinculo == 'a_confirmar' else 'Vincular' }}</button>
+                        </form>
+                        {% if not cands %}<div class="small text-secondary">Nenhuma solicitação da filial com saldo deste tipo: a lista mostra todas as abertas.</div>{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+    {% if aba == 'aguardando' %}{{ empty_state('bi-hourglass', 'Nenhuma remessa esperando o comprovante de entrega.') }}
+    {% else %}{{ empty_state('bi-check2-circle', 'Nenhum patrimônio recebido esperando a sede.') }}{% endif %}
+{% endif %}
+
+{% if remessas %}
+<div class="card card-outline card-secondary">
+    <div class="card-header"><h3 class="card-title fw-semibold">Últimas remessas da EMC</h3></div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-sm table-hover align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr><th class="ps-3">NF</th><th>Emissão</th><th>Origem</th><th>Contrato / filial</th><th>O.S.</th><th>Movimentação</th>
+                    <th>Contato</th><th>Destino</th><th>Comprovante</th><th>Patrimônios</th></tr>
+            </thead>
+            <tbody>
+                {% for r in remessas %}
+                <tr>
+                    <td class="ps-3 fw-semibold">{{ r.nf_numero }}</td>
+                    <td class="small">{{ r.emitida_em|brt('%d/%m/%Y') if r.emitida_em else '—' }}</td>
+                    <td class="small">{{ r.origem_label }}</td>
+                    <td>{{ r.numero_contrato or '—' }} <span class="text-secondary">{{ r.filial or '(sem filial no de-para)' }}</span></td>
+                    <td>{{ r.os_numero or '—' }}</td>
+                    <td>{{ r.movimentacao or '—' }}</td>
+                    <td class="small">{{ r.contato or '—' }}</td>
+                    <td class="small">{{ 'Matriz (sede)' if r.destino_matriz else (r.destinatario_nome or '—') }}</td>
+                    <td class="small">{{ r.comprovante_em.strftime('%d/%m/%Y') if r.comprovante_em else '—' }}</td>
+                    <td class="small">{% for it in r.items %}{{ it.patrimonio }} <span class="text-secondary">({{ it.vinculo_label }})</span>{{ ', ' if not loop.last }}{% endfor %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+    const button = document.querySelector('[data-remover]');
+    if (!button) return;
+    const items = () => [...document.querySelectorAll('[data-item]')];
+    const all = document.querySelector('[data-marcar-todos]');
+    const update = () => {
+        const n = items().filter((c) => c.checked).length;
+        button.disabled = n === 0;
+        button.querySelector('[data-remover-count]').textContent = n;
+        if (all) { all.checked = n > 0 && n === items().length; all.indeterminate = n > 0 && n < items().length; }
+    };
+    all?.addEventListener('change', () => { items().forEach((c) => { c.checked = all.checked; }); update(); });
+    items().forEach((c) => c.addEventListener('change', update));
+    update();
+})();
+</script>
+{% endblock %}

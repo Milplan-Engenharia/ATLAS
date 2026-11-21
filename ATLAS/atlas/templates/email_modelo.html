@@ -1,8 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Modelo do e-mail de inconformidades{% endblock %}
-{% block page_subtitle %}<p class="text-secondary mb-0 small">E-mail enviado aos responsáveis de cada filial/obra (Configurações &gt; Notificações).</p>{% endblock %}
+{# Tela comum dos modelos de e-mail editáveis (inconformidades: notificacoes.edit_template;
+   solicitação de locação: settings.edit_locacao_template). #}
+{% block title %}{{ page_title }}{% endblock %}
+{% block page_subtitle %}<p class="text-secondary mb-0 small">{{ page_subtitle }}</p>{% endblock %}
 {% block page_actions %}
-    <a href="{{ url_for('settings.index') }}#notificacoes" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
+    <a href="{{ back_url }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
 {% endblock %}
 {% block content %}
 <div class="row g-3">
@@ -12,13 +14,14 @@
                 <h3 class="card-title fw-semibold"><i class="bi bi-pencil-square me-1"></i>Modelo</h3>
                 <div class="card-tools small text-secondary">
                     {% if is_default %}Modelo padrão do ATLAS{% endif %}
-                    {% if cfg.template_updated_at %}{{ ' · ' if is_default }}Alterado por {{ cfg.template_updated_by or '—' }} em {{ cfg.template_updated_at|brt }}{% endif %}
+                    {% if updated_at %}{{ ' · ' if is_default }}Alterado por {{ updated_by or '—' }} em {{ updated_at|brt }}{% endif %}
                 </div>
             </div>
             <div class="card-body">
                 <div class="mb-3">
                     <label for="subject" class="form-label">Assunto</label>
                     <input type="text" class="form-control" id="subject" name="subject" maxlength="500" value="{{ subject }}" required data-preview>
+                    {% if hint %}<div class="form-text">{{ hint }}</div>{% endif %}
                 </div>
                 <div class="mb-2">
                     <label for="body" class="form-label">Corpo do e-mail (HTML)</label>
@@ -51,7 +54,7 @@
                     <i class="bi bi-arrow-counterclockwise me-1"></i>Restaurar padrão
                 </button>
                 {% endif %}
-                <a href="{{ url_for('settings.index') }}#notificacoes" class="btn btn-outline-secondary ms-auto">Cancelar</a>
+                <a href="{{ back_url }}" class="btn btn-outline-secondary ms-auto">Cancelar</a>
             </div>
         </form>
     </div>
@@ -61,18 +64,17 @@
             <div class="card-header">
                 <h3 class="card-title fw-semibold"><i class="bi bi-eye me-1"></i>Pré-visualização</h3>
                 <div class="card-tools">
-                    <select class="form-select form-select-sm" id="preview-filial" aria-label="Filial da pré-visualização">
-                        {% for b in branches %}
-                            <option value="{{ b.filial }}" {{ 'selected' if b.filial == preview_filial }}>{{ b.filial }}</option>
+                    <select class="form-select form-select-sm" id="preview-filial" aria-label="Dados da pré-visualização">
+                        {% for value, label in preview_options %}
+                            <option value="{{ value }}" {{ 'selected' if value == preview_selected }}>{{ label }}</option>
                         {% endfor %}
-                        {% if not branches %}<option value="">Filial de exemplo</option>{% endif %}
                     </select>
                 </div>
             </div>
             <div class="card-body">
                 <div class="small text-secondary">Assunto</div>
                 <div class="fw-semibold mb-2" id="preview-subject">…</div>
-                <div class="small text-secondary mb-1" id="preview-note">Dados atuais da filial escolhida (módulos marcados para ela).</div>
+                <div class="small text-secondary mb-1" id="preview-note">Gerando…</div>
                 <iframe id="preview-frame" title="Pré-visualização do e-mail" sandbox
                         style="width:100%;height:640px;border:1px solid var(--bs-border-color);border-radius:.375rem;background:#fff;"></iframe>
             </div>
@@ -94,13 +96,12 @@ document.addEventListener("DOMContentLoaded", function () {
         data.append("subject", document.getElementById("subject").value);
         data.append("body", body.value);
         data.append("filial", filial.value);
-        fetch("{{ url_for('notificacoes.preview_template') }}", { method: "POST", body: data, credentials: "same-origin" })
+        fetch({{ preview_url|tojson }}, { method: "POST", body: data, credentials: "same-origin" })
             .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
             .then(function (res) {
                 document.getElementById("preview-subject").textContent = res.subject;
                 document.getElementById("preview-frame").srcdoc = res.html;
-                document.getElementById("preview-note").textContent =
-                    "Dados atuais da filial escolhida: " + res.total + " inconformidade(s) nos módulos marcados para ela.";
+                document.getElementById("preview-note").textContent = res.note;
             })
             .catch(function (e) {
                 document.getElementById("preview-note").textContent = "Não foi possível gerar a pré-visualização (" + e.message + ").";

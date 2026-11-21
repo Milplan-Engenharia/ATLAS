@@ -73,3 +73,43 @@ def resolve(emc_description: str | None, chassis_type: int | None = None) -> Dev
     emc = from_description(emc_description)
     absolute = from_chassis(chassis_type)
     return DeviceType(emc or absolute, emc, absolute, emc_description or None)
+
+
+# --- tipos da Solicitar Locação (atlas/locacoes.py) ----------------------------------------
+# Mais finos que NOTEBOOK/COMPUTADOR: a solicitação pede desktop, monitor, notebook ou tablet,
+# e cada item de remessa da EMC precisa cair no saldo do tipo certo.
+
+RENTAL_DESKTOP = "desktop"
+RENTAL_MONITOR = "monitor"
+RENTAL_NOTEBOOK = "notebook"
+RENTAL_TABLET = "tablet"
+RENTAL_TIPOS = (RENTAL_DESKTOP, RENTAL_MONITOR, RENTAL_NOTEBOOK, RENTAL_TABLET)
+RENTAL_LABELS = {RENTAL_DESKTOP: "Desktop", RENTAL_MONITOR: "Monitor", RENTAL_NOTEBOOK: "Notebook",
+                 RENTAL_TABLET: "Tablet"}
+# Palavra da descrição (EMC/NF-e: "NOTEBOOK LENOVO E14", "COMPUTADOR DELL OPTIPLEX", "MONITOR DELL 24") -> tipo.
+_RENTAL_WORDS = (
+    ("MONITOR", RENTAL_MONITOR),
+    ("TABLET", RENTAL_TABLET),
+    ("IPAD", RENTAL_TABLET),
+    ("NOTEBOOK", RENTAL_NOTEBOOK),
+    ("LAPTOP", RENTAL_NOTEBOOK),
+    ("COMPUTADOR", RENTAL_DESKTOP),
+    ("DESKTOP", RENTAL_DESKTOP),
+    ("MICROCOMPUTADOR", RENTAL_DESKTOP),
+)
+
+
+def rental_tipo(description: str | None) -> str | None:
+    """Tipo da locação pela descrição: vale a primeira palavra; se ela não decidir, a primeira
+    palavra conhecida que aparecer no texto. None = não identificado (fica para a sede)."""
+    first = _first_word(description)
+    for word, tipo in _RENTAL_WORDS:
+        if first == word:
+            return tipo
+    decomposed = unicodedata.normalize("NFKD", description or "")
+    plain = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper()
+    words = set(plain.replace(",", " ").replace("/", " ").split())
+    for word, tipo in _RENTAL_WORDS:
+        if word in words:
+            return tipo
+    return None

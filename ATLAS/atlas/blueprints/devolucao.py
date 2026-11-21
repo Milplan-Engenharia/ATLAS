@@ -185,8 +185,11 @@ def detalhe(request_id):
     item = next((i for i in req.items if i.id == item_id), None)
     if item is None and len(req.items) == 1:
         item = req.items[0]
+    from atlas.locacoes import rentals_for_return
+
     return render_template("_devolucao_detalhe.html", req=req, item=item,
-                           timeline=item_timeline(item) if item else None, can_delete=can_delete(req, current_user))
+                           timeline=item_timeline(item) if item else None, can_delete=can_delete(req, current_user),
+                           locacoes=rentals_for_return(req))
 
 
 @bp.route("/<int:request_id>/mapa.xlsx")

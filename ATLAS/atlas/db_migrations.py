@@ -82,6 +82,24 @@ _COLUMNS = [
     ("software_license_assignments", "m365_upn", "VARCHAR(255)"),
     ("m365_snapshot_employees", "setor", "VARCHAR(120)"),
     ("users", "can_patch_notes", "BOOLEAN NOT NULL DEFAULT 0"),
+    # Solicitar Locação (atlas/locacoes.py, atlas/nfs_emc.py).
+    ("emc_contract_items", "nf_remessa", "VARCHAR(20)"),
+    ("emc_contract_items", "data_troca", "VARCHAR(20)"),
+    ("emc_credential", "locacao_emails", "TEXT"),
+    ("emc_credential", "locacao_account_id", "INTEGER"),
+    ("emc_credential", "locacao_subject_template", "VARCHAR(500)"),
+    ("emc_credential", "locacao_body_template", "TEXT"),
+    ("emc_credential", "locacao_template_updated_at", "DATETIME"),
+    ("emc_credential", "locacao_template_updated_by", "VARCHAR(80)"),
+    ("emc_remessa_itens", "chamado", "VARCHAR(60)"),
+    ("emc_remessa_itens", "chamado_nota", "VARCHAR(300)"),
+    ("emc_remessa_itens", "comprovante_at", "DATETIME"),
+    ("emc_receipt_config", "nf_sender", "VARCHAR(255)"),
+    ("emc_receipt_config", "nf_subject_contains", "VARCHAR(255)"),
+    ("emc_receipt_config", "nf_emitente_cnpj", "VARCHAR(20)"),
+    ("emc_receipt_config", "nf_process_since", "DATETIME"),
+    ("emc_receipt_config", "nf_last_checked_at", "DATETIME"),
+    ("emc_receipt_config", "nf_last_error", "TEXT"),
 ]
 
 
@@ -117,6 +135,11 @@ def run_light_migrations():
         with db.engine.begin() as conn:
             conn.execute(db.text("CREATE INDEX IF NOT EXISTS ix_software_license_assignments_m365_upn "
                                  "ON software_license_assignments (m365_upn)"))
+
+    if "emc_contract_items" in existing_tables:
+        with db.engine.begin() as conn:
+            conn.execute(db.text("CREATE INDEX IF NOT EXISTS ix_emc_contract_items_nf_remessa "
+                                 "ON emc_contract_items (nf_remessa)"))
 
     _rename_sami_values(existing_tables)
     _run_once("admins_login_microsoft_2026_11", _seed_microsoft_admins)

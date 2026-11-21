@@ -1,0 +1,785 @@
+"""Testes da Solicitar Locação (atlas/locacoes.py, atlas/nfs_emc.py, rotas de atlas/blueprints/locacao.py).
+
+Rodar (na pasta ATLAS):  venv\\Scripts\\python.exe -m unittest discover -s tests -v
+Banco, chave e pasta do "De Acordo" temporários: não toca em instance\\. Nenhum dado real de
+colaborador: usuários, matrículas, nomes e CNPJs são fictícios.
+"""
+import io
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+
+from werkzeug.datastructures import FileStorage, MultiDict
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+TMP = tempfile.mkdtemp(prefix="atlas-locacao-")
+os.environ["ATLAS_MODO_TESTE"] = "1"
+
+from atlas import create_app  # noqa: E402
+from atlas.config import Config  # noqa: E402
+
+FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "nfe_101553_remessa_locacao.xml")
+EMC_CNPJ = "11222333000181"  # fictício (o mesmo da fixture)
+
+
+class TestConfig(Config):
+    SQLALCHEMY_DATABASE_URI = "sqlite:///" + os.path.join(TMP, "test.db")
+    ENCRYPTION_KEY_PATH = os.path.join(TMP, "secret.key")
+    LOCACAO_DE_ACORDO_DIR = os.path.join(TMP, "de_acordo")
+    TEST_MODE = True
+    TESTING = True
+    BASE_URL = "https://atlas.exemplo.test"
+
+
+app = create_app(TestConfig)
+
+
+def _forget_cached_user():
+    from flask import g
+
+    g.pop("_login_user", None)
+
+
+app.before_request_funcs.setdefault(None, []).insert(0, _forget_cached_user)
+
+from atlas import locacoes as L  # noqa: E402
+from atlas.extensions import db  # noqa: E402
+from atlas.models import (  # noqa: E402
+    EmcComprovanteRef,
+    EmcContractBranch,
+    EmcCredential,
+    EmcContractItem,
+    EmcRemessa,
+    EmcRemessaItem,
+    RentalRequest,
+    RentalSlot,
+    ReturnRequest,
+    ReturnRequestItem,
+    User,
+    UserObra,
+)
+
+R, S, I = RentalRequest, RentalSlot, EmcRemessaItem
+
+
+def _reset_db():
+    with app.app_context():
+        db.session.remove()
+        db.drop_all()
+        db.create_all()
+
+
+def _user(username, perfil="sede", admin=False, obras=()):
+    user = User(username=username, first_name=username.title(), last_name="Teste", perfil=perfil, is_admin=admin,
+                email=f"{username}@exemplo.test")
+    user.set_password("x")
+    for filial in obras:
+        user.obras.append(UserObra(filial=filial))
+    db.session.add(user)
+    db.session.commit()
+    return user
+
+
+def _pdf(name="de_acordo.pdf"):
+    return FileStorage(stream=io.BytesIO(b"%PDF-1.4 teste"), filename=name, content_type="application/pdf")
+
+
+def _form(lines, slots=None, observacao=""):
+    """lines = [(tipo, qtd)]; slots = {"notebook-1": {"matricula": ..., "nome": ..., "motivo": ..., "patrimonio": ...}}"""
+    data = MultiDict()
+    for tipo, qtd in lines:
+        data.add("linha_tipo", tipo)
+        data.add("linha_qtd", str(qtd))
+    for key, fields in (slots or {}).items():
+        for name, value in fields.items():
+            data.add(f"{key}__{name}", value)
+    data.add("observacao", observacao)
+    return data
+
+
+def _full(lines):
+    """Todas as vagas com colaborador (sem exigir observação)."""
+    slots = {}
+    for tipo, qtd in lines:
+        for n in range(1, qtd + 1):
+            slots[f"{tipo}-{n}"] = {"matricula": f"9{n:04d}", "nome": f"Colaborador Teste {tipo} {n}"}
+    return slots
+
+
+class LocacaoTestCase(unittest.TestCase):
+    def setUp(self):
+        _reset_db()
+        self.ctx = app.test_request_context()
+        self.ctx.push()
+        db.session.add_all([
+            EmcContractBranch(numero_contrato="23240", filial="M.450"),
+            EmcContractBranch(numero_contrato="23241", filial="M.451"),
+            EmcContractItem(serie="SERIE0150001", serial_key="E0150001", numero_contrato="23240", imobilizado="150001",
+                            modelo="NOTEBOOK DELL LATITUDE", nf_remessa="90001", data_inicio="2025-01-10"),
+            EmcContractItem(serie="SERIE0150002", serial_key="E0150002", numero_contrato="23241", imobilizado="150002",
+                            modelo="NOTEBOOK DELL LATITUDE", nf_remessa="90002", data_inicio="2025-01-10"),
+        ])
+        db.session.commit()
+        self.obra = _user("obra1", perfil="obra", obras=["M.450"])
+        self.sede = _user("sede1")
+
+    def tearDown(self):
+        db.session.remove()
+        self.ctx.pop()
+
+    def login(self, client, user):
+        with client.session_transaction() as session:
+            session["_user_id"] = str(user.id)
+            session["_fresh"] = True
+            session["boot_id"] = app.config["BOOT_ID"]
+            session.permanent = True
+
+    def create(self, user, lines, slots=None, observacao="", filial="M.450", allowed=None):
+        data = L.read_form(_form(lines, _full(lines) if slots is None else slots, observacao))
+        allowed = allowed if allowed is not None else (user.obra_filiais if user.is_obra else ["M.450", "M.451"])
+        req = L.create_request(filial, data, _pdf(), user, allowed)
+        db.session.commit()
+        return req
+
+    def sent(self, user=None, lines=(("notebook", 1),), filial="M.450"):
+        """Solicitação aberta pela sede e enviada à EMC (modo de teste: sem e-mail de verdade)."""
+        req = self.create(user or self.sede, list(lines), filial=filial)
+        outcome = L.send_to_emc(req, "teste")
+        self.assertTrue(outcome.ok, outcome.message)
+        return req
+
+
+# --- Parte 1 -------------------------------------------------------------------------------------
+
+
+class AberturaTests(LocacaoTestCase):
+    def test_desktop_gera_monitor(self):
+        req = self.create(self.sede, [("desktop", 2), ("monitor", 1)])
+        tipos = [s.tipo for s in req.slots]
+        self.assertEqual(tipos.count("desktop"), 2)
+        self.assertEqual(tipos.count("monitor"), 3)  # 2 dos desktops + 1 avulso
+        lines = {(l.tipo, l.origem): l.quantidade for l in req.lines}
+        self.assertEqual(lines[("monitor", "desktop")], 2)
+        self.assertEqual(lines[("monitor", "pedido")], 1)
+        desktops = [s for s in req.slots if s.tipo == "desktop"]
+        for d in desktops:
+            monitor = next(s for s in req.slots if s.parent_slot_id == d.id)
+            self.assertEqual((monitor.matricula, monitor.nome), (d.matricula, d.nome))  # herda a vaga
+
+    def test_observacao_obrigatoria_com_vaga_vazia(self):
+        slots = {"notebook-1": {"matricula": "90001", "nome": ""}}
+        with self.assertRaises(L.LocacaoError) as ctx:
+            self.create(self.obra, [("notebook", 1)], slots=slots)
+        self.assertTrue(any("Observação" in e for e in ctx.exception.errors))
+        req = self.create(self.obra, [("notebook", 1)], slots=slots, observacao="Colaborador ainda em contratação.")
+        self.assertEqual(req.status, R.STATUS_AGUARDANDO)
+
+    def test_troca_exige_patrimonio_a_substituir(self):
+        base = {"matricula": "90001", "nome": "Colaborador Teste"}
+        with self.assertRaises(L.LocacaoError) as ctx:
+            self.create(self.obra, [("notebook", 1)], slots={"notebook-1": {**base, "motivo": "troca"}})
+        self.assertTrue(any("patrimônio a substituir" in e for e in ctx.exception.errors))
+        # Patrimônio de outra filial não vale.
+        with self.assertRaises(L.LocacaoError) as ctx:
+            self.create(self.obra, [("notebook", 1)], slots={"notebook-1": {**base, "motivo": "troca", "patrimonio": "150002"}})
+        self.assertTrue(any("não é um item de contrato" in e for e in ctx.exception.errors))
+        req = self.create(self.obra, [("notebook", 1)],
+                          slots={"notebook-1": {**base, "motivo": "troca", "patrimonio": "150001"}})
+        self.assertEqual(req.slots[0].patrimonio_substituir, "150001")
+
+    def test_obra_so_pede_para_as_proprias_obras(self):
+        with self.assertRaises(L.LocacaoError):
+            self.create(self.obra, [("notebook", 1)], filial="M.451")
+        client = app.test_client()
+        self.login(client, self.obra)
+        form = _form([("notebook", 1)], _full([("notebook", 1)]))
+        form.add("filial", "M.451")
+        form.add("de_acordo", (io.BytesIO(b"%PDF-1.4"), "ok.pdf"))
+        response = client.post("/locacao/nova", data=form, content_type="multipart/form-data")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(RentalRequest.query.count(), 0)
+        # A obra também não aprova (rota da sede).
+        req = self.create(self.obra, [("notebook", 1)])
+        response = client.post(f"/locacao/{req.id}/aprovar")
+        self.assertEqual(response.status_code, 302)
+        db.session.refresh(req)
+        self.assertEqual(req.status, R.STATUS_AGUARDANDO)
+
+    def test_de_acordo_obrigatorio_e_tipo(self):
+        data = L.read_form(_form([("notebook", 1)], _full([("notebook", 1)])))
+        with self.assertRaises(L.LocacaoError):
+            L.create_request("M.450", data, None, self.obra, ["M.450"])
+        bad = FileStorage(stream=io.BytesIO(b"MZ..."), filename="x.exe")
+        with self.assertRaises(L.LocacaoError):
+            L.create_request("M.450", data, bad, self.obra, ["M.450"])
+        fake_pdf = FileStorage(stream=io.BytesIO(b"nao sou pdf"), filename="x.pdf")
+        with self.assertRaises(L.LocacaoError):
+            L.create_request("M.450", data, fake_pdf, self.obra, ["M.450"])
+        eml = FileStorage(stream=io.BytesIO(b"From: gerente@exemplo.test\r\nSubject: De acordo\r\n\r\nDe acordo."),
+                          filename="de acordo.eml")
+        req = L.create_request("M.450", data, eml, self.obra, ["M.450"])
+        db.session.commit()
+        self.assertTrue(os.path.isfile(L.de_acordo_path(req)))
+        self.assertTrue(L.de_acordo_path(req).startswith(os.path.join(TMP, "de_acordo")))
+
+    def test_numero_sequencial(self):
+        a = self.create(self.sede, [("tablet", 1)])
+        b = self.create(self.sede, [("tablet", 1)])
+        self.assertEqual(a.numero, f"LOC-{a.id:06d}")
+        self.assertEqual(b.id, a.id + 1)
+        self.assertRegex(L.email_subject(a), r"^\[ATLAS LOC-\d{6}\] Solicitação de locação — M\.450$")
+
+
+class AprovacaoTests(LocacaoTestCase):
+    def test_sede_nao_precisa_de_aprovacao(self):
+        req = self.create(self.sede, [("notebook", 1)])
+        self.assertEqual(req.status, R.STATUS_APROVADA)
+        self.assertTrue(L.send_to_emc(req, "sede1").ok)
+        self.assertEqual(req.status, R.STATUS_ENVIADA)
+        self.assertTrue(all(s.status == S.STATUS_ENVIADO_EMC for s in req.slots))
+
+    def test_rejeicao_exige_justificativa(self):
+        req = self.create(self.obra, [("notebook", 1)])
+        with self.assertRaises(L.LocacaoError):
+            L.reject(req, self.sede, "   ")
+        self.assertEqual(req.status, R.STATUS_AGUARDANDO)
+        L.reject(req, self.sede, "Falta o De Acordo do gerente correto.")
+        self.assertEqual(req.status, R.STATUS_REJEITADA)
+        self.assertIn("gerente correto", req.rejection_reason)
+        with self.assertRaises(L.LocacaoError):
+            L.reject(req, self.obra, "obra não rejeita")
+
+    def test_reenvio_mantem_numero(self):
+        req = self.create(self.obra, [("notebook", 1)])
+        numero = req.numero
+        L.reject(req, self.sede, "Peça 2 notebooks.")
+        db.session.commit()
+        data = L.read_form(_form([("notebook", 2)], _full([("notebook", 2)])))
+        L.resubmit(req, data, None, self.obra, ["M.450"])
+        db.session.commit()
+        self.assertEqual(req.numero, numero)
+        self.assertEqual(req.status, R.STATUS_REENVIADA)
+        self.assertEqual(len(req.slots), 2)
+        self.assertIn("reenviada", [e.status for e in req.events])
+        L.approve(req, self.sede)
+        self.assertTrue(L.send_to_emc(req, "sede1").ok)
+        self.assertEqual(req.status, R.STATUS_ENVIADA)
+
+    def test_email_tem_numero_tabela_e_colaborador(self):
+        req = self.create(self.sede, [("desktop", 1)])
+        html = L.email_html(req)
+        self.assertIn(req.numero, html)
+        self.assertIn("23240", html)
+        self.assertIn("Colaborador Teste desktop 1", html)
+
+
+class ModeloEmailTests(LocacaoTestCase):
+    def test_modelo_personalizado_vale_no_envio(self):
+        req = self.create(self.sede, [("notebook", 1)], observacao="Urgente <b>já</b>")
+        cred = db.session.get(EmcCredential, 1) or EmcCredential(id=1)
+        cred.locacao_subject_template = "Pedido {{ numero }} / {{ filial }}"
+        cred.locacao_body_template = "<p>Olá EMC, {{ total }} item(ns).</p>{{ vagas }}{{ observacao }}{{ desconhecido }}"
+        db.session.add(cred)
+        db.session.commit()
+        self.assertEqual(L.email_subject(req), f"Pedido {req.numero} / M.450")
+        html = L.email_html(req)
+        self.assertIn("1 item(ns)", html)
+        self.assertIn("Colaborador Teste notebook 1", html)
+        self.assertIn("Urgente &lt;b&gt;já&lt;/b&gt;", html)  # observação escapada
+        self.assertIn("{{ desconhecido }}", html)  # marcador desconhecido fica como está
+        # Modelo sem {{ aviso_chamado }}: o aviso do TICKET volta sozinho no começo do corpo.
+        self.assertTrue(html.startswith(str(L.email_values(req)["aviso_chamado"])))
+        self.assertIn("TICKET (chamado)", html)
+        cred.locacao_subject_template = "Pedido de locação {{ filial }}"  # sem o número
+        self.assertEqual(L.email_subject(req), f"[ATLAS {req.numero}] Pedido de locação M.450")
+        cred.locacao_body_template = None
+        padrao = L.email_html(req)
+        self.assertIn("Solicitamos a locação", padrao)  # vazio = padrão
+        self.assertEqual(padrao.count("TICKET (chamado)"), 1)  # o padrão já tem o aviso: não repete
+
+    def test_tela_do_modelo_salva_e_mostra_previa(self):
+        admin = _user("admin1", admin=True)
+        req = self.create(self.sede, [("desktop", 1)])
+        client = app.test_client()
+        self.login(client, admin)
+        self.assertEqual(client.get("/configuracoes/emc/locacao/modelo").status_code, 200)
+        exemplo = client.post("/configuracoes/emc/locacao/modelo/previa",
+                              data={"subject": L.DEFAULT_SUBJECT, "body": L.DEFAULT_BODY}).get_json()
+        self.assertEqual(exemplo["subject"], "[ATLAS LOC-000123] Solicitação de locação — Filial de exemplo")
+        self.assertIn("Colaborador Exemplo", exemplo["html"])
+        real = client.post("/configuracoes/emc/locacao/modelo/previa",
+                           data={"subject": "X {{ numero }}", "body": "{{ itens }}", "filial": str(req.id)}).get_json()
+        self.assertEqual(real["subject"], f"X {req.numero}")
+        self.assertIn("um por desktop", real["html"])
+        client.post("/configuracoes/emc/locacao/modelo", data={"subject": "Novo {{ numero }}", "body": "<p>Corpo</p>"})
+        cred = db.session.get(EmcCredential, 1)
+        db.session.refresh(cred)
+        self.assertEqual(cred.locacao_subject_template, "Novo {{ numero }}")
+        self.assertEqual(cred.locacao_template_updated_by, "admin1")
+        client.post("/configuracoes/emc/locacao/modelo", data={"action": "restore"})
+        db.session.refresh(cred)
+        self.assertIsNone(cred.locacao_subject_template)
+        self.assertIsNone(cred.locacao_body_template)
+
+
+# --- Parte 2 -------------------------------------------------------------------------------------
+
+
+def _remessa(nf, contrato="23240", patrimonios=("162101",), descricao="NOTEBOOK LENOVO E14", loc=None):
+    nfe = L.NfeData(nf_numero=nf, nat_op="Remessa de Locação", emitente_cnpj=EMC_CNPJ, emitente_nome="EMC TECNOLOGIA LTDA",
+                    contrato=contrato, info=f"CONTRATO No {contrato}" + (f" {loc}" if loc else ""),
+                    loc_citados=[loc] if loc else [], emitida_em=datetime.utcnow(),
+                    itens=[L.NfeItem(p, descricao) for p in patrimonios])
+    return L.register_nfe(nfe)
+
+
+def _comprovante(patrimonios, ticket=None, contrato="23240", os_numero="300001"):
+    """Comprovante de entrega lido (como em comprovantes_emc.process_receipts)."""
+    linked = L.apply_receipt(os_numero, list(patrimonios), datetime.utcnow().date(), ticket=ticket, contrato=contrato)
+    db.session.commit()
+    return linked
+
+
+class ParserTests(unittest.TestCase):
+    def test_chamado_do_comprovante(self):
+        from atlas.comprovante_pdf import TICKET_RE
+
+        texto = "GESTOR: Fulano de Teste\nDEPARTAMENTO: TI\nTICKET: CHAMDO: LOC-000123\nNº ITEM MODELO"
+        self.assertEqual(TICKET_RE.search(texto).group(1).strip(), "CHAMDO: LOC-000123")
+        self.assertEqual(L.ticket_request_id("CHAMDO: LOC-000123"), 123)
+        self.assertEqual(L.ticket_request_id("LOC 7"), 7)
+        self.assertEqual(L.ticket_request_id("CHAMADO: 000045"), 45)
+        self.assertEqual(L.ticket_request_id("CHAMADO #56577"), 56577)  # número que não é de solicitação
+        self.assertIsNone(L.ticket_request_id("CHAMADOS 12 E 13"))  # ambíguo
+        self.assertIsNone(L.ticket_request_id(""))
+        self.assertIsNone(L.ticket_request_id("ENTREGA URGENTE"))
+
+    def test_nfe_real_de_exemplo(self):
+        with open(FIXTURE, "rb") as fh:
+            nfe = L.parse_nfe_xml(fh.read())
+        self.assertEqual(nfe.nf_numero, "101553")
+        self.assertEqual(nfe.contrato, "23240")
+        self.assertEqual(nfe.os_numero, "130266")
+        self.assertEqual(nfe.movimentacao, "130311")
+        self.assertEqual(nfe.contato, "FULANO DE TESTE")
+        self.assertEqual([i.patrimonio for i in nfe.itens], ["162101"])
+        self.assertNotIn("PAT", nfe.itens[0].descricao)
+        self.assertEqual(nfe.chave, "31261111222333000181550010001015531000000000")
+        self.assertEqual(nfe.emitida_em, datetime(2026, 11, 10, 12, 15))  # UTC
+        self.assertTrue(nfe.destino_matriz)
+        self.assertTrue(L.is_remessa_locacao(nfe, EMC_CNPJ))
+        self.assertTrue(L.is_remessa_locacao(nfe, None))  # sem CNPJ: nome com "EMC"
+        self.assertFalse(L.is_remessa_locacao(nfe, "00000000000000"))
+
+    def test_rejeita_entidades(self):
+        evil = b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><nfeProc>&a;</nfeProc>'
+        with self.assertRaises(L.NfeError):
+            L.parse_nfe_xml(evil)
+
+
+class VinculoTests(LocacaoTestCase):
+    def test_vinculo_pelo_chamado_do_comprovante(self):
+        req = self.sent()
+        with open(FIXTURE, "rb") as fh:
+            result = L.register_nfe(L.parse_nfe_xml(fh.read()))
+        self.assertEqual((result.linked, result.waiting), (0, 1))
+        item = EmcRemessaItem.query.one()
+        self.assertEqual(item.vinculo, I.VINCULO_AGUARDANDO)  # remessa sem comprovante: espera
+        self.assertNotIn(item, L.pending_items())
+        self.assertIn(item, L.waiting_items())
+        self.assertIsNone(req.slots[0].patrimonio)  # saldo sozinho não vincula mais
+        self.assertEqual(_comprovante(["162101"], ticket=f"CHAMADO: {req.numero}"), 1)
+        slot = req.slots[0]
+        self.assertEqual(slot.patrimonio, "162101")
+        self.assertEqual(slot.status, S.STATUS_REMESSA)
+        self.assertEqual(req.status, R.STATUS_ATENDIDA)
+        self.assertEqual((item.vinculo, item.chamado), (I.VINCULO_AUTO, f"CHAMADO: {req.numero}"))
+        rem = EmcRemessa.query.one()
+        self.assertEqual((rem.filial, rem.os_numero, rem.movimentacao), ("M.450", "130266", "130311"))
+        self.assertIsNotNone(rem.comprovante_em)
+        note = [e for e in req.events if e.status == "vinculo"][-1].note
+        self.assertIn("chamado do comprovante", note)
+        self.assertEqual(_comprovante(["162101"], ticket=f"CHAMADO: {req.numero}"), 0)  # lido de novo: nada muda
+        self.assertEqual(EmcComprovanteRef.query.count(), 1)
+
+    def test_comprovante_antes_da_remessa(self):
+        req = self.sent()
+        self.assertEqual(_comprovante(["162101"], ticket=req.numero), 0)  # ainda não há remessa
+        result = _remessa("200005")
+        self.assertEqual(result.linked, 1)
+        self.assertEqual(req.slots[0].patrimonio, "162101")
+
+    def test_chamado_que_nao_e_de_solicitacao_vai_para_pendencias(self):
+        old = self.sent()
+        new = self.sent()
+        _remessa("200001")
+        _comprovante(["162101"], ticket="CHAMADO #56577")
+        item = EmcRemessaItem.query.one()
+        self.assertEqual(item.vinculo, I.VINCULO_SUGERIDO)
+        self.assertEqual(item.suggested_request_id, old.id)  # a mais antiga com saldo
+        self.assertIn("não é de nenhuma solicitação", item.chamado_nota)
+        self.assertIn(item, L.pending_items())
+        self.assertIsNone(item.slot_id)
+        L.confirm_link(item, new, self.sede)  # a sede escolhe outra
+        self.assertEqual(new.slots[0].patrimonio, "162101")
+        self.assertEqual(item.vinculo, I.VINCULO_MANUAL)
+        with self.assertRaises(L.LocacaoError):
+            L.confirm_link(item, old, self.obra)
+
+    def test_loc_no_infcpl_so_sugere(self):
+        self.sent()
+        cited = self.sent()
+        _remessa("200002", loc=cited.numero)
+        _comprovante(["162101"])  # comprovante sem TICKET
+        item = EmcRemessaItem.query.one()
+        self.assertEqual(item.vinculo, I.VINCULO_SUGERIDO)
+        self.assertEqual(item.suggested_request_id, cited.id)
+        self.assertIn("não tem chamado", item.chamado_nota)
+        self.assertIsNone(item.slot_id)
+        self.assertTrue(all(s.patrimonio is None for s in cited.slots))
+
+    def test_chamado_de_outra_filial_ou_sem_saldo_nao_vincula(self):
+        outra = self.sent(filial="M.451")
+        _remessa("200004", contrato="23240")  # remessa de M.450
+        _comprovante(["162101"], ticket=outra.numero)
+        item = EmcRemessaItem.query.one()
+        self.assertIsNone(item.slot_id)
+        self.assertIn("é da filial M.451", item.chamado_nota)
+        self.assertIn(item, L.pending_items())
+        desktop = self.sent(lines=(("desktop", 1),))  # saldo de desktop/monitor, não de notebook
+        _remessa("200006", patrimonios=("162102",))
+        _comprovante(["162102"], ticket=desktop.numero, os_numero="300002")
+        item2 = EmcRemessaItem.query.filter_by(patrimonio="162102").one()
+        self.assertEqual((item2.vinculo, item2.suggested_request_id), (I.VINCULO_SUGERIDO, desktop.id))
+        self.assertIn("não tem saldo de notebook", item2.chamado_nota)
+
+    def test_remover_da_lista_de_pendencias(self):
+        _remessa("200003")
+        _remessa("200007", patrimonios=("162109",))
+        _comprovante(["162101", "162109"])
+        items = EmcRemessaItem.query.order_by(EmcRemessaItem.id).all()
+        self.assertTrue(all(i.vinculo == I.VINCULO_SEM for i in items))
+        self.assertEqual(len(L.pending_items()), 2)
+        with self.assertRaises(L.LocacaoError):
+            L.remove_items(items, "", self.obra)  # só a sede
+        self.assertEqual(L.remove_items(items, "", self.sede), 2)  # em lote, motivo opcional
+        self.assertEqual(L.pending_items(), [])
+        self.assertEqual(items[0].fora_motivo, L.REMOVIDO_PADRAO)
+        self.assertEqual(L.removed_count(), 2)
+        L.restore_item(items[1], self.sede)
+        self.assertEqual(L.pending_items(), [items[1]])
+        # Removido continua fora com comprovante sem chamado, mas volta (vinculado) se o chamado for de uma solicitação.
+        _comprovante(["162101"], os_numero="300003")
+        self.assertEqual(items[0].vinculo, I.VINCULO_FORA)
+        req = self.sent()
+        _comprovante(["162101"], ticket=req.numero, os_numero="300004")
+        self.assertEqual(req.slots[0].patrimonio, "162101")
+
+    def test_aguardando_comprovante_vira_pendencia(self):
+        self.sent()
+        _remessa("200008")
+        item = EmcRemessaItem.query.one()
+        self.assertEqual(L.pending_items(), [])
+        item.created_at -= timedelta(days=L.AGUARDANDO_DIAS + 1)
+        db.session.commit()
+        self.assertEqual(L.pending_items(), [item])
+        self.assertEqual(L.waiting_items(), [])
+
+    def test_tela_recebidos_e_remocao(self):
+        _remessa("200009")
+        _comprovante(["162101"], ticket="CHAMADO #56577")
+        item = EmcRemessaItem.query.one()
+        client = app.test_client()
+        self.login(client, self.sede)
+        page = client.get("/locacao/recebidos").get_data(as_text=True)
+        self.assertIn("CHAMADO #56577", page)
+        self.assertIn("Remover da lista", page)
+        for aba in ("aguardando", "removidos"):
+            self.assertEqual(client.get(f"/locacao/recebidos?aba={aba}").status_code, 200)
+        client.post("/locacao/recebidos/remover", data={"item_id": [str(item.id)], "motivo": "Pedido feito fora do ATLAS"})
+        db.session.refresh(item)
+        self.assertEqual((item.vinculo, item.fora_motivo), (I.VINCULO_FORA, "Pedido feito fora do ATLAS"))
+        self.assertIn("162101", client.get("/locacao/recebidos?aba=removidos").get_data(as_text=True))
+        client.post(f"/locacao/item/{item.id}/restaurar")
+        db.session.refresh(item)
+        self.assertEqual(item.vinculo, I.VINCULO_SEM)
+        obra = app.test_client()
+        self.login(obra, self.obra)
+        self.assertIn(obra.post("/locacao/recebidos/remover", data={"item_id": [str(item.id)]}).status_code, (302, 403))
+        db.session.refresh(item)
+        self.assertEqual(item.vinculo, I.VINCULO_SEM)
+
+    def test_solicitacao_de_outra_filial_nao_e_candidata(self):
+        self.sent(filial="M.451")
+        _remessa("200004", contrato="23240")
+        _comprovante(["162101"])
+        self.assertEqual(EmcRemessaItem.query.one().vinculo, I.VINCULO_SEM)
+
+    def test_transferencia_entre_obras_nao_abate_saldo(self):
+        from atlas import data_sync
+
+        req = self.sent(filial="M.451")
+        today = datetime.utcnow().date().isoformat()
+        api_items = [
+            # Item já no cache (M.450) que a EMC transferiu para M.451: mesma nfRemessa, outro contrato.
+            {"serie": "SERIE0150001", "numeroContrato": "23241", "imobilizado": "150001", "modelo": "NOTEBOOK DELL LATITUDE",
+             "nfRemessa": 90001, "dataInicio": today, "cnpj": "x"},
+            {"serie": "SERIE0150002", "numeroContrato": "23241", "imobilizado": "150002", "modelo": "NOTEBOOK DELL LATITUDE",
+             "nfRemessa": 90002, "dataInicio": "2025-01-10", "cnpj": "x"},
+        ]
+        self._sync_with(data_sync, api_items)
+        self.assertEqual(EmcRemessa.query.count(), 0)
+        self.assertEqual(req.saldo_total, 1)
+        # Já um item novo de verdade (série nova, NF nova) gera remessa pela API e o comprovante liga.
+        api_items.append({"serie": "SERIE0170000", "numeroContrato": "23241", "imobilizado": "170000",
+                          "modelo": "NOTEBOOK LENOVO E14", "nfRemessa": 101700, "dataInicio": today, "cnpj": "x"})
+        self._sync_with(data_sync, api_items)
+        rem = EmcRemessa.query.one()
+        self.assertEqual((rem.nf_numero, rem.origem, rem.filial), ("101700", EmcRemessa.ORIGEM_API, "M.451"))
+        _comprovante(["170000"], ticket=req.numero, contrato="23241")
+        db.session.refresh(req)
+        self.assertEqual(req.slots[0].patrimonio, "170000")
+        # Depois o item novo é transferido de volta: continua a mesma NF, nada muda no saldo de M.450.
+        m450 = self.sent(filial="M.450")
+        api_items[-1]["numeroContrato"] = "23240"
+        self._sync_with(data_sync, api_items)
+        self.assertEqual(m450.saldo_total, 1)
+        self.assertEqual(EmcRemessaItem.query.count(), 1)
+
+    def _sync_with(self, data_sync, api_items):
+        from unittest import mock
+
+        from atlas.security import encrypt_secret
+
+        if db.session.get(EmcCredential, 1) is None:
+            db.session.add(EmcCredential(id=1, cnpj="x", api_key_encrypted=encrypt_secret("k")))
+            db.session.commit()
+        with mock.patch.object(data_sync.EmcClient, "list_contract_items", return_value=[dict(i) for i in api_items]), \
+                mock.patch.object(data_sync.EmcClient, "__init__", return_value=None):
+            count, _removed, error = data_sync.sync_emc("teste")
+        self.assertIsNone(error)
+        db.session.commit()
+
+    def test_xml_completa_remessa_da_api(self):
+        req = self.sent()
+        today = datetime.utcnow().date()
+        ci = EmcContractItem(serie="SERIE0162101", serial_key="E0162101", numero_contrato="23240", imobilizado="162101",
+                             modelo="NOTEBOOK LENOVO E14", nf_remessa="101553", data_inicio=today.isoformat())
+        db.session.add(ci)
+        L.register_api_items([ci])
+        db.session.commit()
+        _comprovante(["162101"], ticket=req.numero)
+        self.assertEqual(req.slots[0].patrimonio, "162101")
+        with open(FIXTURE, "rb") as fh:
+            result = L.register_nfe(L.parse_nfe_xml(fh.read()))
+        self.assertEqual(result.new_items, 0)  # patrimônio já estava: não duplica nem abate de novo
+        rem = EmcRemessa.query.one()
+        self.assertEqual((rem.origem, rem.os_numero, rem.contato), (EmcRemessa.ORIGEM_XML, "130266", "FULANO DE TESTE"))
+
+    def test_entrega_parcial_e_encerrar_saldo(self):
+        req = self.sent(lines=(("notebook", 3),))
+        _remessa("200010", patrimonios=("170001",))
+        _comprovante(["170001"], ticket=req.numero)
+        self.assertEqual(req.status, R.STATUS_PARCIAL)
+        with self.assertRaises(L.LocacaoError):
+            L.close_saldo(req, self.sede, "")
+        self.assertEqual(L.close_saldo(req, self.sede, "EMC informou que não vai atender."), 2)
+        self.assertEqual(req.status, R.STATUS_ENCERRADA)
+        _remessa("200011", patrimonios=("170002",))
+        _comprovante(["170002"], ticket=req.numero, os_numero="300009")
+        item = EmcRemessaItem.query.filter_by(patrimonio="170002").one()
+        self.assertEqual(item.vinculo, I.VINCULO_SEM)  # o chamado é de uma solicitação encerrada
+        self.assertIn("Encerrada", item.chamado_nota)
+
+
+class VagaTests(LocacaoTestCase):
+    def test_troca_de_patrimonios_entre_vagas_e_recebimento(self):
+        req = self.sent(lines=(("notebook", 2),))
+        _remessa("200020", patrimonios=("170011", "170012"))
+        _comprovante(["170011", "170012"], ticket=req.numero)
+        a, b = req.slots
+        self.assertEqual((a.patrimonio, b.patrimonio), ("170011", "170012"))
+        L.confirm_received_sede(a, self.sede)
+        with self.assertRaises(L.LocacaoError):  # patrimônio duplicado
+            L.reassign(req, {a.id: "170011", b.id: "170011"}, self.obra)
+        self.assertEqual(L.reassign(req, {a.id: "170012", b.id: "170011"}, self.obra), 2)
+        self.assertEqual((a.patrimonio, b.patrimonio), ("170012", "170011"))
+        self.assertEqual(b.status, S.STATUS_RECEBIDO_SEDE)  # o andamento acompanha a máquina
+        troca = [e for e in req.events if e.status == "troca"][-1]
+        self.assertIn("obra", troca.note)
+        self.assertEqual(L.confirm_receipt(req, [a.id, b.id], self.obra), 2)
+        self.assertTrue(all(s.status == S.STATUS_CONCLUIDO for s in req.slots))
+
+    def test_troca_concluida_gera_devolucao_pendente(self):
+        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001"}}
+        req = self.create(self.sede, [("notebook", 1)], slots=slots)
+        L.send_to_emc(req, "teste")
+        _remessa("200030", patrimonios=("170021",))
+        _comprovante(["170021"], ticket=req.numero)
+        slot = req.slots[0]
+        self.assertEqual(L.pending_returns(), [])  # só depois de concluída
+        L.confirm_receipt(req, [slot.id], self.obra)
+        db.session.commit()
+        self.assertEqual(L.pending_returns(["M.450"]), [slot])
+        ret = ReturnRequest(filial="M.450", filial_codigo="0450", requested_by="obra1", requested_at=datetime.utcnow())
+        ret.items.append(ReturnRequestItem(patrimonio="150001"))
+        db.session.add(ret)
+        db.session.commit()
+        self.assertEqual(L.pending_returns(), [])
+        self.assertEqual(L.linked_return(slot), ret)
+        self.assertEqual(L.rentals_for_return(ret), [slot])
+
+    def test_stage_days(self):
+        req = self.sent()
+        for e in req.events:
+            e.at = e.at - timedelta(days=3)
+        req.requested_at -= timedelta(days=3)
+        db.session.commit()
+        days = req.slots[0].stage_days()
+        self.assertEqual(days["total"], 3)
+        self.assertEqual(days[S.STATUS_ENVIADO_EMC], 3)
+
+
+class TelaTests(LocacaoTestCase):
+    def test_telas_abrem(self):
+        req = self.sent(lines=(("desktop", 1),))
+        _remessa("200040", patrimonios=("180001",), descricao="COMPUTADOR DELL OPTIPLEX")
+        client = app.test_client()
+        self.login(client, self.sede)
+        for url in ("/locacao/", "/locacao/nova?filial=M.450", f"/locacao/{req.id}/detalhe", "/locacao/recebidos",
+                    f"/locacao/{req.id}/email", "/"):
+            self.assertEqual(client.get(url).status_code, 200, url)
+        obra = app.test_client()
+        self.login(obra, self.obra)
+        self.assertEqual(obra.get(f"/locacao/{req.id}/detalhe").status_code, 200)
+        self.assertEqual(obra.get("/locacao/recebidos").status_code, 302)  # rota da sede
+        self.assertEqual(obra.get("/").status_code, 200)
+
+
+
+# --- Sininho do topo, sininho das vagas e nome pela matrícula -------------------------------------
+
+
+class AvisosTests(LocacaoTestCase):
+    def _notes(self, user):
+        from atlas.models import UserNotification
+
+        return UserNotification.query.filter_by(user_id=user.id).order_by(UserNotification.id).all()
+
+    def test_todo_email_para_usuario_vai_para_o_sininho(self):
+        from atlas.models import EmailLog
+        from atlas.notifications import _send_logged
+
+        _send_logged(EmailLog.KIND_INCONFORMIDADES, None, ["OBRA1@exemplo.test", "fora@fornecedor.test"],
+                     "ATLAS | Inconformidades da filial M.450", "<p>Olá <b>obra</b></p>", "teste",
+                     cc=["sede1@exemplo.test"], link="/geral/")
+        obra, sede = self._notes(self.obra), self._notes(self.sede)
+        self.assertEqual(len(obra), 1)
+        self.assertEqual(len(sede), 1)  # quem vai em cópia também
+        self.assertEqual(obra[0].title, "Inconformidades da filial M.450")
+        self.assertEqual(obra[0].summary, "Olá obra")
+        self.assertEqual(obra[0].email_status, "erro")  # sem conta de envio: aviso fica mesmo assim
+        # Código de verificação do login nunca vai para o sininho.
+        _send_logged(EmailLog.KIND_VERIFICACAO, None, ["obra1@exemplo.test"], "Código 123456", "<p>123456</p>", "teste")
+        self.assertEqual(len(self._notes(self.obra)), 1)
+
+    def test_sininho_da_vaga_avisa_quem_pediu(self):
+        req = self.create(self.obra, [("notebook", 1)])
+        self.assertEqual(L.watched_slot_ids(self.obra), set())  # começa desligado para todos
+        self.assertTrue(L.toggle_watch(req.slots[0], self.obra))  # quem quer ser avisado liga
+        L.notify_watchers()  # a própria abertura não avisa quem abriu
+        self.assertEqual(self._notes(self.obra), [])
+        L.approve(req, self.sede)
+        db.session.commit()
+        self.assertTrue(L.send_to_emc(req, "sede1").ok)
+        L.notify_watchers()
+        kinds = [n.kind for n in self._notes(self.obra)]
+        self.assertEqual(sorted(kinds), ["locacao", "locacao_aviso"])  # cópia do e-mail à EMC + aviso da vaga
+        notes = [n for n in self._notes(self.obra) if n.kind == "locacao_aviso"]
+        self.assertIn(req.numero, notes[0].title)
+        self.assertIn("Enviado à EMC", notes[0].title)
+        self.assertEqual(notes[0].email_status, "teste")
+        self.assertEqual(notes[0].link, f"/locacao/?abrir={req.id}")
+        self.assertEqual(self._notes(self.sede), [])  # quem fez a mudança não é avisado
+
+    def test_rejeicao_avisa_e_sininho_desligado_nao(self):
+        req = self.create(self.obra, [("notebook", 1)])
+        L.toggle_watch(req.slots[0], self.obra)
+        L.reject(req, self.sede, "Falta o De Acordo.")
+        db.session.commit()
+        L.notify_watchers()
+        notes = self._notes(self.obra)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("rejeitada", notes[0].title)
+        self.assertIn("Falta o De Acordo", notes[0].html)
+        self.assertFalse(L.toggle_watch(req.slots[0], self.obra))  # desliga
+        L.delete_request(req, self.sede)
+        L.notify_watchers()
+        self.assertEqual(len(self._notes(self.obra)), 1)
+
+    def test_rollback_esvazia_a_fila(self):
+        req = self.create(self.obra, [("notebook", 1)])
+        L.reject(req, self.sede, "x")
+        self.assertGreater(L.pending_notifications(), 0)
+        db.session.rollback()
+        self.assertEqual(L.pending_notifications(), 0)
+
+    def test_telas_do_sininho(self):
+        from atlas import avisos
+
+        req = self.create(self.obra, [("notebook", 1)])
+        avisos.record_users("locacao_aviso", [self.obra], "ATLAS | Aviso A", "<p>A</p>", link=f"/locacao/?abrir={req.id}")
+        avisos.record_users("locacao_aviso", [self.sede], "ATLAS | Aviso da sede", "<p>B</p>")
+        db.session.commit()
+        note = self._notes(self.obra)[0]
+        client = app.test_client()
+        self.login(client, self.obra)
+        page = client.get("/").get_data(as_text=True)
+        self.assertIn("Aviso A", page)  # lista do sininho no topo
+        self.assertNotIn("Aviso da sede", page)
+        self.assertEqual(client.get("/avisos/").status_code, 200)
+        response = client.get(f"/avisos/{note.id}/abrir")
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.headers["Location"].endswith(f"/locacao/?abrir={req.id}"))
+        db.session.refresh(note)
+        self.assertIsNotNone(note.read_at)
+        detail = client.get(f"/avisos/{note.id}").get_data(as_text=True)
+        self.assertIn('sandbox="allow-popups', detail)
+        self.assertIn("&lt;p&gt;A&lt;/p&gt;", detail)  # corpo escapado dentro do srcdoc
+        other = self._notes(self.sede)[0]
+        self.assertEqual(client.get(f"/avisos/{other.id}").status_code, 404)  # só as próprias
+        # Sininho da vaga pela tela (obra).
+        toggled = client.post(f"/locacao/vaga/{req.slots[0].id}/sininho").get_json()
+        self.assertTrue(toggled["ok"])
+        self.assertTrue(toggled["on"])  # estava desligado: liga
+
+    def test_nome_pela_matricula(self):
+        from unittest import mock
+
+        from atlas.colaboradores import ColaboradoresError
+
+        client = app.test_client()
+        self.login(client, self.obra)  # perfil obra também consulta
+        found = [{"nome": "COLABORADOR FICTICIO", "filial": "M.450", "demitido": False}]
+        with mock.patch("atlas.blueprints.colaborador.find_by_matricula", return_value=found):
+            data = client.get("/colaborador/matricula?matricula=12345").get_json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["colaboradores"][0]["nome"], "COLABORADOR FICTICIO")
+        with mock.patch("atlas.blueprints.colaborador.find_by_matricula", side_effect=ColaboradoresError("fora")),                 mock.patch("atlas.blueprints.colaborador._from_snapshot", return_value=[]):
+            data = client.get("/colaborador/matricula?matricula=12345").get_json()
+        self.assertFalse(data["ok"])
+        self.assertIn("não encontrada", data["message"])
+
+def tearDownModule():
+    with app.app_context():
+        db.session.remove()
+        db.engine.dispose()
+    shutil.rmtree(TMP, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

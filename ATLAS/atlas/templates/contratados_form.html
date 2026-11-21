@@ -116,15 +116,17 @@
             {% if not lic %}
             <div class="col-md-2">
                 <label for="matricula" class="form-label">Matrícula</label>
-                <input type="text" class="form-control" id="matricula" name="matricula" maxlength="20" value="{{ val('matricula') }}">
+                <input type="text" class="form-control" id="matricula" name="matricula" maxlength="20" value="{{ val('matricula') }}"
+                       autocomplete="off" data-matricula-lookup>
+                <div class="form-text" data-matricula-hint>O nome vem do cadastro de colaboradores.</div>
             </div>
             <div class="col-md-4">
                 <label for="colaborador" class="form-label">Colaborador</label>
-                <input type="text" class="form-control" id="colaborador" name="colaborador" maxlength="255" value="{{ val('colaborador') }}">
+                <input type="text" class="form-control" id="colaborador" name="colaborador" maxlength="255" value="{{ val('colaborador') }}" data-matricula-nome>
             </div>
             <div class="col-md-3">
                 <label for="centro_custo" class="form-label">Centro de custo</label>
-                <input type="text" class="form-control" id="centro_custo" name="centro_custo" maxlength="50" value="{{ val('centro_custo') }}">
+                <input type="text" class="form-control" id="centro_custo" name="centro_custo" maxlength="50" value="{{ val('centro_custo') }}" data-matricula-cc>
             </div>
             {% endif %}
             <div class="col-12">

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_ui.html" import empty_state %}
+{% block title %}Notificações{% endblock %}
+{% block page_subtitle %}<p class="text-secondary mb-0 small">Tudo o que o ATLAS enviou para você por e-mail (e os avisos do modo de teste). As mais antigas que 180 dias são apagadas.</p>{% endblock %}
+{% block page_actions %}
+<div class="d-flex gap-2">
+    <a href="{{ url_for('avisos.index', nao_lidas=None if only_unread else '1') }}" class="btn btn-outline-secondary btn-sm">
+        <i class="bi {{ 'bi-list-ul' if only_unread else 'bi-funnel' }} me-1"></i>{{ 'Mostrar todas' if only_unread else 'Só as não lidas' }}</a>
+    {% if unread %}
+    <form method="post" action="{{ url_for('avisos.marcar_lidas') }}" class="m-0">
+        <button type="submit" class="btn btn-outline-primary btn-sm"><i class="bi bi-check2-all me-1"></i>Marcar todas como lidas ({{ unread }})</button>
+    </form>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block content %}
+{% if page.items %}
+<div class="card">
+    <div class="list-group list-group-flush">
+        {% for n in page.items %}
+        {% set link = safe_link(n.link) %}
+        <div class="list-group-item py-3 {{ 'bg-body-tertiary' if not n.read_at }}">
+            <div class="d-flex gap-3">
+                <span class="pt-2" style="width:10px;">{% if not n.read_at %}<span class="d-inline-block rounded-circle bg-primary" style="width:10px;height:10px;" title="Nova"></span>{% endif %}</span>
+                <div class="flex-grow-1 min-w-0">
+                    <a href="{{ url_for('avisos.abrir', notification_id=n.id) }}" class="text-reset text-decoration-none {{ 'fw-semibold' if not n.read_at }}">{{ n.title }}</a>
+                    {% if n.summary %}<div class="small text-secondary mt-1 text-truncate" style="max-width:900px;">{{ n.summary }}</div>{% endif %}
+                    <div class="small text-secondary mt-1 d-flex flex-wrap gap-3">
+                        <span><i class="bi bi-calendar-event me-1"></i>{{ n.created_at|brt }}</span>
+                        <span><i class="bi bi-tag me-1"></i>{{ n.kind_label }}</span>
+                        {% if n.email_status == 'erro' %}<span class="text-danger-emphasis"><i class="bi bi-envelope-x me-1"></i>e-mail não enviado</span>
+                        {% elif n.email_status == 'teste' %}<span class="text-warning-emphasis"><i class="bi bi-cone-striped me-1"></i>modo de teste: sem e-mail</span>{% endif %}
+                    </div>
+                </div>
+                <div class="d-flex flex-column flex-sm-row gap-1 align-items-end align-items-sm-start">
+                    {% if link %}<a href="{{ url_for('avisos.abrir', notification_id=n.id) }}" class="btn btn-outline-primary btn-sm text-nowrap"><i class="bi bi-box-arrow-up-right me-1"></i>Abrir</a>{% endif %}
+                    <a href="{{ url_for('avisos.detalhe', notification_id=n.id) }}" class="btn btn-outline-secondary btn-sm text-nowrap"><i class="bi bi-envelope-open me-1"></i>Ver e-mail</a>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% if page.pages > 1 %}
+    <div class="card-footer d-flex justify-content-between align-items-center small">
+        <span class="text-secondary">Página {{ page.page }} de {{ page.pages }} · {{ page.total }} notificação(ões)</span>
+        <div class="btn-group btn-group-sm">
+            <a class="btn btn-outline-secondary {{ 'disabled' if not page.has_prev }}" href="{{ url_for('avisos.index', pagina=page.prev_num, nao_lidas='1' if only_unread else None) }}">Anterior</a>
+            <a class="btn btn-outline-secondary {{ 'disabled' if not page.has_next }}" href="{{ url_for('avisos.index', pagina=page.next_num, nao_lidas='1' if only_unread else None) }}">Próxima</a>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% else %}
+    {{ empty_state('bi-bell-slash', 'Nenhuma notificação não lida.' if only_unread else 'Nenhuma notificação ainda. Os e-mails que o ATLAS enviar para você aparecem aqui.') }}
+{% endif %}
+{% endblock %}

@@ -398,7 +398,7 @@ def _send(to: list[str], subject: str, html: str, triggered_by: str) -> None:
     if account is None or not to:
         return
     try:
-        _send_logged(EmailLog.KIND_ACESSO, account, to, subject, html, triggered_by)
+        _send_logged(EmailLog.KIND_ACESSO, account, to, subject, html, triggered_by, link=url_for("usuarios.index"))
     except Exception:  # aviso é acessório: nunca derruba o login nem a aprovação
         current_app.logger.exception("Falha ao enviar aviso de pedido de acesso")
 

@@ -5,6 +5,7 @@ da fonte + registro de `SyncState` (data/hora, quem atualizou, quantidade).
 Compartilhado entre módulos — todo módulo cujo "Atualizar dados" precise desses
 dados deve chamar `sync_all`, em vez de duplicar a lógica de sincronização.
 """
+import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -31,6 +32,8 @@ from atlas.models import (
 )
 from atlas.security import decrypt_secret
 from atlas.software_rules import normalize_name
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -177,6 +180,8 @@ def sync_emc(performed_by: str) -> tuple[int | None, int, str | None]:
         return None, 0, f"erro inesperado: {exc}"
 
     seen_series = set()
+    had_cache = db.session.query(EmcContractItem.serie).first() is not None
+    new_items = []  # itens que não estavam no cache (Solicitar Locação: remessa pela API)
     for item in items:
         serie = str(item.get("serie") or "").strip()
         if not serie:
@@ -187,6 +192,7 @@ def sync_emc(performed_by: str) -> tuple[int | None, int, str | None]:
         if contract_item is None:
             contract_item = EmcContractItem(serie=serie)
             db.session.add(contract_item)
+            new_items.append(contract_item)
 
         contract_item.serial_key = normalize_serial_key(serie)
         contract_item.numero_contrato = str(item.get("numeroContrato") or "")
@@ -195,6 +201,10 @@ def sync_emc(performed_by: str) -> tuple[int | None, int, str | None]:
         contract_item.valor = item.get("valor")
         contract_item.data_inicio = item.get("dataInicio")
         contract_item.cnpj = item.get("cnpj")
+        nf = item.get("nfRemessa")
+        contract_item.nf_remessa = str(nf).strip()[:20] if nf not in (None, "") else None
+        troca = item.get("dataTroca")
+        contract_item.data_troca = str(troca).strip()[:20] if troca not in (None, "") else None
         contract_item.last_synced_at = datetime.utcnow()
 
     # Mesma poda do sync_absolute: remove itens de contrato que a EMC não retornou mais
@@ -205,6 +215,17 @@ def sync_emc(performed_by: str) -> tuple[int | None, int, str | None]:
         removed = EmcContractItem.query.filter(EmcContractItem.serie.notin_(seen_series)).delete(
             synchronize_session=False
         )
+
+    if had_cache and new_items:
+        # Reserva do XML da NF-e: item novo com nfRemessa ainda sem remessa gera a remessa e entra
+        # no saldo das solicitações de locação. O primeiro sync (cache vazio) não gera nada.
+        try:
+            from atlas.locacoes import register_api_items
+
+            with db.session.begin_nested():
+                register_api_items(new_items)
+        except Exception:
+            log.exception("Solicitar Locação: erro ao registrar remessas pela API da EMC")
 
     state = _get_or_create_sync_state("emc")
     state.last_synced_at = datetime.utcnow()

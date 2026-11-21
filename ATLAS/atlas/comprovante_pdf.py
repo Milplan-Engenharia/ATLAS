@@ -1,7 +1,7 @@
 """Leitura do PDF "Comprovante de Entrega" da EMC (anexo dos e-mails de naoresponda@emc.com.br).
 
 Layout (conferido em 35 comprovantes reais, set/2026): cabeçalho com "O.S.:", "Contrato:"
-e "Data:" (às vezes com espaços: "11/ 09/ 2026") e uma tabela "Nº | ITEM | MODELO", em
+e "Data:" (às vezes com espaços: "11/ 09/ 2026"), o campo "TICKET:" (chamado, texto livre) e uma tabela "Nº | ITEM | MODELO", em
 que ITEM é o número de patrimônio e MODELO a descrição (ex.: "COMPUTADOR DELL OPTIPLEX
 7070SFF I5, ..."), que pode quebrar em duas linhas. A tabela pode continuar em outras
 páginas, com ou sem o cabeçalho repetido. Mesma lógica do antigo
@@ -18,6 +18,9 @@ import pdfplumber
 DATA_RE = re.compile(r"Data:\s*(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(\d{4})")
 OS_RE = re.compile(r"O\.S\.:\s*(\d+)")
 CONTRATO_RE = re.compile(r"Contrato:\s*(\d+)")
+# "TICKET: CHAMADO #56577", "TICKET: CHAMDO: 59772" — texto livre digitado pela EMC; na
+# Solicitar Locação é o número da solicitação (LOC-000123), lido em atlas/locacoes.py.
+TICKET_RE = re.compile(r"TICKET\s*:\s*([^\n\r]*)", re.I)
 
 
 class ComprovanteError(Exception):
@@ -36,6 +39,7 @@ class Receipt:
     os_numero: str | None = None
     contrato: str | None = None
     data: date | None = None
+    ticket: str | None = None  # campo TICKET (chamado), como veio
     items: list[ReceiptItem] = field(default_factory=list)
 
 
@@ -68,6 +72,8 @@ def parse_receipt(content: bytes) -> Receipt:
         receipt.os_numero = m.group(1)
     if m := CONTRATO_RE.search(text):
         receipt.contrato = m.group(1)
+    if m := TICKET_RE.search(text):
+        receipt.ticket = _clean(m.group(1))[:60] or None
     if m := DATA_RE.search(text):
         try:
             receipt.data = datetime(int(m.group(3)), int(m.group(2)), int(m.group(1))).date()

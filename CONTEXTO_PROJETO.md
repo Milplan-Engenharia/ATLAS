@@ -349,6 +349,46 @@ os usuários ativos visualizam (megafone, tela, aviso no Teams e "quem leu"). De
 - Sem dependência nova: Gemini e Power Automate por `requests`; markdown com renderizador próprio
   que escapa o HTML. Primeiros testes automatizados do projeto em `ATLAS/tests/` (`unittest`).
 
+### 4.15 Solicitar Locação — pedido à EMC e recebimento por saldo (2026-11-20)
+Pedido (`prompt_locacao_equipamentos.md`): obras e sede pedem equipamentos à EMC pelo ATLAS. Detalhes
+técnicos em `ATLAS/README.md`, "Dispositivos > Solicitar Locação". Decisões que não estão no código:
+- **Ligação pelo chamado do comprovante** (pedido do usuário, 2026-11-20, substituiu a ligação por
+  saldo): a EMC não devolve pedido/O.S./NF no registro, mas o comprovante de entrega tem o campo
+  TICKET (chamado), digitado à mão pela EMC (hoje vem o chamado do helpdesk, até com erro de grafia:
+  "CHAMDO: 59772"). O e-mail à EMC pede o LOC-xxxxxx nesse campo; o ATLAS vincula sozinho só quando o
+  chamado é de uma solicitação na EMC, da mesma filial e com saldo do tipo. O saldo sozinho só sugere
+  (antes 1 candidata vinculava: com muitas obras ainda pedindo fora do ATLAS, isso consumiria o saldo
+  com equipamento de outro pedido). Sem comprovante, a remessa espera 10 dias antes de virar pendência.
+- **Remover da lista de pendências** (pedido do usuário): até todas as obras usarem a Solicitar Locação,
+  chega muito equipamento sem solicitação; a sede remove em lote, motivo opcional, aba Removidos com
+  "Voltar às pendências". Um comprovante com chamado válido vincula mesmo um removido.
+- **Transferência entre obras nunca abate saldo**: só item novo no cache da EMC gera remessa pela API
+  (mesma `nfRemessa` em outro contrato = transferência); o primeiro sync não gera nada.
+- **Monitor do desktop**: herda colaborador e começa como Aquisição; o patrimônio a substituir dele é
+  opcional (a troca do desktop nem sempre troca o monitor). Decisão minha, confirmar com o usuário.
+- **Modelo do e-mail editável** (pedido do usuário, 2026-11-20), igual ao das inconformidades: a tela
+  `email_modelo.html` passou a ser comum aos dois modelos. O código da locação vai sempre no assunto e
+  o aviso do TICKET (`{{ aviso_chamado }}`) sempre no corpo: se o modelo os tirar, o ATLAS acrescenta.
+- **Modo de teste não manda e-mail à EMC**, mas o fluxo avança (evento avisa) para testar ponta a ponta.
+- **Envio de e-mail com CC e anexo**: `mailer.send_mail` ganhou `cc`/`attachments` (SMTP e Graph),
+  primeiro uso no ATLAS — conferir no servidor real com a conta escolhida.
+- **Fixture da NF-e**: o XML real (NF 101553) não estava no computador quando foi feito; a fixture
+  `ATLAS/tests/fixtures/nfe_101553_remessa_locacao.xml` reproduz a estrutura NF-e 4.00 com os números da
+  NF real e CNPJs/contato fictícios. Trocar pelo XML real (sem `<Signature>`) quando disponível e
+  rodar os testes.
+
+### 4.16 Sininho do topo, sininho das locações e nome pela matrícula (2026-11-20)
+Pedido do usuário (exemplo: notificações do portal da Claro). Detalhes em `ATLAS/README.md`, "Sininho do topo"
+e "Nome do colaborador pela matrícula". Decisões:
+- **Um ponto só**: a notificação nasce em `notifications._send_logged`, por onde passa todo e-mail do ATLAS —
+  e-mail novo no futuro já cai no sininho. Destinatário que não é usuário do ATLAS não tem sininho.
+- **Fica no sininho mesmo sem e-mail** (falha de envio, modo de teste, usuário sem e-mail), para o fluxo ser
+  testável no notebook. Código de verificação do login nunca entra (é segredo).
+- **Sininho das locações por vaga**, igual ao das devoluções, e também **começa desligado**
+  (decisão do usuário: quem quiser ser avisado liga). Quem fez a mudança não é avisado dela. A mesma conta de envio serve aos dois.
+- **Matrícula**: um script comum (`atlas-matricula.js`) em vez de um por tela; o Desbloqueio manteve o dele
+  (escolha entre filiais) e ganhou a busca ao digitar.
+
 ---
 
 ## 5. Modelo de dados (SQLite, `instance/sami.db`)
@@ -366,6 +406,11 @@ Todas as classes em `sami/models.py`. Resumo (nem todo campo está listado, só 
 | `emc_contract_items` | Cache local dos itens de contrato da EMC — serie (PK), serial_key (últimos 8 dígitos), numero_contrato, imobilizado, modelo, valor, data_inicio, cnpj, last_synced_at |
 | `sync_state` | Data/hora da última sincronização por fonte ("absolute" / "emc" / "despachos") + contagem |
 | `dispatch_items` | Patrimônios dos mapas de movimentação (Módulo 5) — patrimonio, numero_serie (8 últimos), numero_contrato, data_modificacao, status OK/Erro, arquivo, linha. **Regerada por inteiro** a cada sync |
+| `rental_requests` / `rental_request_lines` / `rental_slots` / `rental_request_events` | Solicitar Locação: solicitação (LOC-xxxxxx), linhas tipo+quantidade, vagas (colaborador, motivo, patrimônio recebido, status) e histórico |
+| `emc_remessas` / `emc_remessa_itens` / `emc_nf_messages` | Remessas da EMC (NF-e de remessa ou API), patrimônios e vínculo com as vagas; e-mails de NF já lidos |
+| `user_notifications` | Sininho do topo: uma linha por usuário para cada e-mail que o ATLAS mandou a ele (lida/não lida, link, corpo) |
+| `rental_slot_watches` | Sininho das vagas da Solicitar Locação (quem acompanha cada vaga) |
+| `emc_comprovante_refs` | Chamado (TICKET) de cada patrimônio dos comprovantes de entrega da EMC: liga a remessa à solicitação de locação |
 | `audit_log` | Log de bloqueio/desbloqueio — module, action ("freeze"/"remove-freeze"), device_uid, device_name, serial_number, performed_by, status ("success"/"failed"), absolute_request_uid, error_message, created_at |
 
 **Chave de conciliação entre Absolute e EMC**: número de série, considerando sempre os

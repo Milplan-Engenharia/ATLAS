@@ -6,8 +6,8 @@ Obra, as obras (filiais do de-para de contratos da EMC, ex.: "M.450") que o usu�
 Usuário de obra (`User.is_obra`; administrador nunca é):
 - tem uma tela Início própria (atlas/inicio_obra.py): acesso rápido configurável e os
   números de cada obra;
-- só vê a seção Dispositivos — Geral, Nome do Dispositivo, Windows 10, Solicitar Devolução e
-  Bloqueio/Desbloqueio —, sem Registro e sem nada administrativo;
+- só vê a seção Dispositivos — Geral, Nome do Dispositivo, Windows 10, Solicitar Devolução,
+  Solicitar Locação e Bloqueio/Desbloqueio —, sem Registro e sem nada administrativo;
 - nunca bloqueia/desbloqueia máquinas direto nem dispara "Atualizar dados" (o desbloqueio é
   pelo formulário, que confere os dados e só aceita máquinas das obras dele);
 - só enxerga as máquinas das obras marcadas (filial pela EMC) e as devoluções delas.
@@ -35,16 +35,41 @@ OBRA_ENDPOINTS = {
     "modulo4.index",
     "modulo4.exportar_csv",
     "devolucao.*",
+    "locacao.*",
     "desbloqueio.*",
     # Novidades: só a leitura (edição/publicação ficam no blueprint novidades_editor).
     "novidades.*",
+    # Sininho do topo (cada usuário vê só as dele) e nome do colaborador pela matrícula.
+    "avisos.*",
+    "colaborador.*",
 }
 # Módulos de atlas/catalog.py visíveis no menu para o perfil Obra.
-OBRA_MODULES = {"geral", "modulo1", "modulo4", "devolucao", "desbloqueio"}
+OBRA_MODULES = {"geral", "modulo1", "modulo4", "devolucao", "locacao", "desbloqueio"}
 OBRA_CATEGORIES = {"pc_lock"}
 # Rotas de devolução que só a sede faz (conferência manual dos status). A exclusão
 # (devolucao.excluir) é liberada para a obra só na primeira etapa — regra em devolucoes.can_delete.
-SEDE_ONLY_ENDPOINTS = {"devolucao.atualizar_status"}
+SEDE_ONLY_ENDPOINTS = {
+    "devolucao.atualizar_status",
+    # Solicitar Locação: aprovação, envio à EMC e recebimentos são da sede (atlas/locacoes.py).
+    "locacao.aprovar",
+    "locacao.rejeitar",
+    "locacao.enviar_emc",
+    "locacao.email_preview",
+    "locacao.encerrar_saldo",
+    "locacao.recebidos",
+    "locacao.item_vincular",
+    "locacao.item_desvincular",
+    "locacao.item_fora",
+    "locacao.item_restaurar",
+    "locacao.remover_pendencias",
+    "locacao.item_tipo",
+    "locacao.ler_nfs",
+    "locacao.conferir",
+    "locacao.vaga_sede",
+    "locacao.vaga_envio_obra",
+    "locacao.reorganizar",
+    "locacao.importar_xml",
+}
 
 
 def obra_home_url() -> str:

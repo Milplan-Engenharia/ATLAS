@@ -958,7 +958,7 @@ def notify_editors(edition: PatchNoteEdition) -> str:
     html = render_template("email/novidades_rascunho.html", edition=edition,
                            link=base + url_for("novidades_editor.editar", edition_id=edition.id))
     result = _send_logged(EmailLog.KIND_NOVIDADES, account, to, f"ATLAS | Rascunho das Novidades para revisar: {edition.title}",
-                          _wrap(html), SCHEDULED)
+                          _wrap(html), SCHEDULED, link=url_for("novidades_editor.editar", edition_id=edition.id))
     return f"e-mail aos editores: {result.status} - {result.message}"
 
 

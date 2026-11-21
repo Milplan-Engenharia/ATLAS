@@ -319,6 +319,44 @@
             {% endif %}
         </div>
 
+        <div class="card card-outline card-secondary mb-3" id="emc-locacao">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Solicitações de locação (Dispositivos &gt; Solicitar Locação)</h3>
+                <div class="card-tools d-flex align-items-center gap-2">
+                    {% if emc_cred.locacao_subject_template or emc_cred.locacao_body_template %}<span class="badge text-bg-info">Modelo personalizado</span>{% endif %}
+                    <a href="{{ url_for('settings.edit_locacao_template') }}" class="btn btn-outline-primary btn-sm">
+                        <i class="bi bi-envelope-paper me-1"></i>Modelo do e-mail
+                    </a>
+                </div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_emc_locacao') }}">
+                <div class="card-body">
+                    <p class="small text-secondary">Depois de aprovada (ou aberta pela sede), a solicitação vai por e-mail para a EMC, com cópia
+                        para o solicitante e o "De Acordo" anexo. Assunto e corpo seguem o <a href="{{ url_for('settings.edit_locacao_template') }}">modelo do e-mail</a>
+                        (padrão: <code>[ATLAS LOC-000123] Solicitação de locação — filial</code>).</p>
+                    <div class="row g-3">
+                        <div class="col-md-7">
+                            <label for="locacao_emails" class="form-label">E-mail para solicitações de locação</label>
+                            <input type="text" class="form-control" id="locacao_emails" name="locacao_emails" value="{{ emc_cred.locacao_emails or '' }}"
+                                   placeholder="pedidos@fornecedor.com.br; outro@fornecedor.com.br">
+                            <div class="form-text">Mais de um endereço: separe por ";".</div>
+                        </div>
+                        <div class="col-md-5">
+                            <label for="locacao_account_id" class="form-label">Conta que envia</label>
+                            <select class="form-select" id="locacao_account_id" name="locacao_account_id">
+                                <option value="">Selecione...</option>
+                                {% for a in email_accounts if a.active or a.id == emc_cred.locacao_account_id %}
+                                <option value="{{ a.id }}" {{ 'selected' if a.id == emc_cred.locacao_account_id }}>{{ a.display }}</option>
+                                {% endfor %}
+                            </select>
+                            <div class="form-text">Contas de Configurações &gt; E-mail.</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer"><button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button></div>
+            </form>
+        </div>
+
         {{ source_schedule_card(source_schedules['emc']) }}
 
         <div class="card card-outline card-secondary mb-3" id="emc-snapshots">
@@ -785,6 +823,47 @@
         {% endif %}
 
         {{ source_schedule_card(source_schedules['comprovantes']) }}
+
+        <div class="card card-primary card-outline mt-3" id="nfs-emc">
+            <div class="card-header"><h3 class="card-title fw-semibold">NF-e de remessa de locação (Solicitar Locação)</h3></div>
+            <form method="post" action="{{ url_for('settings.save_nfs') }}">
+                <div class="card-body">
+                    <p class="small text-secondary">Mesma caixa e mesmo login acima. O ATLAS lê o <strong>XML</strong> anexo (não o PDF) das NF-e da EMC
+                        com natureza "Remessa de Locação" e grava a remessa; a ligação de cada patrimônio à solicitação vem do chamado (TICKET)
+                        do comprovante de entrega, que é o número da solicitação.</p>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="nf_sender" class="form-label">Remetente das NF-e</label>
+                            <input type="email" class="form-control" id="nf_sender" name="nf_sender" value="{{ cr_config.nf_sender or '' }}">
+                            <div class="form-text">Em branco = leitura desligada.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="nf_subject" class="form-label">Assunto contém</label>
+                            <input type="text" class="form-control" id="nf_subject" name="nf_subject_contains" value="{{ cr_config.nf_subject_contains or '' }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="nf_cnpj" class="form-label">CNPJ do emitente (EMC)</label>
+                            <input type="text" class="form-control" id="nf_cnpj" name="nf_emitente_cnpj" value="{{ cr_config.nf_emitente_cnpj or '' }}" placeholder="só números">
+                            <div class="form-text">Em branco = aceita o emitente cujo nome tem "EMC".</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="nf_since" class="form-label">Ler e-mails recebidos a partir de</label>
+                            <input type="date" class="form-control" id="nf_since" name="nf_process_since"
+                                   value="{{ cr_config.nf_process_since|brt('%Y-%m-%d') if cr_config.nf_process_since else '' }}">
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button>
+                    <a href="{{ url_for('locacao.recebidos') }}" class="btn btn-outline-secondary"><i class="bi bi-inbox me-1"></i>Recebidos / ler NFs agora</a>
+                    {% if cr_config.nf_last_checked_at %}
+                    <span class="small text-secondary ms-auto">Última leitura: {{ cr_config.nf_last_checked_at|brt }}
+                        {% if cr_config.nf_last_error %}<span class="text-danger"> — erro: {{ cr_config.nf_last_error }}</span>{% endif %}</span>
+                    {% endif %}
+                </div>
+            </form>
+        </div>
+        {{ source_schedule_card(source_schedules['nfs']) }}
     </div>
 
     {# ---------------- Mapas de movimentação (Envio à Obra) ---------------- #}

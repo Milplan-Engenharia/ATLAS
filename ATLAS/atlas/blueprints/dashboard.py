@@ -5,6 +5,7 @@ from flask import Blueprint, current_app, flash, redirect, render_template, requ
 
 from atlas.models import AbsoluteCredential, AuditLog, EasyInventoryCredential, EmcCredential, ProtheusCredential, SyncState
 from atlas.extensions import db
+from atlas import locacoes
 from atlas.block_requests import pending_block_requests
 from atlas.licencas import EXPIRING_DAYS, expiring
 from atlas.timezone import today_brasilia
@@ -49,6 +50,10 @@ def index():
         licencas_vencendo=expiring(EXPIRING_DAYS),
         licencas_dias=EXPIRING_DAYS,
         today_brt=today_brasilia(),
+        # Solicitar Locação: aprovações da sede, recebidos sem solicitação e devoluções pendentes.
+        locacao_aprovacao=locacoes.awaiting_approval_requests(),
+        locacao_recebidos=len(locacoes.pending_items()),
+        locacao_devolucoes=locacoes.pending_returns(),
     )
 
 
@@ -64,6 +69,9 @@ def _inicio_obra():
         termos_days=inicio_obra.TERMOS_DAYS,
         absolute_sync=SyncState.query.filter_by(source="absolute").first(),
         emc_sync=SyncState.query.filter_by(source="emc").first(),
+        locacao_devolucoes=locacoes.pending_returns(current_user.obra_filiais),
+        locacao_rejeitadas=[r for r in locacoes.visible_requests(current_user.obra_filiais)
+                            if r.status == r.STATUS_REJEITADA and r.requested_by == current_user.username],
     )
 
 

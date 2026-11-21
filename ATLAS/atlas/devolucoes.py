@@ -456,8 +456,9 @@ def notify_watchers(changes: list[tuple[ReturnRequestItem, str]], deleted_by: st
                 by_user.setdefault(w.user, set()).add(w.item_id)
         if not by_user:
             return lines
-        if is_test_mode():
-            return ["Sininho das devoluções: modo de teste, e-mails não enviados."]
+        from atlas import avisos
+
+        test_mode = is_test_mode()
         account = get_notification_config().account
         base_url = current_app.config["BASE_URL"].rstrip("/")
         for user, ids in by_user.items():
@@ -471,8 +472,14 @@ def notify_watchers(changes: list[tuple[ReturnRequestItem, str]], deleted_by: st
                 subject = f"ATLAS | {len(rows)} dispositivos em devolução com status atualizado"
             html = render_template("email/devolucao_status.html", rows=rows, user=user, deleted_by=deleted_by,
                                    labels=ReturnRequest.STATUS_LABELS, base_url=base_url)
+            link = f"/devolucao/?abrir={first.request.id}"
+            if test_mode:  # sem e-mail, mas o aviso aparece no sininho do topo
+                avisos.record_now(EmailLog.KIND_DEVOLUCAO, [user.email], subject, _wrap(html), link=link,
+                                  email_status="teste")
+                lines.append(f"Sininho {user.username}: modo de teste, só no sininho do ATLAS")
+                continue
             result = _send_logged(EmailLog.KIND_DEVOLUCAO, account, [user.email], subject, _wrap(html),
-                                  "ATLAS (devoluções)", filial=first.request.filial)
+                                  "ATLAS (devoluções)", filial=first.request.filial, link=link)
             lines.append(f"Sininho {user.username}: {result.status} - {result.message}")
     except Exception:
         db.session.rollback()

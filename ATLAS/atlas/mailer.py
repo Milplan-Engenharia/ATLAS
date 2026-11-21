@@ -58,31 +58,40 @@ def html_to_text(body: str) -> str:
     return re.sub(r"\n\s*\n+", "\n\n", text).strip()
 
 
-def send_mail(account: EmailAccount, to: list[str], subject: str, html: str) -> None:
-    """Envia o e-mail (HTML + texto simples). Levanta MailError com a causa em português."""
+def send_mail(account: EmailAccount, to: list[str], subject: str, html: str,
+              cc: list[str] | None = None, attachments: list[tuple[str, bytes, str]] | None = None) -> None:
+    """Envia o e-mail (HTML + texto simples). Levanta MailError com a causa em português.
+    `cc` = cópia; `attachments` = [(nome do arquivo, conteúdo, content type)]."""
     if not to:
         raise MailError("nenhum destinatário informado")
     if not account.active:
         raise MailError(f"a conta \"{account.name}\" está desativada")
+    cc = [a for a in (cc or []) if a.lower() not in {t.lower() for t in to}]
+    attachments = attachments or []
     if account.provider == EmailAccount.PROVIDER_GRAPH:
-        _send_graph(account, to, subject, html)
+        _send_graph(account, to, subject, html, cc, attachments)
     else:
-        _send_smtp(account, to, subject, html)
+        _send_smtp(account, to, subject, html, cc, attachments)
 
 
 # --- SMTP ------------------------------------------------------------------------------
 
 
-def _send_smtp(account: EmailAccount, to: list[str], subject: str, html: str) -> None:
+def _send_smtp(account: EmailAccount, to: list[str], subject: str, html: str, cc=(), attachments=()) -> None:
     if not account.smtp_host:
         raise MailError("servidor SMTP não informado na conta")
     message = EmailMessage()
     message["Subject"] = subject
     message["From"] = formataddr((account.from_name or "", account.from_address))
     message["To"] = ", ".join(to)
+    if cc:
+        message["Cc"] = ", ".join(cc)
     message["Message-ID"] = make_msgid(domain=account.from_address.rpartition("@")[2] or None)
     message.set_content(html_to_text(html))
     message.add_alternative(html, subtype="html")
+    for name, content, content_type in attachments:
+        maintype, _, subtype = (content_type or "application/octet-stream").partition("/")
+        message.add_attachment(content, maintype=maintype, subtype=subtype or "octet-stream", filename=name)
 
     security = account.smtp_security or "starttls"
     port = account.smtp_port or (465 if security == "ssl" else 587)
@@ -134,7 +143,7 @@ def _graph_credentials(account: EmailAccount) -> tuple[str, str, str]:
     return account.graph_tenant_id, account.graph_client_id, decrypt_secret(account.graph_client_secret_encrypted)
 
 
-def _send_graph(account: EmailAccount, to: list[str], subject: str, html: str) -> None:
+def _send_graph(account: EmailAccount, to: list[str], subject: str, html: str, cc=(), attachments=()) -> None:
     tenant_id, client_id, client_secret = _graph_credentials(account)
     try:
         token = SharePointClient(tenant_id, client_id, client_secret, timeout=GRAPH_TIMEOUT).access_token()
@@ -152,6 +161,16 @@ def _send_graph(account: EmailAccount, to: list[str], subject: str, html: str) -
         },
         "saveToSentItems": True,
     }
+    if cc:
+        payload["message"]["ccRecipients"] = [{"emailAddress": {"address": address}} for address in cc]
+    if attachments:
+        import base64
+
+        payload["message"]["attachments"] = [
+            {"@odata.type": "#microsoft.graph.fileAttachment", "name": name, "contentType": content_type,
+             "contentBytes": base64.b64encode(content).decode("ascii")}
+            for name, content, content_type in attachments
+        ]
     try:
         response = requests.post(
             f"{GRAPH}/users/{quote(account.from_address)}/sendMail",

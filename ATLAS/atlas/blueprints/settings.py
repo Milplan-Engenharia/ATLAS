@@ -166,7 +166,7 @@ def _source_schedule_items() -> dict:
 
 
 # Aba de Configurações > Conexões de cada fonte (âncora do redirect depois de salvar).
-SOURCE_TABS = {"absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
+SOURCE_TABS = {"nfs": "#agenda-nfs", "absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
                "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint",
                "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos", "colaboradores": "#agenda-colaboradores",
                "m365": "#agenda-m365", "snapshot": "#agenda-snapshot", "emc_snapshot": "#agenda-emc_snapshot"}
@@ -749,6 +749,37 @@ def save_comprovantes():
     return redirect(url_for("settings.index") + CR_TAB)
 
 
+@bp.route("/comprovantes/nfs", methods=["POST"])
+@login_required
+def save_nfs():
+    """NF-e de remessa de locação da EMC (XML por e-mail) — atlas/nfs_emc.py."""
+    config = get_receipt_config()
+    target = redirect(url_for("settings.index") + "#nfs-emc")
+    sender = request.form.get("nf_sender", "").strip()
+    if sender and "@" not in sender:
+        flash("Informe o remetente das NF-e (endereço completo).", "danger")
+        return target
+    cnpj = re.sub(r"\D", "", request.form.get("nf_emitente_cnpj", ""))
+    if cnpj and len(cnpj) != 14:
+        flash("O CNPJ do emitente deve ter 14 dígitos.", "danger")
+        return target
+    since = request.form.get("nf_process_since", "")
+    try:
+        config.nf_process_since = brasilia_day_start_utc(datetime.strptime(since, "%Y-%m-%d").date()) if since else None
+    except ValueError:
+        flash("Data inicial inválida.", "danger")
+        return target
+    config.nf_sender = sender or None
+    config.nf_subject_contains = request.form.get("nf_subject_contains", "").strip()[:255] or None
+    config.nf_emitente_cnpj = cnpj or None
+    config.updated_at = datetime.utcnow()
+    config.updated_by = current_user.username
+    db.session.commit()
+    flash("Leitura das NF-e de remessa salva." + ("" if sender else " Sem remetente, a leitura fica desligada."),
+          "success" if sender else "warning")
+    return target
+
+
 @bp.route("/comprovantes/testar", methods=["POST"])
 @login_required
 def test_comprovantes():
@@ -987,6 +1018,119 @@ def save_emc():
 
     flash("Credenciais da EMC salvas.", "success")
     return redirect(url_for("settings.index"))
+
+
+@bp.route("/emc/locacao", methods=["POST"])
+@login_required
+def save_emc_locacao():
+    """Solicitar Locação: endereços da EMC que recebem as solicitações e a conta que envia."""
+    from atlas.mailer import invalid_addresses, split_addresses
+    from atlas.models import EmailAccount
+
+    cred = _get_emc_credential()
+    target = redirect(url_for("settings.index") + "#emc-locacao")
+    addresses = split_addresses(request.form.get("locacao_emails", ""))
+    bad = invalid_addresses(addresses)
+    if bad:
+        flash(f"Endereço inválido: {', '.join(bad)}.", "danger")
+        return target
+    account_id = request.form.get("locacao_account_id", type=int)
+    if account_id and db.session.get(EmailAccount, account_id) is None:
+        flash("Conta de envio inválida.", "danger")
+        return target
+    cred.locacao_emails = "; ".join(addresses) or None
+    cred.locacao_account_id = account_id or None
+    cred.updated_at = datetime.utcnow()
+    cred.updated_by = current_user.username
+    db.session.commit()
+    if addresses and account_id:
+        flash("E-mail das solicitações de locação salvo.", "success")
+    else:
+        flash("Salvo, mas as solicitações de locação só vão para a EMC com o endereço e a conta de envio preenchidos.",
+              "warning")
+    return target
+
+
+@bp.route("/emc/locacao/modelo", methods=["GET", "POST"])
+@login_required
+def edit_locacao_template():
+    """Modelo do e-mail da Solicitar Locação para a EMC (mesma tela do modelo das inconformidades)."""
+    from atlas import locacoes as L
+    from atlas.models import RentalRequest
+
+    cred = _get_emc_credential()
+    if request.method == "POST":
+        if request.form.get("action") == "restore":
+            cred.locacao_subject_template = None
+            cred.locacao_body_template = None
+            message = "Modelo padrão restaurado."
+        else:
+            subject = " ".join(request.form.get("subject", "").split())
+            body = request.form.get("body", "").strip()
+            if not subject or not body:
+                flash("O assunto e o corpo do e-mail não podem ficar em branco.", "danger")
+                return redirect(url_for("settings.edit_locacao_template"))
+            # Igual ao padrão: guarda vazio, para acompanhar melhorias futuras do modelo padrão.
+            cred.locacao_subject_template = None if subject == L.DEFAULT_SUBJECT else subject[:500]
+            cred.locacao_body_template = None if body == L.DEFAULT_BODY.strip() else body
+            message = "Modelo do e-mail salvo."
+            missing = [name for name, text in (("numero", subject), ("aviso_chamado", body))
+                       if not re.search(r"\{\{\s*" + name + r"\s*\}\}", text)]
+            if missing:
+                message += (" Sem " + " e ".join("{{ " + m + " }}" for m in missing) + ", o ATLAS acrescenta sozinho o "
+                            "código da locação (assunto) e o aviso do TICKET (começo do corpo): a EMC precisa dele no "
+                            "comprovante de entrega.")
+        cred.locacao_template_updated_at = datetime.utcnow()
+        cred.locacao_template_updated_by = current_user.username
+        db.session.commit()
+        flash(message, "success")
+        return redirect(url_for("settings.edit_locacao_template"))
+
+    recent = (RentalRequest.query.filter(RentalRequest.deleted_at.is_(None))
+              .order_by(RentalRequest.id.desc()).limit(30).all())
+    return render_template(
+        "email_modelo.html",
+        page_title="Modelo do e-mail de solicitação de locação",
+        page_subtitle="E-mail enviado à EMC quando a solicitação é aprovada (Configurações > Conexões > EMC), "
+                      "com cópia para o solicitante e o \"De Acordo\" anexo.",
+        back_url=url_for("settings.index") + "#emc-locacao",
+        preview_url=url_for("settings.preview_locacao_template"),
+        preview_options=[("", "Exemplo (dados fictícios)")]
+        + [(str(r.id), f"{r.numero} — {r.filial}") for r in recent],
+        preview_selected="",
+        updated_at=cred.locacao_template_updated_at,
+        updated_by=cred.locacao_template_updated_by,
+        subject=cred.locacao_subject_template or L.DEFAULT_SUBJECT,
+        body=cred.locacao_body_template or L.DEFAULT_BODY,
+        is_default=not cred.locacao_subject_template and not cred.locacao_body_template,
+        placeholders=L.PLACEHOLDERS,
+        hint="O código da locação vai sempre no assunto e o aviso {{ aviso_chamado }} sempre no corpo (se faltarem, "
+             "o ATLAS acrescenta): é o código que a EMC informa no TICKET do comprovante de entrega, que liga a entrega "
+             "à solicitação.",
+    )
+
+
+@bp.route("/emc/locacao/modelo/previa", methods=["POST"])
+@login_required
+def preview_locacao_template():
+    """Pré-visualização (sem salvar) com o exemplo fictício ou uma solicitação existente."""
+    from atlas import locacoes as L
+    from atlas.models import RentalRequest
+    from atlas.notifications import _wrap
+
+    req = None
+    request_id = request.form.get("filial", type=int)
+    if request_id:
+        req = db.session.get(RentalRequest, request_id)
+        if req is not None and req.deleted_at is not None:
+            req = None
+    example = req is None
+    req = req or L.example_request()
+    subject = L.email_subject(req, request.form.get("subject") or " ")
+    html = _wrap(L.email_html(req, request.form.get("body") or " "))
+    note = ("Exemplo com dados fictícios." if example
+            else f"Dados da solicitação {req.numero} ({req.status_label}).")
+    return jsonify(subject=subject, html=html, note=note)
 
 
 @bp.route("/emc/testar", methods=["POST"])

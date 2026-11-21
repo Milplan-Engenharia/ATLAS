@@ -39,12 +39,15 @@ def create_app(config_class=Config):
 
     from atlas import auth
     from atlas.blueprints import (
+        avisos,
+        colaborador,
         contratados,
         dashboard,
         desbloqueio,
         devolucao,
         faturamento,
         geral,
+        locacao,
         m365,
         m365_api,
         modulo1,
@@ -68,6 +71,7 @@ def create_app(config_class=Config):
     app.register_blueprint(modulo4.bp)
     app.register_blueprint(modulo5.bp)
     app.register_blueprint(devolucao.bp)
+    app.register_blueprint(locacao.bp)
     app.register_blueprint(desbloqueio.bp)
     app.register_blueprint(modulo6.bp)
     app.register_blueprint(contratados.bp)
@@ -79,6 +83,8 @@ def create_app(config_class=Config):
     app.register_blueprint(usuarios.bp)
     app.register_blueprint(novidades.bp)
     app.register_blueprint(novidades.editor_bp)
+    app.register_blueprint(avisos.bp)
+    app.register_blueprint(colaborador.bp)
 
     @app.context_processor
     def inject_catalog():
@@ -115,6 +121,21 @@ def create_app(config_class=Config):
     app.add_template_global(patch_notes.shows_megaphone, "novidades_visivel")
     app.add_template_global(patch_notes.unread_count, "novidades_nao_lidas")
     app.add_template_global(patch_notes.pending_drafts_count, "novidades_rascunhos")
+    # Sininho do cabeçalho (atlas/avisos.py): notificações do usuário (todo e-mail que o ATLAS manda).
+    from atlas import avisos as avisos_rules
+
+    app.add_template_global(avisos_rules.unread_count, "avisos_nao_lidas")
+    app.add_template_global(avisos_rules.recent, "avisos_recentes")
+
+    @app.after_request
+    def locacao_avisos(response):
+        # Sininho das locações: as mudanças de vaga desta requisição viram e-mail/aviso agora,
+        # depois do commit (atlas/locacoes.py::notify_watchers; nunca levanta erro).
+        from atlas import locacoes
+
+        if locacoes.pending_notifications():
+            locacoes.notify_watchers()
+        return response
 
     @app.after_request
     def no_store(response):

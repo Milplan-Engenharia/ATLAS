@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_ui.html" import info_box, filter_card, empty_state with context %}
+{% block title %}Solicitar Locação{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">
+    Equipamentos locados da EMC para as obras: pedido, aprovação da sede, envio à EMC e o recebimento de cada vaga.
+    {% if current_user.is_obra %}Suas obras: {{ current_user.obra_filiais|join(', ') }}.{% endif %}
+</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex gap-2">
+    {% if pendentes_sede is not none %}
+    <a href="{{ url_for('locacao.recebidos') }}" class="btn btn-outline-secondary btn-sm" title="Patrimônios das remessas da EMC esperando a sede">
+        <i class="bi bi-inbox me-1"></i>Recebidos sem solicitação
+        {% if pendentes_sede.recebidos %}<span class="badge text-bg-danger ms-1">{{ pendentes_sede.recebidos }}</span>{% endif %}
+    </a>
+    {% endif %}
+    {% if filiais %}
+    <a href="{{ url_for('locacao.nova') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg me-1"></i>Nova solicitação</a>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block content %}
+{% if devolucoes_pendentes %}
+<div class="alert alert-warning small">
+    <div class="fw-semibold mb-1"><i class="bi bi-arrow-repeat me-1"></i>Devolução pendente ({{ devolucoes_pendentes|length }}): a máquina nova foi entregue, falta devolver a antiga.</div>
+    <ul class="mb-0">
+        {% for s in devolucoes_pendentes[:10] %}
+        <li>{{ s.request.numero }} ({{ s.request.filial }}): patrimônio <strong>{{ s.patrimonio_substituir }}</strong>
+            substituído por {{ s.patrimonio }}{% if s.colaborador %} — {{ s.colaborador }}{% endif %}.
+            <a href="{{ url_for('devolucao.nova', filial=s.request.filial, patrimonio=s.patrimonio_substituir) }}" class="alert-link">Solicitar devolução</a></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+{% if pendentes_sede and pendentes_sede.aprovacao %}
+<div class="alert alert-info small d-flex align-items-center gap-2">
+    <i class="bi bi-hourglass-split"></i>
+    <span>{{ pendentes_sede.aprovacao }} solicitação(ões) de obra aguardando a aprovação da sede.</span>
+    <a href="{{ url_for('locacao.index', filtrado=1, f_situacao=['aguardando_aprovacao', 'reenviada']) }}" class="alert-link ms-auto">Ver</a>
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3 kpi-row">
+    {% set icons = {'solicitado': 'bi-pencil-square', 'aguardando_aprovacao': 'bi-hourglass-split', 'enviado_emc': 'bi-envelope',
+                    'remessa_emitida': 'bi-receipt', 'recebido_sede': 'bi-building', 'enviado_obra': 'bi-truck', 'concluido': 'bi-check2-circle'} %}
+    {% for status, label in slot_labels.items() if status != 'solicitado' %}
+    <div class="col-6 col-md-4 col-xl-2">{{ info_box(icons[status], slot_colors[status], label, counts[status]) }}</div>
+    {% endfor %}
+</div>
+
+{% if reqs %}
+    {% call filter_card(url_for('locacao.index'), url_for('locacao.index'), filters, hidden={'filtrado': 1}) %}
+        {{ text_filter('solicitacao', 'Solicitação (LOC-...)', filters.solicitacao) }}
+        {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
+        {{ choice_filter('tipo', 'Tipo', filter_options.tipo, filters.tipo) }}
+        {{ text_filter('colaborador', 'Colaborador (matrícula ou nome)', filters.colaborador) }}
+        {{ text_filter('patrimonio', 'Patrimônio (recebido ou a substituir)', filters.patrimonio) }}
+        {{ text_filter('solicitante', 'Solicitante', filters.solicitante) }}
+        {{ choice_filter('status', 'Status da vaga', filter_options.status, filters.status) }}
+        {{ choice_filter('situacao', 'Situação da solicitação', filter_options.situacao, filters.situacao) }}
+    {% endcall %}
+{% endif %}
+
+{% if slots_shown %}
+<div class="card mb-0">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold">Vagas</h3>
+        <div class="card-tools small text-secondary">{{ slots_shown|length }} de {{ slots_all|length }} vaga(s) em {{ reqs|length }} solicitação(ões)</div>
+    </div>
+    <div class="card-body p-0 table-scroll">
+        <table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3 text-center" rowspan="2" style="width:34px;"
+                        title="Sininho: seja avisado quando o status da vaga mudar"><i class="bi bi-bell"></i></th>
+                    <th rowspan="2">Solicitação</th>
+                    <th rowspan="2">Filial</th>
+                    <th rowspan="2">Tipo</th>
+                    <th rowspan="2">Colaborador</th>
+                    <th rowspan="2">Motivo</th>
+                    <th rowspan="2">Patrimônio</th>
+                    <th rowspan="2">Data</th>
+                    <th rowspan="2">Solicitante</th>
+                    <th rowspan="2">Situação</th>
+                    <th rowspan="2">Status da vaga</th>
+                    <th colspan="7" class="text-center border-start" title="Dias que a vaga ficou em cada etapa (a etapa atual conta até hoje)">Dias em cada etapa</th>
+                </tr>
+                <tr>
+                    {% for s, short in [('solicitado', 'Solic.'), ('aguardando_aprovacao', 'Aprov.'), ('enviado_emc', 'EMC'), ('remessa_emitida', 'Remessa'), ('recebido_sede', 'Sede'), ('enviado_obra', 'Envio')] %}
+                    <th class="text-center small {{ 'border-start' if loop.first }}" title="{{ slot_labels[s] }}">{{ short }}</th>
+                    {% endfor %}
+                    <th class="text-center small" title="Da solicitação até a conclusão (ou até hoje)">Total</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% set opened = namespace(ids=[]) %}
+                {% for s in slots_shown %}
+                {% set r = s.request %}
+                {% set url = url_for('locacao.detalhe', request_id=r.id, vaga=s.id) %}
+                {% set on = s.id in watched %}
+                <tr>
+                    <td class="ps-3 text-center">
+                        <button type="button" class="btn btn-link btn-sm p-0 lh-1 {{ 'text-warning' if on else 'text-secondary' }}"
+                                data-sininho="{{ url_for('locacao.sininho', slot_id=s.id) }}" aria-pressed="{{ 'true' if on else 'false' }}"
+                                title="{{ 'Aviso ligado: clique para desligar' if on else 'Ser avisado (e-mail e sininho) quando o status desta vaga mudar' }}">
+                            <i class="bi {{ 'bi-bell-fill' if on else 'bi-bell' }}"></i>
+                        </button>
+                    </td>
+                    <td><a href="#" class="fw-semibold" data-locacao="{{ url }}"
+                        {% if r.id not in opened.ids %}data-locacao-id="{{ r.id }}"{% set opened.ids = opened.ids + [r.id] %}{% endif %}>{{ r.numero }}</a></td>
+                    <td>{{ r.filial }}</td>
+                    <td>{{ tipo_labels.get(s.tipo, s.tipo) }}{% if s.parent_slot_id %} <span class="small text-secondary">(do desktop)</span>{% endif %}</td>
+                    <td>{{ s.colaborador or '—' }}</td>
+                    <td>{{ s.motivo_label }}{% if s.patrimonio_substituir %}<div class="small text-secondary">substitui {{ s.patrimonio_substituir }}</div>{% endif %}</td>
+                    <td>{{ s.patrimonio or '—' }}</td>
+                    <td class="small">{{ r.requested_at|brt }}</td>
+                    <td>{{ r.requested_by_name or r.requested_by }}</td>
+                    <td><span class="badge text-bg-{{ r.status_color }}">{{ r.status_label }}</span></td>
+                    <td><span class="badge text-bg-{{ s.status_color }}">{{ s.status_label }}</span>
+                        <div class="small text-secondary">desde {{ s.status_since|brt }}</div></td>
+                    {% set days = s.stage_days() %}
+                    {% for st in ['solicitado', 'aguardando_aprovacao', 'enviado_emc', 'remessa_emitida', 'recebido_sede', 'enviado_obra'] %}
+                    <td class="text-center {{ 'border-start' if loop.first }} {{ 'fw-semibold' if s.status == st else 'text-secondary' }}">{{ days[st] if days[st] is not none else '—' }}</td>
+                    {% endfor %}
+                    <td class="text-center fw-semibold">{{ days.total if days.total is not none else '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% elif reqs %}
+    {{ empty_state('bi-search', 'Nenhuma vaga encontrada com os filtros aplicados.') }}
+{% elif filiais %}
+    {{ empty_state('bi-box-arrow-in-right', 'Nenhuma solicitação de locação ainda. Use "Nova solicitação" para pedir equipamentos à EMC.') }}
+{% else %}
+    {{ empty_state('bi-buildings', 'Nenhuma obra disponível: peça a um administrador para vincular suas obras no cadastro de usuários.') }}
+{% endif %}
+
+<div class="modal fade" id="locacao-modal" tabindex="-1" aria-labelledby="locacao-modal-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable" style="max-width: min(1700px, 96vw);">
+        <div class="modal-content" data-locacao-body>
+            <div class="modal-body text-center text-secondary py-5"><span class="spinner-border spinner-border-sm me-2"></span>Carregando...</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+    const modalEl = document.getElementById('locacao-modal');
+    const body = modalEl.querySelector('[data-locacao-body]');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    const loading = body.innerHTML;
+    async function open(url) {
+        body.innerHTML = loading;
+        modal.show();
+        try {
+            const response = await fetch(url, {headers: {'X-Requested-With': 'fetch'}});
+            if (!response.ok) throw new Error(response.status);
+            body.innerHTML = await response.text();
+        } catch (err) {
+            body.innerHTML = '<div class="modal-body text-danger">Não foi possível carregar a solicitação.</div>';
+        }
+    }
+    body.addEventListener('click', (event) => {
+        const link = event.target.closest('[data-locacao]');
+        if (link) { event.preventDefault(); open(link.dataset.locacao); }
+    });
+    // Formulários do pop-up com confirmação (excluir, encerrar saldo, desvincular).
+    body.addEventListener('submit', (event) => {
+        const form = event.target.closest('[data-confirm]');
+        if (form && !window.confirm(form.dataset.confirm)) event.preventDefault();
+    });
+    document.querySelectorAll('[data-locacao]').forEach((link) => {
+        link.addEventListener('click', (event) => { event.preventDefault(); open(link.dataset.locacao); });
+    });
+    // Sininho: liga/desliga o aviso da vaga para o usuário logado.
+    document.querySelectorAll('[data-sininho]').forEach((button) => {
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                const response = await fetch(button.dataset.sininho, {method: 'POST', headers: {'X-Requested-With': 'fetch'}});
+                const data = await response.json();
+                if (!data.ok) throw new Error(data.message);
+                button.setAttribute('aria-pressed', data.on ? 'true' : 'false');
+                button.classList.toggle('text-warning', data.on);
+                button.classList.toggle('text-secondary', !data.on);
+                button.innerHTML = `<i class="bi ${data.on ? 'bi-bell-fill' : 'bi-bell'}"></i>`;
+                button.title = data.on ? 'Aviso ligado: clique para desligar' : 'Ser avisado (e-mail e sininho) quando o status desta vaga mudar';
+                if (data.message.includes('Atenção')) alert(data.message);
+            } catch (err) {
+                alert('Não foi possível alterar o aviso. Tente de novo.');
+            } finally {
+                button.disabled = false;
+            }
+        });
+    });
+    {% if abrir %}
+    const first = document.querySelector('[data-locacao-id="{{ abrir }}"]');
+    if (first) open(first.dataset.locacao);
+    else open('{{ url_for("locacao.detalhe", request_id=abrir) }}');
+    {% endif %}
+})();
+</script>
+{% endblock %}

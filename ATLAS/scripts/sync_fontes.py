@@ -16,6 +16,7 @@ Uso:
     venv\\Scripts\\python.exe scripts\\sync_fontes.py absolute              (atualiza agora)
     venv\\Scripts\\python.exe scripts\\sync_fontes.py emc --agendado        (só se estiver na hora)
     venv\\Scripts\\python.exe scripts\\sync_fontes.py comprovantes
+    venv\\Scripts\\python.exe scripts\\sync_fontes.py nfs                 (NF-e de remessa de locação)
     venv\\Scripts\\python.exe scripts\\sync_fontes.py m365
     venv\\Scripts\\python.exe scripts\\sync_fontes.py snapshot
 
@@ -43,7 +44,7 @@ from atlas.m365 import refresh as refresh_m365  # noqa: E402
 from atlas.timezone import BRASILIA  # noqa: E402
 
 LOG_PATH = os.path.join(BASE_DIR, "logs", "sync_fontes.log")
-FONTES = ("absolute", "emc", "comprovantes", "m365", "snapshot", "emc_snapshot")
+FONTES = ("absolute", "emc", "comprovantes", "nfs", "m365", "snapshot", "emc_snapshot")
 
 log = logging.getLogger("sync_fontes")
 
@@ -70,6 +71,15 @@ def sync(fonte: str) -> tuple[bool, str]:
     performed_by = f"tarefa agendada ({os.environ.get('USERNAME', '?')})"
     if fonte == "comprovantes":
         result = process_receipts()
+        if result.error:
+            db.session.rollback()
+            return False, result.error
+        return True, result.summary
+    if fonte == "nfs":
+        # NF-e de remessa de locação (Dispositivos > Solicitar Locação).
+        from atlas.nfs_emc import process_nfs
+
+        result = process_nfs()
         if result.error:
             db.session.rollback()
             return False, result.error
@@ -109,6 +119,15 @@ def sync(fonte: str) -> tuple[bool, str]:
             db.session.rollback()
             log.exception("Devoluções: erro na conferência de status.")
             message += f" Devoluções: erro na conferência ({exc})."
+        try:
+            from atlas.locacoes import check_progress
+
+            advanced = check_progress()
+            if advanced:
+                message += f" Locações: {advanced} vaga(s) enviada(s) à obra."
+        except Exception:
+            db.session.rollback()
+            log.exception("Locações: erro na conferência do envio à obra.")
     return error is None, message
 
 
@@ -124,6 +143,11 @@ def run(fonte: str, agendado: bool) -> int:
             db.session.rollback()
             log.exception("%s: erro inesperado.", label)
             ok, message = False, f"Erro inesperado: {exc}"
+        # Sininho das locações: avisa quem acompanha as vagas que andaram nesta execução.
+        from atlas.locacoes import notify_watchers
+
+        for line in notify_watchers():
+            log.info("%s", line)
         (log.info if ok else log.error)("%s: %s", label, message)
         if agendado:
             finish(fonte, ok, message)

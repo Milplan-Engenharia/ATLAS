@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-matricula-url="{{ url_for('colaborador.matricula') if current_user.is_authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -68,6 +68,47 @@
                         {% if nao_lidas %}<span class="navbar-badge badge text-bg-danger">{{ nao_lidas }}</span>
                         {% elif rascunhos %}<span class="navbar-badge badge text-bg-warning">{{ rascunhos }}</span>{% endif %}
                     </a>
+                </li>
+                {% endif %}
+                {# Sininho (atlas/avisos.py): todo e-mail que o ATLAS mandou ao usuário; número = não lidas. #}
+                {% if current_user.is_authenticated %}
+                {% set avisos_count = avisos_nao_lidas(current_user) %}
+                <li class="nav-item dropdown">
+                    <a class="nav-link position-relative" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"
+                       title="Notificações{{ ' (' ~ avisos_count ~ ' nova(s))' if avisos_count }}" aria-label="Notificações">
+                        <i class="bi {{ 'bi-bell-fill' if avisos_count else 'bi-bell' }}"></i>
+                        {% if avisos_count %}<span class="navbar-badge badge text-bg-danger">{{ avisos_count if avisos_count < 100 else '99+' }}</span>{% endif %}
+                    </a>
+                    <div class="dropdown-menu dropdown-menu-end p-0 shadow atlas-avisos" style="width:min(400px, 94vw);">
+                        <div class="d-flex align-items-center justify-content-between px-3 py-2 border-bottom">
+                            <span class="fw-semibold text-uppercase small" style="letter-spacing:.04em;">Notificações</span>
+                            {% if avisos_count %}
+                            <form method="post" action="{{ url_for('avisos.marcar_lidas') }}" class="m-0">
+                                <input type="hidden" name="next" value="{{ request.full_path if request.method == 'GET' else '' }}">
+                                <button type="submit" class="btn btn-link btn-sm p-0 small">Marcar todas como lidas</button>
+                            </form>
+                            {% endif %}
+                        </div>
+                        <div style="max-height:420px; overflow-y:auto;">
+                            {% for n in avisos_recentes(current_user) %}
+                            <a href="{{ url_for('avisos.abrir', notification_id=n.id) }}"
+                               class="dropdown-item text-wrap border-bottom py-2 px-3 {{ 'bg-body-tertiary' if not n.read_at }}">
+                                <div class="d-flex gap-2">
+                                    <span class="pt-1" style="width:8px;">{% if not n.read_at %}<span class="d-inline-block rounded-circle bg-primary" style="width:8px;height:8px;" title="Nova"></span>{% endif %}</span>
+                                    <div class="flex-grow-1 min-w-0">
+                                        <div class="small {{ 'fw-semibold' if not n.read_at else 'text-body-secondary' }}">{{ n.title }}</div>
+                                        <div class="small text-secondary mt-1"><i class="bi bi-calendar-event me-1"></i>{{ n.created_at|brt }}</div>
+                                    </div>
+                                </div>
+                            </a>
+                            {% else %}
+                            <div class="text-center text-secondary small py-4"><i class="bi bi-bell-slash d-block fs-4 mb-1"></i>Nenhuma notificação.</div>
+                            {% endfor %}
+                        </div>
+                        <div class="p-2 text-center">
+                            <a href="{{ url_for('avisos.index') }}" class="btn btn-outline-primary btn-sm px-4 fw-semibold">Ver mais</a>
+                        </div>
+                    </div>
                 </li>
                 {% endif %}
                 <li class="nav-item">
@@ -234,6 +275,7 @@
     <script src="{{ url_for('static', filename=A ~ 'js/adminlte.min.js') }}"></script>
     <script src="{{ url_for('static', filename=A ~ 'js/atlas.js') }}"></script>
     <script src="{{ url_for('static', filename=A ~ 'js/atlas-colunas.js') }}"></script>
+    <script src="{{ url_for('static', filename=A ~ 'js/atlas-matricula.js') }}"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

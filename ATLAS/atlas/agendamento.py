@@ -6,7 +6,7 @@ semanal, mensal ou — só nas fontes de dados — "a cada N minutos". As tarefa
 Windows rodam a cada poucos minutos e só executam quando está na hora:
 
 - fontes: cada tarefa ("ATLAS - Absolute", "ATLAS - EMC", "ATLAS - Softwares",
-  "ATLAS - Solicitacoes", "ATLAS - Comprovantes", "ATLAS - Protheus", "ATLAS - Licencas M365",
+  "ATLAS - Solicitacoes", "ATLAS - Comprovantes", "ATLAS - NFs EMC", "ATLAS - Protheus", "ATLAS - Licencas M365",
   "ATLAS - Snapshot Microsoft", "ATLAS - Snapshot EMC") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
   trabalhar. Rodado à mão (sem `--agendado`), o script executa na hora, como sempre;
 - e-mails: "ATLAS - E-mails" (scripts/enviar_emails.py -> notifications.run_scheduled).
@@ -239,6 +239,15 @@ SOURCES: dict[str, Source] = {
             "Leve: só baixa os anexos dos e-mails que ainda não foram lidos.",
         ),
         Source(
+            "nfs",
+            "NF-e de remessa de locação da EMC (e-mail)",
+            "ATLAS - NFs EMC",
+            5,
+            {"enabled": False, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 30},
+            help="Lê os XML das NF-e \"Remessa de Locação\" da EMC na caixa de e-mail e liga os patrimônios às "
+            "solicitações de Dispositivos > Solicitar Locação. Também confere o envio à obra das vagas.",
+        ),
+        Source(
             "m365",
             "Licenças do Microsoft 365",
             "ATLAS - Licencas M365",
@@ -306,6 +315,9 @@ def last_sync_at(key: str) -> datetime | None:
     if key == "comprovantes":
         config = db.session.get(EmcReceiptConfig, 1)
         return config.last_checked_at if config and not config.last_error else None
+    if key == "nfs":
+        config = db.session.get(EmcReceiptConfig, 1)
+        return config.nf_last_checked_at if config and not config.nf_last_error else None
     if key == "snapshot":
         return db.session.query(db.func.max(M365Snapshot.taken_at)).filter(
             M365Snapshot.source == M365Snapshot.SOURCE_SCHEDULED).scalar()

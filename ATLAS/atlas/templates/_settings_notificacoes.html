@@ -346,17 +346,20 @@
 {# ================= Sininho das devoluções ================= #}
 <div class="card card-outline {{ 'card-success' if return_cfg.account else 'card-secondary' }}" id="notif-devolucoes">
     <div class="card-header">
-        <h3 class="card-title fw-semibold"><i class="bi bi-bell me-1"></i>Devoluções: sininho dos dispositivos</h3>
+        <h3 class="card-title fw-semibold"><i class="bi bi-bell me-1"></i>Sininho das devoluções e das locações</h3>
         <div class="card-tools d-flex align-items-center gap-2">
             {{ status_badge(return_cfg.account, 'Ligado', 'Sem conta de envio') }}
-            <span class="badge text-bg-light border" title="Sininhos ligados em dispositivos em devolução">{{ return_watch_count }} sininho(s) ligado(s)</span>
+            <span class="badge text-bg-light border" title="Sininhos ligados em dispositivos em devolução">{{ return_watch_count }} em devoluções</span>
+            <span class="badge text-bg-light border" title="Sininhos ligados em vagas de locação">{{ rental_watch_count }} em locações</span>
         </div>
     </div>
     <div class="card-body">
         <p class="small text-secondary">
             Em Dispositivos &gt; Solicitar Devolução, cada usuário pode ligar o sininho de um dispositivo e passa a receber e-mail
             (no e-mail do cadastro de usuários) quando o status daquele dispositivo muda na conferência ou quando a solicitação é excluída —
-            seja ou não quem registrou a devolução.
+            seja ou não quem registrou a devolução. Em Dispositivos &gt; Solicitar Locação o sininho é por vaga (começa desligado; quem
+            quiser ser avisado liga): avisa cada mudança de status da vaga, a rejeição e a exclusão da solicitação.
+            Os avisos também aparecem no sininho do topo do ATLAS; em modo de teste, só lá. Esta conta envia os dois.
         </p>
         <form method="post" action="{{ url_for('notificacoes.save_devolucoes') }}" class="col-lg-6 px-0">
             {{ account_select(return_cfg, 'ret_account') }}
