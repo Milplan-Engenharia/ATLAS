@@ -12,6 +12,7 @@ from flask_login import current_user, login_required
 from atlas.absolute_client import REGIONS, AbsoluteApiError, AbsoluteClient
 from atlas.agendamento import SOURCES, get_schedule, last_sync_at, next_run, read_schedule_form, schedule_summary
 from atlas.auth import require_admin
+from atlas.blueprints.notificacoes import inconformity_counts as notificacoes_counts
 from atlas.blueprints.notificacoes import settings_context as notificacoes_context
 from atlas.config import BASE_DIR
 from atlas.data_sync import device_by_serial, softwares_running_since
@@ -95,21 +96,18 @@ def index():
         name for (name,) in db.session.query(InstalledSoftware.app_name).distinct().order_by(InstalledSoftware.app_name)
     ]
     normalized_known = [(normalize_name(name), name) for name in known_software]
-    matches_by_rule = {
-        rule.id: [name for norm, name in normalized_known if normalize_name(rule.name) in norm]
-        for rule in software_rules
-    }
+    # Normaliza cada regra uma vez (dentro do laço interno eram regras × nomes chamadas).
+    matches_by_rule = {}
+    for rule in software_rules:
+        key = normalize_name(rule.name)
+        matches_by_rule[rule.id] = [name for norm, name in normalized_known if key in norm]
     sp_config = get_sharepoint_config()
-    sp_lists, sp_columns, sp_error = _sharepoint_choices(sp_config)
     return render_template(
         "settings.html",
         cr_config=get_receipt_config(),
         cr_receipts=EmcReceipt.query.order_by(EmcReceipt.received_at.desc()).limit(15).all(),
         cr_ready=receipts_ready(get_receipt_config()),
         sp_config=sp_config,
-        sp_lists=sp_lists,
-        sp_columns=sp_columns,
-        sp_error=sp_error,
         absolute_cred=absolute_cred,
         protheus_cred=protheus_cred,
         protheus_api=protheus_api.get_config(),
@@ -568,6 +566,25 @@ def _sharepoint_choices(config):
     except Exception as exc:  # cifra corrompida etc.
         return [], [], f"erro inesperado: {exc}"
     return sorted(lists, key=lambda item: (item["displayName"] or "").lower()), columns, None
+
+
+@bp.route("/sharepoint/lista", methods=["GET"])
+@login_required
+def sharepoint_choices():
+    """Card "Lista e colunas do formulário" da aba SharePoint, pedido pela página ao abrir a
+    aba: as listas e colunas vêm do Graph, e a tela de Configurações não espera por ele."""
+    config = get_sharepoint_config()
+    sp_lists, sp_columns, sp_error = _sharepoint_choices(config)
+    return render_template("_settings_sharepoint_lista.html", sp_config=config, sp_lists=sp_lists,
+                           sp_columns=sp_columns, sp_error=sp_error)
+
+
+@bp.route("/inconformidades/contagens", methods=["GET"])
+@login_required
+def inconformity_counts():
+    """Coluna "Atuais" de Notificações > Inconformidades, pedida pela página ao abrir a aba
+    (o cálculo percorre dispositivos, licenças e colaboradores de todas as filiais)."""
+    return jsonify({str(k): v for k, v in notificacoes_counts().items()})
 
 
 def _sp_redirect():

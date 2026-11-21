@@ -1,0 +1,71 @@
+{# Card "2. Lista e colunas do formulário" da aba SharePoint: carregado sob demanda
+   (settings.sharepoint_choices) para a tela não esperar o Graph ao abrir. #}
+{% if not sp_config.is_configured() or not sp_config.site_id %}
+    <div class="card-body small text-secondary">Salve o login e o site acima para escolher a lista.</div>
+{% elif sp_error %}
+    <div class="card-body"><div class="alert alert-danger mb-0 small">Não foi possível consultar o SharePoint: {{ sp_error }}</div></div>
+{% else %}
+<form method="post" action="{{ url_for('settings.save_sharepoint_list') }}">
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label for="sp_list" class="form-label">Lista com as respostas do formulário</label>
+                <select class="form-select" id="sp_list" name="list_id" required>
+                    <option value="">— escolha —</option>
+                    {% for item in sp_lists %}
+                        <option value="{{ item.id }}" {{ 'selected' if item.id == sp_config.list_id }}>{{ item.displayName }}</option>
+                    {% endfor %}
+                </select>
+                {% if sp_config.list_web_url %}
+                    <div class="form-text"><a href="{{ sp_config.list_web_url }}" target="_blank" rel="noopener">Abrir a lista no SharePoint <i class="bi bi-box-arrow-up-right"></i></a></div>
+                {% endif %}
+            </div>
+            {% if sp_config.list_id %}
+            {% macro column_select(name, label, current, required=True, help='') %}
+                <div class="col-md-6">
+                    <label for="sp_{{ name }}" class="form-label">{{ label }}</label>
+                    <select class="form-select" id="sp_{{ name }}" name="{{ name }}" {{ 'required' if required }}>
+                        <option value="">{{ '— escolha —' if required else '— não usar —' }}</option>
+                        {% for col in sp_columns %}
+                            <option value="{{ col.name }}" {{ 'selected' if col.name == current }}>{{ col.displayName }}{% if col.name != col.displayName %} ({{ col.name }}){% endif %}</option>
+                        {% endfor %}
+                    </select>
+                    {% if help %}<div class="form-text">{{ help }}</div>{% endif %}
+                </div>
+            {% endmacro %}
+            {{ column_select('col_patrimonio', 'Coluna "Número de Patrimônio"', sp_config.col_patrimonio) }}
+            {{ column_select('col_serie', 'Coluna "Número de Série"', sp_config.col_serie) }}
+            {{ column_select('col_termo', 'Coluna "Termo de Responsabilidade" (opcional)', sp_config.col_termo, False,
+                             'Sem ela, o ATLAS usa os anexos do próprio item da lista (padrão do formulário de listas).') }}
+            <div class="col-md-6">
+                <label for="sp_since" class="form-label">Processar respostas enviadas a partir de</label>
+                <input type="date" class="form-control" id="sp_since" name="process_since"
+                       value="{{ sp_config.process_since|brt('%Y-%m-%d') if sp_config.process_since else '' }}">
+                <div class="form-text">Respostas anteriores são ignoradas. Em branco ao ativar = a partir de agora.</div>
+            </div>
+            <div class="col-12">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="sp_require" name="require_attachment" value="1"
+                           {{ 'checked' if sp_config.require_attachment }}>
+                    <label class="form-check-label" for="sp_require">Recusar a solicitação se o termo não estiver anexado</label>
+                </div>
+                <div class="form-check form-switch mt-2">
+                    <input class="form-check-input" type="checkbox" role="switch" id="sp_enabled" name="enabled" value="1"
+                           {{ 'checked' if sp_config.enabled }}>
+                    <label class="form-check-label fw-semibold" for="sp_enabled">Ativar o desbloqueio automático pelas respostas do formulário</label>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="card-footer d-flex flex-wrap align-items-center gap-2">
+        <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>{{ 'Salvar' if sp_config.list_id else 'Selecionar lista' }}</button>
+        {% if sp_config.last_checked_at %}
+            <span class="small text-secondary ms-auto">
+                Última leitura da lista: {{ sp_config.last_checked_at|brt }}
+                {% if sp_config.last_error %}<span class="text-danger"> — erro: {{ sp_config.last_error }}</span>{% endif %}
+            </span>
+        {% endif %}
+    </div>
+</form>
+{% endif %}

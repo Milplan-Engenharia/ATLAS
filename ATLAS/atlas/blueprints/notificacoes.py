@@ -67,16 +67,21 @@ def _settings(anchor: str):
     return redirect(url_for("settings.index") + anchor)
 
 
+def inconformity_counts() -> dict[int, int]:
+    """Inconformidades atuais por filial (coluna "Atuais"), carregadas à parte pela tela de
+    Configurações. Sem a telefonia: ela lê o Protheus na hora, e a contagem não depende dele."""
+    branches = [b for b in sync_branches() if b.module_list]
+    if not branches:
+        return {}
+    collected = collect([m for m in REPORT_MODULES if m != "telefonia"])
+    return {b.id: branch_report(b.filial, b.module_list, collected).total for b in branches}
+
+
 def settings_context() -> dict:
     """Dados das abas E-mail e Notificações da tela de Configurações."""
     inconf = get_inconformity_config()
     approvals = get_approval_config()
     branches = sync_branches()
-    # Sem a telefonia: ela lê o Protheus na hora, e a tela abre sem depender dele.
-    collected = collect([m for m in REPORT_MODULES if m != "telefonia"])
-    counts = {
-        b.id: branch_report(b.filial, b.module_list, collected).total if b.module_list else 0 for b in branches
-    }
     accounts = EmailAccount.query.order_by(EmailAccount.name).all()
     contacts = sync_contacts()
     return {
@@ -84,7 +89,6 @@ def settings_context() -> dict:
         "active_email_accounts": [a for a in accounts if a.active],
         "inconf_cfg": inconf,
         "inconf_branches": branches,
-        "inconf_counts": counts,
         "inconf_schedule": schedule_summary(inconf),
         "inconf_next": next_occurrence(inconf) if inconf.enabled else None,
         "report_modules": [(m, module_label(m), DESCRIPTIONS[m]) for m in REPORT_MODULES],

@@ -91,7 +91,7 @@
         <div class="card-body p-0 border-top">
             {% if inconf_branches %}
             <div class="table-responsive">
-            <table class="table table-sm align-middle mb-0" data-no-sort>
+            <table class="table table-sm align-middle mb-0" data-no-sort data-lazy-counts="{{ url_for('settings.inconformity_counts') }}">
                 <thead class="table-light">
                     <tr>
                         <th class="ps-3" style="width:1%">Enviar</th>
@@ -130,8 +130,11 @@
                         </td>
                         {% endfor %}
                         <td class="text-center">
-                            {% set n = inconf_counts.get(b.id, 0) %}
-                            <span class="badge {{ 'text-bg-warning' if n else 'text-bg-light border' }}">{{ n }}</span>
+                            {% if b.module_list %}
+                                <span class="badge text-bg-light border" data-inconf-count="{{ b.id }}">…</span>
+                            {% else %}
+                                <span class="badge text-bg-light border">0</span>
+                            {% endif %}
                         </td>
                         <td class="small text-nowrap">
                             {% if b.last_sent_at %}
