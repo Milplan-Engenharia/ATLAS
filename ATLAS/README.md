@@ -268,9 +268,13 @@ ligado à máquina do Absolute pelo número de série — o Easy Inventory acomp
 rápido e não corta o nome em 15 caracteres. O `deviceName` do Absolute fica em
 `devices.absolute_device_name` (aparece abaixo do nome quando diferente) e só vale quando o Easy
 Inventory não tem a máquina ou o último inventário dela é mais de 30 dias anterior à última conexão
-no Absolute (`EI_NAME_STALE_DAYS`, `data_sync.apply_device_names`). Os computadores do Easy Inventory
+no Absolute (`EI_NAME_STALE_DAYS`, `data_sync.apply_device_names`). O **usuário logado**
+(`Device.current_username`) segue a mesma regra: vem do `idLogon` do computador, resolvido pela
+API.015 (`logon`, "usuário@DOMÍNIO") e escrito como no Absolute — "DOMÍNIO\usuário" para conta de
+domínio (domínios vistos nos usuários do Absolute, ex.: MILPLAN) e "MÁQUINA\usuário" para conta local;
+o do Absolute fica em `devices.absolute_username`. Os computadores e logons do Easy Inventory
 são relidos a cada atualização do Absolute ("Atualizar dados" e tarefa "ATLAS - Absolute" —
-`data_sync.sync_ei_computers`, só a lista de computadores, sem os softwares). Fluxo:
+`data_sync.sync_ei_computers`, sem os softwares). Fluxo:
 
 1. **Atualizar dados**: chama `atlas/data_sync.py::sync_all`, que busca todos os dispositivos
    no Absolute (paginado) e todos os itens de contrato na EMC, gravando cada um no seu

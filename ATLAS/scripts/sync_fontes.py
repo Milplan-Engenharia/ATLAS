@@ -103,12 +103,13 @@ def sync(fonte: str) -> tuple[bool, str]:
         count, _inactive, removed, error = sync_absolute(performed_by)
         message = error or f"{count} dispositivo(s) com agente ativo atualizados, {removed} removido(s) do cache."
         if error is None:
-            # Nomes das máquinas pelo Easy Inventory (fonte principal do nome — data_sync.apply_device_names).
-            ei_count, renamed, ei_error = sync_ei_computers()
+            # Nome e usuário das máquinas pelo Easy Inventory (fonte principal — data_sync.apply_device_names).
+            ei_count, renamed, users, ei_error = sync_ei_computers()
             if ei_error:
-                message += f" Easy Inventory (nomes): {ei_error}"
+                message += f" Easy Inventory (nomes e usuários): {ei_error}"
             elif ei_count is not None:
-                message += f" Easy Inventory: {ei_count} computador(es), {renamed} máquina(s) com nome novo."
+                message += (f" Easy Inventory: {ei_count} computador(es), {renamed} máquina(s) com nome novo,"
+                            f" {users} com usuário novo.")
     else:
         count, removed, error = sync_emc(performed_by)
         message = error or f"{count} item(ns) de contrato atualizados, {removed} removido(s) do cache."

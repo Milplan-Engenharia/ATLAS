@@ -47,10 +47,12 @@ def run_sync_all() -> None:
         suffix = f" ({result.absolute_removed} removido(s) do cache)" if result.absolute_removed else ""
         flash(f"Absolute: {result.absolute_count} dispositivo(s) com agente ativo atualizados.{suffix}", "success")
     if result.ei_error:
-        flash(f"Easy Inventory (nomes das máquinas): {result.ei_error} Os nomes ficaram como estavam.", "warning")
+        flash(f"Easy Inventory (nomes e usuários das máquinas): {result.ei_error} Ficaram como estavam.", "warning")
     elif result.ei_computers is not None:
-        renamed = f", {result.ei_renamed} máquina(s) com nome novo" if result.ei_renamed else ""
-        flash(f"Easy Inventory: nomes das máquinas conferidos em {result.ei_computers} computador(es){renamed}.", "success")
+        changes = [f"{result.ei_renamed} com nome novo"] if result.ei_renamed else []
+        changes += [f"{result.ei_users} com usuário novo"] if result.ei_users else []
+        detail = f" ({', '.join(changes)})" if changes else ""
+        flash(f"Easy Inventory: nomes e usuários conferidos em {result.ei_computers} computador(es){detail}.", "success")
     if result.emc_error:
         category = "warning" if "não configuradas" in result.emc_error else "danger"
         flash(f"EMC: {result.emc_error}", category)

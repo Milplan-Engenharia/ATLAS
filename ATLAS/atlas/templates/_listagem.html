@@ -39,6 +39,9 @@
                 {% endif %}
                 {{ item('Número de série', d.serial_number) }}
                 {{ item('Usuário logado', d.current_username) }}
+                {% if d.absolute_username and d.absolute_username|upper != (d.current_username or '')|upper %}
+                {{ item('Usuário no Absolute', d.absolute_username, '(ainda não atualizado no Absolute)') }}
+                {% endif %}
                 {{ item('S.O.', d.os_name, ('build ' ~ d.os_build) if d.os_build else '') }}
                 {{ item('Filial', filial_by_device.get(d.device_uid)) }}
                 {{ item('Patrimônio', imobilizado_by_device.get(d.device_uid)) }}
@@ -176,7 +179,7 @@
                         <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}{% if d.absolute_device_name and d.absolute_device_name|upper != (d.device_name or '')|upper %}<div class="small text-secondary fw-normal" title="Nome que o Absolute ainda informa; o ATLAS usa o do Easy Inventory">Absolute: {{ d.absolute_device_name }}</div>{% endif %}</td>
                         <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
                         {% if tipo_by_device %}<td>{{ tipo_badge(tipo_by_device.get(d.device_uid)) }}</td>{% endif %}
-                        <td>{{ d.current_username or '—' }}</td>
+                        <td>{{ d.current_username or '—' }}{% if d.absolute_username and d.absolute_username|upper != (d.current_username or '')|upper %}<div class="small text-secondary" title="Usuário que o Absolute ainda informa; o ATLAS usa o do Easy Inventory">Absolute: {{ d.absolute_username }}</div>{% endif %}</td>
                         {% if show_os %}<td class="small">{{ d.os_name or '—' }}</td>{% endif %}
                         <td>{{ filial_by_device.get(d.device_uid) or '—' }}</td>
                         <td>{{ imobilizado_by_device.get(d.device_uid) or '—' }}</td>

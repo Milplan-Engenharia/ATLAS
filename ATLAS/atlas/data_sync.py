@@ -47,6 +47,7 @@ class SyncResult:
     emc_error: str | None = None
     ei_computers: int | None = None  # computadores do Easy Inventory (nomes das máquinas)
     ei_renamed: int = 0  # máquinas cujo nome exibido mudou
+    ei_users: int = 0  # máquinas cujo usuário logado mudou
     ei_error: str | None = None
 
 
@@ -131,14 +132,15 @@ def sync_absolute(performed_by: str) -> tuple[int | None, int, int, str | None]:
             db.session.add(device)
 
         device.esn = item.get("esn")
-        # Nome do Absolute guardado à parte; o nome exibido (device_name) vem de
-        # apply_device_names (Easy Inventory primeiro), chamado no fim desta sincronização.
+        # Nome e usuário do Absolute guardados à parte; os exibidos (device_name e
+        # current_username) vêm de apply_device_names (Easy Inventory primeiro), no fim desta sincronização.
         device.absolute_device_name = item.get("deviceName")
+        device.absolute_username = item.get("currentUsername")
         if device.name_source != Device.NAME_SOURCE_EASY_INVENTORY or not device.device_name:
             device.device_name = device.absolute_device_name
+            device.current_username = device.absolute_username
             device.name_source = Device.NAME_SOURCE_ABSOLUTE
         device.serial_number = item.get("serialNumber")
-        device.current_username = item.get("currentUsername")
         device.agent_status = item.get("agentStatus")
         # deviceStatus só vem preenchido (objeto {type, reported, emailContacts})
         # quando o dispositivo está reportado como MISSING/STOLEN no Absolute.
@@ -351,63 +353,96 @@ def softwares_running_since() -> datetime | None:
     return datetime.utcfromtimestamp(mtime)
 
 
-# Nome da máquina: o Easy Inventory é a fonte principal (atualiza mais rápido quando a máquina
-# é renomeada). Só volta ao nome do Absolute quando o último inventário do Easy Inventory é
+# Nome da máquina e usuário logado: o Easy Inventory é a fonte principal (atualiza mais rápido
+# quando a máquina é renomeada ou troca de usuário). Só volta ao Absolute quando o último inventário do Easy Inventory é
 # mais antigo que a última conexão no Absolute por mais que isso (registro abandonado no
 # Easy Inventory, ex.: máquina formatada que ganhou outro cadastro).
 EI_NAME_STALE_DAYS = 30
 
 
-def ei_computer_name(item: dict) -> str | None:
-    """Nome da máquina num computador da API.004: `host` (hostname completo — o Absolute corta
-    em 15 caracteres); sem ele, `name` (nome do ativo no Easy Inventory)."""
-    for key in ("host", "name"):
-        value = " ".join(str(item.get(key) or "").split())
-        if value:
-            return value[:255]
-    return None
+def ad_domains(devices) -> set[str]:
+    """Domínios do Active Directory vistos nos usuários do Absolute ("MILPLAN\\fulano"): o prefixo
+    que não é o nome da própria máquina (conta local = "MÁQUINA\\usuário") e aparece em mais de
+    uma máquina. Usado para escrever o usuário do Easy Inventory no mesmo formato."""
+    seen: dict[str, set] = {}
+    for device in devices:
+        username = device.absolute_username or ""
+        prefix = username.split("\\", 1)[0].upper() if "\\" in username else ""
+        name = (device.absolute_device_name or "").upper()
+        if prefix and prefix not in (name, name[:15]):  # o Absolute corta o nome em 15 caracteres
+            seen.setdefault(prefix, set()).add(device.device_uid)
+    return {prefix for prefix, uids in seen.items() if len(uids) > 1}
 
 
-def apply_device_names() -> int:
-    """Define o nome exibido de cada máquina (`Device.device_name`): o do Easy Inventory
-    (computador ligado pelo número de série; havendo mais de um, o inventariado por último) e,
-    sem ele ou com o inventário desatualizado (EI_NAME_STALE_DAYS), o do Absolute.
-    Devolve quantas máquinas mudaram de nome. Não faz commit."""
+def ei_username(logon: str | None, host: str | None, domains: set[str]) -> str | None:
+    """Usuário do Easy Inventory ("usuário@DOMÍNIO") no formato do Absolute e do resto do ATLAS:
+    "DOMÍNIO\\usuário" para conta de domínio (domains) e "MÁQUINA\\usuário" para conta local
+    (grupo de trabalho — WORKGROUP, MRF...)."""
+    logon = " ".join((logon or "").split())
+    if not logon:
+        return None
+    user, _, domain = logon.rpartition("@")
+    if not user:
+        return logon[:255]
+    prefix = domain if domain.upper() in domains or not host else host
+    return f"{prefix}\\{user}"[:255]
+
+
+def apply_device_names() -> tuple[int, int]:
+    """Define o nome exibido (`Device.device_name`) e o usuário logado (`current_username`) de
+    cada máquina: os do Easy Inventory (computador ligado pelo número de série; havendo mais de
+    um, o inventariado por último) e, sem ele ou com o inventário desatualizado
+    (EI_NAME_STALE_DAYS), os do Absolute. Devolve (máquinas com nome novo, com usuário novo).
+    Não faz commit."""
     best: dict[str, tuple] = {}
-    for uid, host, asset, inventory in db.session.query(
+    for uid, host, asset, logon, inventory in db.session.query(
         EasyInventoryComputer.device_uid, EasyInventoryComputer.host_name, EasyInventoryComputer.asset_name,
-        EasyInventoryComputer.last_inventory,
+        EasyInventoryComputer.logon_name, EasyInventoryComputer.last_inventory,
     ).filter(EasyInventoryComputer.device_uid.isnot(None)):
-        name = host or asset
-        if not name:
+        if not (host or asset):
             continue
         current = best.get(uid)
-        if current is None or (inventory or date.min) > (current[1] or date.min):
-            best[uid] = (name, inventory)
+        if current is None or (inventory or date.min) > (current[2] or date.min):
+            best[uid] = (host or asset, logon, inventory)
 
-    renamed = 0
-    for device in Device.query.all():
-        if device.absolute_device_name is None and device.name_source != Device.NAME_SOURCE_EASY_INVENTORY:
-            device.absolute_device_name = device.device_name  # máquinas gravadas antes desta coluna
-        name, source = device.absolute_device_name, Device.NAME_SOURCE_ABSOLUTE
+    devices = Device.query.all()
+    for device in devices:
+        if device.name_source != Device.NAME_SOURCE_EASY_INVENTORY:
+            # Máquinas gravadas antes destas colunas: o que está lá veio do Absolute.
+            if device.absolute_device_name is None:
+                device.absolute_device_name = device.device_name
+            if device.absolute_username is None:
+                device.absolute_username = device.current_username
+    domains = ad_domains(devices)
+
+    renamed = users = 0
+    for device in devices:
+        name, username, source = device.absolute_device_name, device.absolute_username, Device.NAME_SOURCE_ABSOLUTE
         ei = best.get(device.device_uid)
         if ei:
-            inventory, connected = ei[1], device.last_connected_at.date() if device.last_connected_at else None
+            inventory, connected = ei[2], device.last_connected_at.date() if device.last_connected_at else None
             stale = inventory and connected and (connected - inventory).days > EI_NAME_STALE_DAYS
             if not stale:
                 name, source = ei[0], Device.NAME_SOURCE_EASY_INVENTORY
+                username = ei_username(ei[1], ei[0], domains) or username
         if not name:  # sem nome em nenhuma das fontes: mantém o que tinha
             continue
         if device.device_name != name:
             renamed += 1
             device.device_name = name
+        if device.current_username != username:
+            users += 1
+            device.current_username = username
         device.name_source = source
-    return renamed
+    return renamed, users
 
 
-def _store_ei_computers(computers: list[dict], serial_field: str | None, now: datetime) -> dict[int, dict]:
-    """Regrava `easy_inventory_computers` com a lista da API.004 (não faz commit)."""
+def _store_ei_computers(computers: list[dict], logons: list[dict], serial_field: str | None,
+                        now: datetime) -> dict[int, dict]:
+    """Regrava `easy_inventory_computers` com a lista da API.004 e o usuário logado de cada
+    computador (API.015, pelo `idLogon`). Não faz commit."""
     find_device = device_by_serial()
+    logon_by_id = {_int_or_none(item.get("id")): item.get("name") for item in logons}
     computer_rows = {}
     for item in computers:
         ei_id = _int_or_none(item.get("id"))
@@ -420,6 +455,7 @@ def _store_ei_computers(computers: list[dict], serial_field: str | None, now: da
             "last_inventory": _ei_date(item.get("lastInventory")),
             "host_name": _clip(" ".join(str(item.get("host") or "").split()), 255),
             "asset_name": _clip(" ".join(str(item.get("name") or "").split()), 255),
+            "logon_name": _clip(" ".join(str(logon_by_id.get(_int_or_none(item.get("idLogon"))) or "").split()), 255),
             "device_uid": find_device(serial),
             "last_synced_at": now,
         }
@@ -429,24 +465,28 @@ def _store_ei_computers(computers: list[dict], serial_field: str | None, now: da
     return computer_rows
 
 
-def sync_ei_computers() -> tuple[int | None, int, str | None]:
-    """Só os computadores do Easy Inventory (API.004 — uma consulta leve, sem os softwares),
-    para os nomes das máquinas acompanharem as renomeações: roda junto com a atualização do
-    Absolute ("Atualizar dados" e tarefa "ATLAS - Absolute"). Devolve (computadores,
-    máquinas renomeadas, erro). Sem credencial: (None, 0, None) — nada a fazer. Não faz commit."""
+def sync_ei_computers() -> tuple[int | None, int, int, str | None]:
+    """Só os computadores e os logons do Easy Inventory (API.004 + API.015 — consultas leves,
+    sem os softwares), para o nome e o usuário logado das máquinas acompanharem as mudanças:
+    roda junto com a atualização do Absolute ("Atualizar dados" e tarefa "ATLAS - Absolute").
+    Devolve (computadores, máquinas com nome novo, com usuário novo, erro). Sem credencial:
+    (None, 0, 0, None) — nada a fazer. Não faz commit."""
     cred = db.session.get(EasyInventoryCredential, 1)
     if not cred or not cred.is_configured():
-        return None, 0, None
+        return None, 0, 0, None
     try:
-        computers = easy_inventory_client().list_computers()
+        client = easy_inventory_client()
+        computers = client.list_computers()
+        logons = client.list_logons() if computers else []
     except EasyInventoryApiError as exc:
-        return None, 0, str(exc)
+        return None, 0, 0, str(exc)
     except Exception as exc:
-        return None, 0, f"erro inesperado: {exc}"
+        return None, 0, 0, f"erro inesperado: {exc}"
     if not computers:
-        return None, 0, "o Easy Inventory não devolveu nenhum computador (nomes mantidos)."
-    rows = _store_ei_computers(computers, cred.serial_field, datetime.utcnow())
-    return len(rows), apply_device_names(), None
+        return None, 0, 0, "o Easy Inventory não devolveu nenhum computador (nomes e usuários mantidos)."
+    rows = _store_ei_computers(computers, logons, cred.serial_field, datetime.utcnow())
+    renamed, users = apply_device_names()
+    return len(rows), renamed, users, None
 
 
 def easy_inventory_client() -> EasyInventoryClient | None:
@@ -478,6 +518,7 @@ def sync_softwares(performed_by: str) -> SoftwaresResult:
         if not computers:
             result.error = "o Easy Inventory não devolveu nenhum computador (nada foi alterado)."
             return result
+        logons = client.list_logons()
         catalog = {item.get("id"): item for item in client.list_software() if item.get("id") is not None}
         installs = client.list_computer_software()
     except EasyInventoryApiError as exc:
@@ -488,7 +529,7 @@ def sync_softwares(performed_by: str) -> SoftwaresResult:
         return result
 
     now = datetime.utcnow()
-    computer_rows = _store_ei_computers(computers, cred.serial_field if cred else None, now)
+    computer_rows = _store_ei_computers(computers, logons, cred.serial_field if cred else None, now)
     apply_device_names()
     result.computers = len(computer_rows)
     result.matched = sum(1 for c in computer_rows.values() if c["device_uid"])
@@ -623,7 +664,7 @@ def sync_all(performed_by: str) -> SyncResult:
         result.absolute_error,
     ) = sync_absolute(performed_by)
     if result.absolute_error is None:
-        result.ei_computers, result.ei_renamed, result.ei_error = sync_ei_computers()
+        result.ei_computers, result.ei_renamed, result.ei_users, result.ei_error = sync_ei_computers()
     result.emc_count, result.emc_removed, result.emc_error = sync_emc(performed_by)
     db.session.commit()
     return result

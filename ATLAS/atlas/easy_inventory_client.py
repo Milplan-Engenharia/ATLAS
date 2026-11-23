@@ -142,5 +142,10 @@ class EasyInventoryClient:
     def list_computer_software(self) -> list[dict]:
         return self.list_all("computer/software")
 
+    def list_logons(self) -> list[dict]:
+        """API.015 logon: {id, name} de todos os logons ("usuário@DOMÍNIO"), numa consulta só
+        (sem paginação). O computador aponta para cá em `idLogon` (usuário logado)."""
+        return self._get("logon").get("records") or []
+
     def list_software(self) -> list[dict]:
         return self.list_all("software")

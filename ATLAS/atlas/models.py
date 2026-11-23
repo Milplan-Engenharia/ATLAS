@@ -684,10 +684,11 @@ class Device(db.Model):
     """Cache local dos dispositivos retornados pelo Absolute (GET /v3/reporting/devices).
 
     `device_name` é o nome exibido em todo o ATLAS (e comparado pelo módulo Nome do
-    Dispositivo): o hostname do Easy Inventory, que atualiza mais rápido quando a máquina é
-    renomeada, e o do Absolute só quando o Easy Inventory não tem a máquina (ou o inventário
-    dela está desatualizado) — regra em `data_sync.apply_device_names`. O nome que o Absolute
-    informa fica em `absolute_device_name`; `name_source` diz de onde veio o atual.
+    Dispositivo) e `current_username` o usuário logado: os do Easy Inventory, que atualizam
+    mais rápido quando a máquina é renomeada ou troca de usuário, e os do Absolute só quando o
+    Easy Inventory não tem a máquina (ou o inventário dela está desatualizado) — regra em
+    `data_sync.apply_device_names`. O que o Absolute informa fica em `absolute_device_name` /
+    `absolute_username`; `name_source` diz de onde vieram os atuais.
     """
 
     NAME_SOURCE_EASY_INVENTORY = "easy_inventory"
@@ -706,6 +707,7 @@ class Device(db.Model):
     name_source = db.Column(db.String(20), nullable=True)  # NAME_SOURCE_* (origem de device_name)
     serial_number = db.Column(db.String(255), nullable=True, index=True)
     current_username = db.Column(db.String(255), nullable=True)
+    absolute_username = db.Column(db.String(255), nullable=True)  # currentUsername do Absolute
     agent_status = db.Column(db.String(20), nullable=True)
     device_status = db.Column(db.String(50), nullable=True)
     # operatingSystem.name / .build (ex.: "Microsoft Windows 10 Pro" / "19045").
@@ -909,6 +911,7 @@ class EasyInventoryComputer(db.Model):
     last_inventory = db.Column(db.Date, nullable=True)  # lastInventory
     host_name = db.Column(db.String(255), nullable=True)  # host: nome da máquina na rede (nome exibido)
     asset_name = db.Column(db.String(255), nullable=True)  # name: nome do ativo no cadastro do Easy Inventory
+    logon_name = db.Column(db.String(255), nullable=True)  # usuário logado (API.015 pelo idLogon), "usuário@DOMÍNIO"
     device_uid = db.Column(db.String(64), nullable=True, index=True)  # máquina do Absolute (pelo número de série)
     last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
 

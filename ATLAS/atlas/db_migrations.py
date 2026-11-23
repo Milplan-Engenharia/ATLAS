@@ -104,6 +104,8 @@ _COLUMNS = [
     ("devices", "name_source", "VARCHAR(20)"),
     ("easy_inventory_computers", "host_name", "VARCHAR(255)"),
     ("easy_inventory_computers", "asset_name", "VARCHAR(255)"),
+    ("easy_inventory_computers", "logon_name", "VARCHAR(255)"),
+    ("devices", "absolute_username", "VARCHAR(255)"),
 ]
 
 
