@@ -32,7 +32,10 @@ def index():
     users = User.query.order_by(User.active.desc(), User.first_name.asc(), User.username.asc()).all()
     pending = sorted((u for u in users if u.access_status == User.ACCESS_PENDING),
                      key=lambda u: u.access_requested_at or u.created_at)
-    return render_template("usuarios.html", users=[u for u in users if u.access_status != User.ACCESS_PENDING],
+    # Pedidos pendentes ficam no quadro próprio; recusados saem da lista (o registro fica no banco,
+    # e o login continua barrado com a mensagem de pedido recusado).
+    hidden = {User.ACCESS_PENDING, User.ACCESS_REJECTED}
+    return render_template("usuarios.html", users=[u for u in users if u.access_status not in hidden],
                            pending=pending, permissions=User.PERMISSIONS, access_labels=User.ACCESS_LABELS)
 
 

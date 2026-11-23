@@ -44,6 +44,14 @@
 {% endif %}
 {% if users %}
 <div class="card">
+    <div class="card-header">
+        <div class="input-group input-group-sm" style="max-width: 420px;">
+            <span class="input-group-text"><i class="bi bi-search"></i></span>
+            <input type="search" class="form-control" id="user-search" placeholder="Pesquisar usuário pelo nome"
+                   aria-label="Pesquisar usuário pelo nome" autocomplete="off">
+        </div>
+        <div class="card-tools small text-secondary" id="user-search-count">{{ users|length }} usuário(s)</div>
+    </div>
     <div class="card-body p-0">
         <table class="table table-hover align-middle mb-0">
             <thead class="table-light">
@@ -58,7 +66,7 @@
             </thead>
             <tbody>
                 {% for u in users %}
-                <tr>
+                <tr data-user-search="{{ [u.full_name, u.username, u.email]|select|join(' ')|lower }}">
                     <td class="ps-3">
                         <i class="bi bi-person-circle text-secondary me-1"></i>{{ u.full_name or '—' }}
                         {% if u.id == current_user.id %}<span class="badge text-bg-info ms-1">você</span>{% endif %}
@@ -89,9 +97,36 @@
                 {% endfor %}
             </tbody>
         </table>
+        <div class="text-center text-secondary small py-4 d-none" id="user-search-empty">Nenhum usuário encontrado com esse nome.</div>
     </div>
 </div>
 {% else %}
     {{ empty_state('bi-people', 'Nenhum usuário cadastrado.') }}
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+    // Pesquisa pelo nome (também acha pelo login e pelo e-mail), sem diferenciar acentos.
+    const input = document.getElementById('user-search');
+    if (!input) return;
+    const plain = (text) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+    const rows = [...document.querySelectorAll('[data-user-search]')];
+    rows.forEach((row) => { row.dataset.userSearch = plain(row.dataset.userSearch); });
+    const count = document.getElementById('user-search-count');
+    const empty = document.getElementById('user-search-empty');
+    input.addEventListener('input', () => {
+        const terms = plain(input.value).split(/\s+/).filter(Boolean);
+        let shown = 0;
+        rows.forEach((row) => {
+            const match = terms.every((t) => row.dataset.userSearch.includes(t));
+            row.classList.toggle('d-none', !match);
+            if (match) shown += 1;
+        });
+        count.textContent = terms.length ? `${shown} de ${rows.length} usuário(s)` : `${rows.length} usuário(s)`;
+        empty.classList.toggle('d-none', shown > 0);
+    });
+})();
+</script>
 {% endblock %}
