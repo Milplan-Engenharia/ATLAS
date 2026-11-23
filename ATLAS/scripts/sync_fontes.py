@@ -35,7 +35,7 @@ from atlas import create_app  # noqa: E402
 from atlas.agendamento import SOURCES, claim, finish  # noqa: E402
 from atlas.comprovantes_emc import process_receipts  # noqa: E402
 from atlas.config import BASE_DIR  # noqa: E402
-from atlas.data_sync import sync_absolute, sync_emc  # noqa: E402
+from atlas.data_sync import sync_absolute, sync_ei_computers, sync_emc  # noqa: E402
 from atlas.emc_snapshots import EmcSnapshotError  # noqa: E402
 from atlas.emc_snapshots import daily_snapshot as emc_daily_snapshot  # noqa: E402
 from atlas.extensions import db  # noqa: E402
@@ -102,6 +102,13 @@ def sync(fonte: str) -> tuple[bool, str]:
     if fonte == "absolute":
         count, _inactive, removed, error = sync_absolute(performed_by)
         message = error or f"{count} dispositivo(s) com agente ativo atualizados, {removed} removido(s) do cache."
+        if error is None:
+            # Nomes das máquinas pelo Easy Inventory (fonte principal do nome — data_sync.apply_device_names).
+            ei_count, renamed, ei_error = sync_ei_computers()
+            if ei_error:
+                message += f" Easy Inventory (nomes): {ei_error}"
+            elif ei_count is not None:
+                message += f" Easy Inventory: {ei_count} computador(es), {renamed} máquina(s) com nome novo."
     else:
         count, removed, error = sync_emc(performed_by)
         message = error or f"{count} item(ns) de contrato atualizados, {removed} removido(s) do cache."

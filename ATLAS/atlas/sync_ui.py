@@ -46,6 +46,11 @@ def run_sync_all() -> None:
         # Só agentes ativos, como o painel do Absolute (os desativados não são exibidos).
         suffix = f" ({result.absolute_removed} removido(s) do cache)" if result.absolute_removed else ""
         flash(f"Absolute: {result.absolute_count} dispositivo(s) com agente ativo atualizados.{suffix}", "success")
+    if result.ei_error:
+        flash(f"Easy Inventory (nomes das máquinas): {result.ei_error} Os nomes ficaram como estavam.", "warning")
+    elif result.ei_computers is not None:
+        renamed = f", {result.ei_renamed} máquina(s) com nome novo" if result.ei_renamed else ""
+        flash(f"Easy Inventory: nomes das máquinas conferidos em {result.ei_computers} computador(es){renamed}.", "success")
     if result.emc_error:
         category = "warning" if "não configuradas" in result.emc_error else "danger"
         flash(f"EMC: {result.emc_error}", category)

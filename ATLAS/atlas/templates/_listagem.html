@@ -32,7 +32,11 @@
     <div class="row g-3">
         <div class="col-12 col-lg-6">
             <dl class="row mb-0">
-                {{ item('Nome da máquina', d.device_name) }}
+                {{ item('Nome da máquina', d.device_name,
+                        '(Easy Inventory)' if d.name_source == 'easy_inventory' else ('(Absolute)' if d.name_source == 'absolute' else '')) }}
+                {% if d.absolute_device_name and d.absolute_device_name|upper != (d.device_name or '')|upper %}
+                {{ item('Nome no Absolute', d.absolute_device_name, '(ainda não atualizado no Absolute)') }}
+                {% endif %}
                 {{ item('Número de série', d.serial_number) }}
                 {{ item('Usuário logado', d.current_username) }}
                 {{ item('S.O.', d.os_name, ('build ' ~ d.os_build) if d.os_build else '') }}
@@ -169,7 +173,7 @@
                         {% if not readonly %}<td class="ps-3"><input class="form-check-input row-check" type="checkbox" name="device_uids" value="{{ d.device_uid }}"
                                                 aria-label="Selecionar {{ d.device_name }}"></td>{% endif %}
                         {% if details %}<td><i class="bi bi-chevron-right device-chevron"></i></td>{% endif %}
-                        <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}</td>
+                        <td class="fw-semibold">{{ d.device_name or '(sem nome)' }}{% if d.absolute_device_name and d.absolute_device_name|upper != (d.device_name or '')|upper %}<div class="small text-secondary fw-normal" title="Nome que o Absolute ainda informa; o ATLAS usa o do Easy Inventory">Absolute: {{ d.absolute_device_name }}</div>{% endif %}</td>
                         <td><code class="text-body">{{ d.serial_number or '—' }}</code></td>
                         {% if tipo_by_device %}<td>{{ tipo_badge(tipo_by_device.get(d.device_uid)) }}</td>{% endif %}
                         <td>{{ d.current_username or '—' }}</td>

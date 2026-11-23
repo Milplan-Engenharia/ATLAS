@@ -127,9 +127,11 @@
             <form method="post" action="{{ url_for('settings.save_easy_inventory') }}" autocomplete="off">
                 <div class="card-body">
                     <p class="small text-secondary">
-                        Fonte dos <strong>softwares instalados</strong> (tela Softwares, blacklist e whitelist). O ATLAS lê os computadores
-                        (só id, número de série e data do último inventário) e os softwares de cada um, e liga cada computador à máquina
-                        do Absolute pelo número de série. Bloqueio e desbloqueio continuam pelo Absolute.
+                        Fonte dos <strong>softwares instalados</strong> (tela Softwares, blacklist e whitelist) e dos <strong>nomes das máquinas</strong>
+                        (exibidos em todo o ATLAS e comparados pelo módulo Nome do Dispositivo). O ATLAS lê os computadores (id, número de série,
+                        nome e data do último inventário) e os softwares de cada um, e liga cada computador à máquina do Absolute pelo número
+                        de série. Os nomes são relidos a cada atualização do Absolute; os softwares, no horário abaixo. Bloqueio e desbloqueio
+                        continuam pelo Absolute.
                     </p>
                     <div class="row g-3">
                         <div class="col-md-6">

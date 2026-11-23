@@ -89,7 +89,7 @@ _CATEGORIES = (
                 "modulo1",
                 "Nome do Dispositivo",
                 "modulo1.index",
-                "Nome da máquina fora do padrão EMC + patrimônio.",
+                "Nome da máquina (Easy Inventory) fora do padrão EMC + patrimônio.",
             ),
             ToolModule("modulo2", "User Login", None, "Usuário logado x colaborador responsável."),
             ToolModule("modulo3", "Registros Ativo", None, "Máquina sem registro ativo no Protheus."),

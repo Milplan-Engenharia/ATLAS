@@ -100,6 +100,10 @@ _COLUMNS = [
     ("emc_receipt_config", "nf_process_since", "DATETIME"),
     ("emc_receipt_config", "nf_last_checked_at", "DATETIME"),
     ("emc_receipt_config", "nf_last_error", "TEXT"),
+    ("devices", "absolute_device_name", "VARCHAR(255)"),
+    ("devices", "name_source", "VARCHAR(20)"),
+    ("easy_inventory_computers", "host_name", "VARCHAR(255)"),
+    ("easy_inventory_computers", "asset_name", "VARCHAR(255)"),
 ]
 
 

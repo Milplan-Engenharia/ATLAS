@@ -45,6 +45,9 @@ class SyncResult:
     emc_count: int | None = None
     emc_removed: int = 0
     emc_error: str | None = None
+    ei_computers: int | None = None  # computadores do Easy Inventory (nomes das máquinas)
+    ei_renamed: int = 0  # máquinas cujo nome exibido mudou
+    ei_error: str | None = None
 
 
 def _get_or_create_sync_state(source: str) -> SyncState:
@@ -128,7 +131,12 @@ def sync_absolute(performed_by: str) -> tuple[int | None, int, int, str | None]:
             db.session.add(device)
 
         device.esn = item.get("esn")
-        device.device_name = item.get("deviceName")
+        # Nome do Absolute guardado à parte; o nome exibido (device_name) vem de
+        # apply_device_names (Easy Inventory primeiro), chamado no fim desta sincronização.
+        device.absolute_device_name = item.get("deviceName")
+        if device.name_source != Device.NAME_SOURCE_EASY_INVENTORY or not device.device_name:
+            device.device_name = device.absolute_device_name
+            device.name_source = Device.NAME_SOURCE_ABSOLUTE
         device.serial_number = item.get("serialNumber")
         device.current_username = item.get("currentUsername")
         device.agent_status = item.get("agentStatus")
@@ -154,6 +162,8 @@ def sync_absolute(performed_by: str) -> tuple[int | None, int, int, str | None]:
     removed = 0
     if seen_uids:
         removed = Device.query.filter(Device.device_uid.notin_(seen_uids)).delete(synchronize_session=False)
+    db.session.flush()
+    apply_device_names()
 
     state = _get_or_create_sync_state("absolute")
     state.last_synced_at = datetime.utcnow()
@@ -341,6 +351,104 @@ def softwares_running_since() -> datetime | None:
     return datetime.utcfromtimestamp(mtime)
 
 
+# Nome da máquina: o Easy Inventory é a fonte principal (atualiza mais rápido quando a máquina
+# é renomeada). Só volta ao nome do Absolute quando o último inventário do Easy Inventory é
+# mais antigo que a última conexão no Absolute por mais que isso (registro abandonado no
+# Easy Inventory, ex.: máquina formatada que ganhou outro cadastro).
+EI_NAME_STALE_DAYS = 30
+
+
+def ei_computer_name(item: dict) -> str | None:
+    """Nome da máquina num computador da API.004: `host` (hostname completo — o Absolute corta
+    em 15 caracteres); sem ele, `name` (nome do ativo no Easy Inventory)."""
+    for key in ("host", "name"):
+        value = " ".join(str(item.get(key) or "").split())
+        if value:
+            return value[:255]
+    return None
+
+
+def apply_device_names() -> int:
+    """Define o nome exibido de cada máquina (`Device.device_name`): o do Easy Inventory
+    (computador ligado pelo número de série; havendo mais de um, o inventariado por último) e,
+    sem ele ou com o inventário desatualizado (EI_NAME_STALE_DAYS), o do Absolute.
+    Devolve quantas máquinas mudaram de nome. Não faz commit."""
+    best: dict[str, tuple] = {}
+    for uid, host, asset, inventory in db.session.query(
+        EasyInventoryComputer.device_uid, EasyInventoryComputer.host_name, EasyInventoryComputer.asset_name,
+        EasyInventoryComputer.last_inventory,
+    ).filter(EasyInventoryComputer.device_uid.isnot(None)):
+        name = host or asset
+        if not name:
+            continue
+        current = best.get(uid)
+        if current is None or (inventory or date.min) > (current[1] or date.min):
+            best[uid] = (name, inventory)
+
+    renamed = 0
+    for device in Device.query.all():
+        if device.absolute_device_name is None and device.name_source != Device.NAME_SOURCE_EASY_INVENTORY:
+            device.absolute_device_name = device.device_name  # máquinas gravadas antes desta coluna
+        name, source = device.absolute_device_name, Device.NAME_SOURCE_ABSOLUTE
+        ei = best.get(device.device_uid)
+        if ei:
+            inventory, connected = ei[1], device.last_connected_at.date() if device.last_connected_at else None
+            stale = inventory and connected and (connected - inventory).days > EI_NAME_STALE_DAYS
+            if not stale:
+                name, source = ei[0], Device.NAME_SOURCE_EASY_INVENTORY
+        if not name:  # sem nome em nenhuma das fontes: mantém o que tinha
+            continue
+        if device.device_name != name:
+            renamed += 1
+            device.device_name = name
+        device.name_source = source
+    return renamed
+
+
+def _store_ei_computers(computers: list[dict], serial_field: str | None, now: datetime) -> dict[int, dict]:
+    """Regrava `easy_inventory_computers` com a lista da API.004 (não faz commit)."""
+    find_device = device_by_serial()
+    computer_rows = {}
+    for item in computers:
+        ei_id = _int_or_none(item.get("id"))
+        if ei_id is None:
+            continue
+        serial = _clip(serial_from(item, serial_field), 120)
+        computer_rows[ei_id] = {
+            "id": ei_id,
+            "serial_number": serial,
+            "last_inventory": _ei_date(item.get("lastInventory")),
+            "host_name": _clip(" ".join(str(item.get("host") or "").split()), 255),
+            "asset_name": _clip(" ".join(str(item.get("name") or "").split()), 255),
+            "device_uid": find_device(serial),
+            "last_synced_at": now,
+        }
+    EasyInventoryComputer.query.delete()
+    db.session.bulk_insert_mappings(EasyInventoryComputer, list(computer_rows.values()))
+    db.session.flush()
+    return computer_rows
+
+
+def sync_ei_computers() -> tuple[int | None, int, str | None]:
+    """Só os computadores do Easy Inventory (API.004 — uma consulta leve, sem os softwares),
+    para os nomes das máquinas acompanharem as renomeações: roda junto com a atualização do
+    Absolute ("Atualizar dados" e tarefa "ATLAS - Absolute"). Devolve (computadores,
+    máquinas renomeadas, erro). Sem credencial: (None, 0, None) — nada a fazer. Não faz commit."""
+    cred = db.session.get(EasyInventoryCredential, 1)
+    if not cred or not cred.is_configured():
+        return None, 0, None
+    try:
+        computers = easy_inventory_client().list_computers()
+    except EasyInventoryApiError as exc:
+        return None, 0, str(exc)
+    except Exception as exc:
+        return None, 0, f"erro inesperado: {exc}"
+    if not computers:
+        return None, 0, "o Easy Inventory não devolveu nenhum computador (nomes mantidos)."
+    rows = _store_ei_computers(computers, cred.serial_field, datetime.utcnow())
+    return len(rows), apply_device_names(), None
+
+
 def easy_inventory_client() -> EasyInventoryClient | None:
     cred = db.session.get(EasyInventoryCredential, 1)
     if not cred or not cred.is_configured():
@@ -351,8 +459,9 @@ def easy_inventory_client() -> EasyInventoryClient | None:
 def sync_softwares(performed_by: str) -> SoftwaresResult:
     """Softwares instalados por máquina (Easy Inventory) — tela Softwares, blacklist/whitelist.
 
-    1. computadores (API.004): grava `easy_inventory_computers` (id, número de série, último
-       inventário) e liga cada um à máquina do Absolute pelo número de série;
+    1. computadores (API.004): grava `easy_inventory_computers` (id, número de série, nome,
+       último inventário), liga cada um à máquina do Absolute pelo número de série e atualiza
+       os nomes das máquinas (`apply_device_names`);
     2. catálogo (API.027) + softwares por computador (API.005): cache `installed_software`,
        uma linha por computador x software (upsert + poda do que não veio mais, com a mesma
        salvaguarda de não apagar nada quando a resposta vem vazia).
@@ -379,23 +488,8 @@ def sync_softwares(performed_by: str) -> SoftwaresResult:
         return result
 
     now = datetime.utcnow()
-    find_device = device_by_serial()
-    serial_field = cred.serial_field if cred else None
-    computer_rows = {}
-    for item in computers:
-        ei_id = _int_or_none(item.get("id"))
-        if ei_id is None:
-            continue
-        serial = _clip(serial_from(item, serial_field), 120)
-        computer_rows[ei_id] = {
-            "id": ei_id,
-            "serial_number": serial,
-            "last_inventory": _ei_date(item.get("lastInventory")),
-            "device_uid": find_device(serial),
-            "last_synced_at": now,
-        }
-    EasyInventoryComputer.query.delete()
-    db.session.bulk_insert_mappings(EasyInventoryComputer, list(computer_rows.values()))
+    computer_rows = _store_ei_computers(computers, cred.serial_field if cred else None, now)
+    apply_device_names()
     result.computers = len(computer_rows)
     result.matched = sum(1 for c in computer_rows.values() if c["device_uid"])
     result.without_serial = sum(1 for c in computer_rows.values() if not c["serial_number"])
@@ -528,6 +622,8 @@ def sync_all(performed_by: str) -> SyncResult:
         result.absolute_removed,
         result.absolute_error,
     ) = sync_absolute(performed_by)
+    if result.absolute_error is None:
+        result.ei_computers, result.ei_renamed, result.ei_error = sync_ei_computers()
     result.emc_count, result.emc_removed, result.emc_error = sync_emc(performed_by)
     db.session.commit()
     return result

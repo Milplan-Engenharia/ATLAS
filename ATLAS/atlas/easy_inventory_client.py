@@ -28,6 +28,9 @@ SERIAL_KEYS = ("serialnumber", "serial", "serie", "numeroserie", "numserie", "ns
 SERIAL_FIELD_RE = re.compile(r"s[eé]rie|serial|service ?tag", re.IGNORECASE)
 
 
+RATE_LIMIT_WAIT = 31  # segundos: intervalo mínimo da API entre consultas iguais
+
+
 class EasyInventoryApiError(Exception):
     def __init__(self, message, status_code=None):
         super().__init__(message)
@@ -87,6 +90,11 @@ class EasyInventoryClient:
                 continue
             if response.status_code in (429, 502, 503, 504) and attempt < 2:
                 time.sleep(5 * (attempt + 1))
+                continue
+            # A API recusa (HTTP 500) a mesma consulta repetida em menos de 30 s ("Difference (26)
+            # between request must be greater than 30 seconds") — ex.: "Atualizar dados" seguido.
+            if response.status_code == 500 and "30 seconds" in response.text and attempt < 2:
+                time.sleep(RATE_LIMIT_WAIT)
                 continue
             break
         if response.status_code == 404:

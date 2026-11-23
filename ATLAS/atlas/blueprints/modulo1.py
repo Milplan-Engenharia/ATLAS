@@ -29,6 +29,9 @@ bp = Blueprint("modulo1", __name__, url_prefix="/modulo1")
 
 # Documentação: seção 4.1 — padrão esperado é EMC + número de patrimônio, com ou sem
 # hífen entre os dois (ex.: "EMC81577" e "EMC-81577" são ambos considerados conformes).
+# O nome comparado é Device.device_name: o do Easy Inventory, que acompanha as renomeações
+# mais rápido, e o do Absolute só quando o Easy Inventory não tem a máquina
+# (data_sync.apply_device_names).
 NAME_PATTERN = re.compile(r"^EMC-?\d+$")
 
 # Colunas filtráveis na listagem (mesmo padrão a repetir nos módulos 2 e 3).
