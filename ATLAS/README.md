@@ -1063,7 +1063,7 @@ conclusão (ou hoje). As etapas de nota usam a data da nota (`C6_DATFAT`); etapa
 Status de cada dispositivo (só avança):
 
 1. **Entregue na logística - Obra** — ao registrar a solicitação.
-2. **Nota Emitida para Sede** — na view do Protheus "Devolução de locados" (Configurações >
+2. **Nota Emitida para Sede** — na view do Protheus "Movimentação de dispositivos" (Configurações >
    Conexões > Protheus, padrão `VIEW_BI_TI_MOV_LOCADO`): patrimônio no `C6_DESCRI`,
    `ORIGEM` = código da obra (`M.450` -> `0450`), `DESTINO` = `0001`, `C6_DATFAT` a partir do
    dia da solicitação.
@@ -1093,11 +1093,15 @@ que só avança). Número sequencial `LOC-000123` (`rental_requests.id`).
   do colaborador (opcionais), motivo **Aquisição** ou **Troca** e, na Troca, o **patrimônio a
   substituir** — obrigatório e validado contra os itens de contrato da EMC da filial (de-para
   contrato -> filial). Vaga sem matrícula ou nome torna a **Observação** obrigatória.
+- **Notebook**: perfil **Padrão**, **Intermediário** ou **Alto Desempenho** (`rental_slots.perfil`);
+  toda vaga tem **justificativa** (`rental_slots.justificativa`), obrigatória no notebook
+  Intermediário ou Alto Desempenho. Perfil e justificativa vão na tabela de vagas do e-mail à EMC.
 - **1 desktop = 1 monitor**: N desktops geram uma linha automática de N monitores
   (`rental_request_lines.origem = "desktop"`), cada monitor ligado ao desktop
   (`parent_slot_id`) e com o mesmo colaborador. O monitor gerado pode ter um patrimônio a
   substituir próprio (opcional; preenchido, vira Troca). Monitores avulsos são outra linha.
-- **"De Acordo"** do gerente/responsável obrigatório: `.msg`, `.eml`, imagem (JPG, PNG, WEBP,
+- **"De Acordo"** do gerente/responsável obrigatório quando há vaga de **Aquisição** (só Troca
+  dispensa; `locacoes.de_acordo_required`; no e-mail, o marcador `{{ de_acordo }}` some sem anexo): `.msg`, `.eml`, imagem (JPG, PNG, WEBP,
   GIF) ou PDF, até 20 MB, conferido pela assinatura do arquivo; guardado em
   `instance/locacao_de_acordo/<ano>/<uuid>.<ext>` (fora do git; `LOCACAO_DE_ACORDO_DIR` muda a
   pasta nos testes) e baixado pelo pop-up.
@@ -1178,10 +1182,15 @@ pede o código da locação (`LOC-000123`) no campo **TICKET** do comprovante (t
   conferência).
 
 Status da vaga (só avança; desvincular é a exceção, como correção da sede):
-Solicitado → Aguardando aprovação (só obra) → Enviado à EMC → Remessa emitida → Recebido na
-sede (só notebook/tablet, confirmado pela sede) → Enviado à obra (patrimônio no Envio à Obra —
-mapas ou comprovante — a partir da emissão da remessa, pela tarefa da EMC/NFs; ou confirmação
-manual) → Concluído (recebimento confirmado). "Dias em cada etapa" como na devolução
+Solicitado → Aguardando aprovação (só obra) → Enviado à EMC → Remessa emitida → **Recebido na
+sede** (todo tipo: comprovante de entrega da EMC lido para o patrimônio — `receive_by_comprovante`,
+com a data do comprovante —, também quando o vínculo é manual; sem comprovante, a sede confirma)
+→ **Enviado à obra** (`check_progress`, na tarefa "ATLAS - EMC" e no botão de conferência: nota na
+view do Protheus "Movimentação de dispositivos" com o patrimônio no `C6_DESCRI`, `ORIGEM` = `0001`,
+`DESTINO` uma obra — não `0001` nem nota para a EMC, que é devolução — e `C6_DATFAT` no dia do
+comprovante ou depois; destino diferente da obra da solicitação avança e avisa no histórico; ou
+confirmação manual da sede) → Concluído (recebimento confirmado). O Envio à Obra (mapas e
+comprovantes de desktop) não muda mais o status das vagas. "Dias em cada etapa" como na devolução
 (`RentalSlot.stage_days`).
 
 **Troca → devolução**: vaga de Troca concluída mostra **"Devolução pendente"** (pop-up, lista,

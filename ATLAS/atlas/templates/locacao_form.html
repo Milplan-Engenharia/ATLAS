@@ -61,7 +61,8 @@
             <table class="table table-sm align-middle mb-0 table-atlas" data-no-sort>
                 <thead class="table-light">
                     <tr><th class="ps-3">Vaga</th><th style="min-width:110px">Matrícula</th><th style="min-width:200px">Nome</th>
-                        <th>Motivo</th><th style="min-width:180px">Patrimônio a substituir</th></tr>
+                        <th style="min-width:150px">Perfil</th><th>Motivo</th><th style="min-width:180px">Patrimônio a substituir</th>
+                        <th style="min-width:220px">Justificativa</th></tr>
                 </thead>
                 <tbody id="vagas"></tbody>
             </table>
@@ -71,6 +72,7 @@
             Ao digitar a matrícula, o nome vem do cadastro de colaboradores (Protheus).
             Matrícula e nome não são obrigatórios; se alguma vaga ficar sem eles, explique na Observação.
             Na <strong>Troca</strong>, o patrimônio a substituir é obrigatório e precisa ser um item de contrato da EMC desta filial.
+            No <strong>notebook</strong>, escolha o perfil; <strong>Intermediário</strong> e <strong>Alto Desempenho</strong> exigem a justificativa.
         </div>
     </div>
     <datalist id="patrimonios-filial">
@@ -82,10 +84,11 @@
         <div class="card-body">
             <div class="row g-3">
                 <div class="col-lg-5">
-                    <label for="de_acordo" class="form-label">"De Acordo" do gerente ou responsável {% if not req %}<span class="text-danger">*</span>{% endif %}</label>
-                    <input type="file" class="form-control" id="de_acordo" name="de_acordo" accept="{{ accept }}" {{ 'required' if not req }}>
+                    <label for="de_acordo" class="form-label">"De Acordo" do gerente ou responsável <span class="text-danger" data-de-acordo-required>*</span></label>
+                    <input type="file" class="form-control" id="de_acordo" name="de_acordo" accept="{{ accept }}" data-has-current="{{ '1' if req and req.de_acordo_file else '' }}">
                     <div class="form-text">E-mail (.msg ou .eml), imagem ou PDF, até {{ max_mb }} MB.
-                        {% if req %}Em branco, mantém o anexo atual ({{ req.de_acordo_name }}).{% endif %}
+                        <span data-de-acordo-hint>Obrigatório quando há vaga de Aquisição; só Troca dispensa.</span>
+                        {% if req and req.de_acordo_file %}Em branco, mantém o anexo atual ({{ req.de_acordo_name }}).{% endif %}
                         {% if reposted %}<span class="text-warning">Anexe o arquivo de novo antes de enviar.</span>{% endif %}</div>
                 </div>
                 <div class="col-lg-7">
@@ -109,6 +112,10 @@
 (() => {
     const TIPOS = {{ tipo_labels|tojson }};
     const MOTIVOS = {{ motivos|tojson }};
+    const PERFIS = {{ perfis|tojson }};
+    const PERFIS_JUSTIFICATIVA = {{ perfis_justificativa|tojson }};
+    const deAcordo = document.getElementById('de_acordo');
+    const deAcordoMark = document.querySelector('[data-de-acordo-required]');
     const initialLines = {{ lines|tojson }};
     const values = {{ values|tojson }};
     const linhas = document.getElementById('linhas');
@@ -161,21 +168,31 @@
             for (let n = 1; n <= qtd; n++) {
                 const key = `${tipo}-${n}`;
                 const motivo = values[`${key}__motivo`] || 'aquisicao';
+                const perfil = values[`${key}__perfil`] || 'padrao';
+                const precisaJust = tipo === 'notebook' && PERFIS_JUSTIFICATIVA.includes(perfil);
+                const perfilCell = tipo === 'notebook'
+                    ? `<select class="form-select form-select-sm" name="${key}__perfil" data-perfil aria-label="Perfil do notebook">
+                        ${Object.entries(PERFIS).map(([k, v]) => `<option value="${k}" ${k === perfil ? 'selected' : ''}>${v}</option>`).join('')}
+                       </select>`
+                    : '<span class="small text-secondary">—</span>';
                 rows.push(`<tr data-vaga="${key}" data-matricula-scope>
                     <td class="ps-3 fw-semibold text-nowrap">${TIPOS[tipo]} ${n}</td>
                     <td>${field(`${key}__matricula`, 'maxlength="20" aria-label="Matrícula" inputmode="numeric" autocomplete="off" data-matricula-lookup')}</td>
                     <td>${field(`${key}__nome`, 'maxlength="200" aria-label="Nome" autocomplete="off" data-matricula-nome')}</td>
+                    <td>${perfilCell}</td>
                     <td><select class="form-select form-select-sm" name="${key}__motivo" data-motivo aria-label="Motivo">
                         ${Object.entries(MOTIVOS).map(([k, v]) => `<option value="${k}" ${k === motivo ? 'selected' : ''}>${v}</option>`).join('')}
                     </select></td>
                     <td>${field(`${key}__patrimonio`, `list="patrimonios-filial" maxlength="50" aria-label="Patrimônio a substituir" data-pat ${motivo === 'troca' ? 'required' : 'disabled placeholder="só na Troca"'}`)}</td>
+                    <td>${field(`${key}__justificativa`, `maxlength="500" aria-label="Justificativa" data-justificativa ${precisaJust ? 'required placeholder="obrigatória neste perfil"' : 'placeholder="opcional"'}`)}</td>
                 </tr>`);
                 if (tipo === 'desktop') {
                     monitores++;
                     rows.push(`<tr class="bg-body-tertiary" data-parent="${key}">
                         <td class="ps-4 small text-nowrap"><i class="bi bi-arrow-return-right me-1"></i>Monitor do desktop ${n}</td>
-                        <td colspan="3" class="small text-secondary">Mesmo colaborador do desktop ${n} (gerado automaticamente).</td>
+                        <td colspan="4" class="small text-secondary">Mesmo colaborador do desktop ${n} (gerado automaticamente).</td>
                         <td>${field(`${key}-monitor__patrimonio`, 'list="patrimonios-filial" maxlength="50" placeholder="opcional: trocar o monitor" aria-label="Monitor a substituir"')}</td>
+                        <td></td>
                     </tr>`);
                 }
             }
@@ -185,6 +202,15 @@
         noVagas.classList.toggle('d-none', rows.length > 0);
         summary.textContent = parts.length ? `Total: ${parts.join(', ')} — ${rows.length} vaga(s).` : '';
         checkObs();
+        checkDeAcordo();
+    }
+
+    // "De Acordo" obrigatório quando há vaga de Aquisição (só Troca dispensa); na correção, o anexo atual vale.
+    function checkDeAcordo() {
+        const aquisicao = [...vagas.querySelectorAll('[data-motivo]')].some((sel) => sel.value === 'aquisicao');
+        const required = aquisicao && !deAcordo.dataset.hasCurrent;
+        deAcordo.required = required;
+        deAcordoMark.classList.toggle('d-none', !aquisicao);
     }
 
     function checkObs() {
@@ -203,7 +229,15 @@
     document.querySelector('[data-add-line]').addEventListener('click', () => { addLine(); render(); });
     vagas.addEventListener('input', checkObs);
     vagas.addEventListener('change', (e) => {
+        if (e.target.matches('[data-perfil]')) {
+            const just = e.target.closest('tr').querySelector('[data-justificativa]');
+            const required = PERFIS_JUSTIFICATIVA.includes(e.target.value);
+            just.required = required;
+            just.placeholder = required ? 'obrigatória neste perfil' : 'opcional';
+            return;
+        }
         if (!e.target.matches('[data-motivo]')) return;
+        checkDeAcordo();
         const pat = e.target.closest('tr').querySelector('[data-pat]');
         const troca = e.target.value === 'troca';
         pat.disabled = !troca; pat.required = troca;

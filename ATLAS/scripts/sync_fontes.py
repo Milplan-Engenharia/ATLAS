@@ -130,9 +130,9 @@ def sync(fonte: str) -> tuple[bool, str]:
         try:
             from atlas.locacoes import check_progress
 
-            advanced = check_progress()
-            if advanced:
-                message += f" Locações: {advanced} vaga(s) enviada(s) à obra."
+            progress = check_progress()  # nota de movimentação sede -> obra (view do Protheus)
+            if progress.checked or progress.error:
+                message += f" {progress.summary}"
         except Exception:
             db.session.rollback()
             log.exception("Locações: erro na conferência do envio à obra.")

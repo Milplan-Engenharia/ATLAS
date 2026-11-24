@@ -3,7 +3,7 @@
 Fluxo (status de cada item, só avança — ReturnRequest.STATUS_ORDER):
 1. Entregue na logística - Obra: a obra registra a solicitação no ATLAS.
 2. Nota Emitida para Sede: na view do Protheus (Configurações > Conexões > Protheus,
-   "Devolução de locados", padrão VIEW_BI_TI_MOV_LOCADO) há uma linha com o patrimônio
+   "Movimentação de dispositivos", padrão VIEW_BI_TI_MOV_LOCADO) há uma linha com o patrimônio
    no C6_DESCRI, ORIGEM = código da filial da obra (M.450 -> 0450), DESTINO = 0001 e
    C6_DATFAT a partir do dia da solicitação.
 3. Nota Devolução EMC Emitida: linha com o patrimônio no C6_DESCRI, ORIGEM = 0001,
@@ -249,7 +249,7 @@ def read_movements(since: date) -> list[Movement]:
 
     view = protheus.get_views().get(PROTHEUS_FEATURE)
     if view is None or not (view.view_name or view.custom_sql):
-        raise DevolucaoError("informe a view em Configurações > Conexões > Protheus (\"Devolução de locados\")")
+        raise DevolucaoError("informe a view em Configurações > Conexões > Protheus (\"Movimentação de dispositivos\")")
     try:
         base = protheus.build_query(view.view_name or "", view.custom_sql)
         conn = protheus.connect()

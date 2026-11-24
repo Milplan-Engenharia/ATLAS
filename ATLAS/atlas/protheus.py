@@ -79,10 +79,10 @@ FEATURES: dict[str, Feature] = {
         ),
         Feature(
             "devolucao",
-            "Devolução de locados",
+            "Movimentação de dispositivos",
             "Notas de movimentação dos itens locados (C6_DATFAT, C6_NOTA, C6_SERIE, C6_DESCRI, A2_NOME, ORIGEM, "
-            "DESTINO): andamento das solicitações de Dispositivos > Solicitar Devolução (nota para a sede e nota "
-            "de devolução à EMC).",
+            "DESTINO): andamento da Solicitar Devolução (nota da obra para a sede e nota de devolução à EMC) e "
+            "\"Enviado à obra\" da Solicitar Locação (nota da sede, ORIGEM 0001, para a obra).",
             "VIEW_BI_TI_MOV_LOCADO",
         ),
     )

@@ -2848,9 +2848,11 @@ class RentalRequestLine(db.Model):
 class RentalSlot(db.Model):
     """Vaga: uma unidade pedida, para um colaborador (opcional), com o andamento próprio.
 
-    Status só avança (STATUS_ORDER), como os itens da devolução. Desktop/monitor pulam "Recebido
-    na sede". O monitor gerado por um desktop aponta para ele (`parent_slot_id`) e herda o
-    colaborador."""
+    Status só avança (STATUS_ORDER), como os itens da devolução. Todo equipamento passa pela sede:
+    "Recebido na sede" vem do comprovante de entrega da EMC e "Enviado à obra" da nota de
+    movimentação da sede (0001) para a obra na view do Protheus. O monitor gerado por um desktop
+    aponta para ele (`parent_slot_id`) e herda o colaborador. Notebook tem perfil (Padrão,
+    Intermediário, Alto Desempenho); acima do Padrão, a justificativa é obrigatória."""
 
     __tablename__ = "rental_slots"
 
@@ -2888,6 +2890,11 @@ class RentalSlot(db.Model):
     MOTIVO_AQUISICAO = "aquisicao"
     MOTIVO_TROCA = "troca"
     MOTIVO_LABELS = {MOTIVO_AQUISICAO: "Aquisição", MOTIVO_TROCA: "Troca"}
+    PERFIL_PADRAO = "padrao"
+    PERFIL_INTERMEDIARIO = "intermediario"
+    PERFIL_ALTO = "alto_desempenho"
+    PERFIL_LABELS = {PERFIL_PADRAO: "Padrão", PERFIL_INTERMEDIARIO: "Intermediário", PERFIL_ALTO: "Alto Desempenho"}
+    PERFIS_COM_JUSTIFICATIVA = (PERFIL_INTERMEDIARIO, PERFIL_ALTO)
 
     id = db.Column(db.Integer, primary_key=True)
     request_id = db.Column(db.Integer, db.ForeignKey("rental_requests.id"), nullable=False, index=True)
@@ -2898,6 +2905,8 @@ class RentalSlot(db.Model):
     nome = db.Column(db.String(200), nullable=True)
     motivo = db.Column(db.String(10), nullable=False, default=MOTIVO_AQUISICAO)
     patrimonio_substituir = db.Column(db.String(50), nullable=True, index=True)
+    perfil = db.Column(db.String(20), nullable=True)  # só notebook: PERFIL_*
+    justificativa = db.Column(db.String(500), nullable=True)
     status = db.Column(db.String(30), nullable=False, default=STATUS_SOLICITADO)
     status_changed_at = db.Column(db.DateTime, nullable=True)
     # Equipamento recebido (remessa da EMC).
@@ -2945,9 +2954,13 @@ class RentalSlot(db.Model):
         return " - ".join(p for p in (self.matricula, self.nome) if p)
 
     @property
+    def perfil_label(self) -> str:
+        return self.PERFIL_LABELS.get(self.perfil, self.perfil or "")
+
+    @property
     def needs_sede_stage(self) -> bool:
-        """Notebooks/tablets passam pela TI da sede; desktop/monitor vão direto à obra."""
-        return self.tipo in ("notebook", "tablet")
+        """Todo equipamento chega à sede (comprovante de entrega) antes de seguir para a obra."""
+        return True
 
     def stage_starts(self) -> dict:
         """Dia (Brasília) em que a vaga chegou a cada etapa (pelo histórico)."""

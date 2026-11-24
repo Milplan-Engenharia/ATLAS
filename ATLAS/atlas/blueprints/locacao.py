@@ -132,6 +132,7 @@ def _form_context(filial: str, req: RentalRequest | None = None, data: L.Request
     return dict(
         filiais=_filiais(), filial=filial, req=req, lines=lines, values=values, observacao=observacao,
         tipos=L.TIPOS, tipo_labels=L.TIPO_LABELS, motivos=RentalSlot.MOTIVO_LABELS,
+        perfis=RentalSlot.PERFIL_LABELS, perfis_justificativa=list(RentalSlot.PERFIS_COM_JUSTIFICATIVA),
         patrimonios=patrimonios, accept=L.DE_ACORDO_ACCEPT, max_mb=L.DE_ACORDO_MAX_BYTES // (1024 * 1024),
         needs_approval=L.needs_approval(current_user), reposted=data is not None,
     )
@@ -571,6 +572,7 @@ def importar_xml():
 @bp.route("/conferir", methods=["POST"])
 @login_required
 def conferir():
-    n = L.check_progress()
-    flash(f"Conferência do envio à obra: {n} vaga(s) atualizada(s).", "success")
+    result = L.check_progress()
+    flash(result.summary.replace("Locações: ", "Conferência do envio à obra: "),
+          "warning" if result.error else "success")
     return _back()

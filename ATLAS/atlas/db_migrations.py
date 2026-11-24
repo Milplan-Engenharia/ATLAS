@@ -92,6 +92,8 @@ _COLUMNS = [
     ("emc_credential", "locacao_template_updated_at", "DATETIME"),
     ("emc_credential", "locacao_template_updated_by", "VARCHAR(80)"),
     ("emc_remessa_itens", "chamado", "VARCHAR(60)"),
+    ("rental_slots", "perfil", "VARCHAR(20)"),
+    ("rental_slots", "justificativa", "VARCHAR(500)"),
     ("emc_remessa_itens", "chamado_nota", "VARCHAR(300)"),
     ("emc_remessa_itens", "comprovante_at", "DATETIME"),
     ("emc_receipt_config", "nf_sender", "VARCHAR(255)"),

@@ -364,6 +364,14 @@ técnicos em `ATLAS/README.md`, "Dispositivos > Solicitar Locação". Decisões 
   "Voltar às pendências". Um comprovante com chamado válido vincula mesmo um removido.
 - **Transferência entre obras nunca abate saldo**: só item novo no cache da EMC gera remessa pela API
   (mesma `nfRemessa` em outro contrato = transferência); o primeiro sync não gera nada.
+- **Sede -> obra pela nota de movimentação** (pedido do usuário, 2026-11-24): "Recebido na sede" = comprovante
+  de entrega lido (todo tipo, não só notebook/tablet: desktops também saem da 0001 na view); "Enviado à obra" =
+  nota na view "Movimentação de dispositivos" (antes "Devolução de locados"; mesma view da devolução) com
+  ORIGEM 0001 e data a partir do comprovante — o Envio à Obra deixou de contar. Notas da 0001 para a EMC
+  (devolução) e para a própria 0001 não contam. "Posterior" = mesmo dia ou depois (C6_DATFAT só tem o dia).
+- **Perfil do notebook e justificativa** (pedido do usuário): Padrão / Intermediário / Alto Desempenho por vaga;
+  justificativa em toda vaga, obrigatória acima do Padrão. **"De Acordo" dispensado na Troca**: obrigatório
+  só se houver vaga de Aquisição.
 - **Monitor do desktop**: herda colaborador e começa como Aquisição; o patrimônio a substituir dele é
   opcional (a troca do desktop nem sempre troca o monitor). Decisão minha, confirmar com o usuário.
 - **Modelo do e-mail editável** (pedido do usuário, 2026-11-20), igual ao das inconformidades: a tela

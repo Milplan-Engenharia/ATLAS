@@ -395,7 +395,8 @@ class VinculoTests(LocacaoTestCase):
         self.assertEqual(_comprovante(["162101"], ticket=f"CHAMADO: {req.numero}"), 1)
         slot = req.slots[0]
         self.assertEqual(slot.patrimonio, "162101")
-        self.assertEqual(slot.status, S.STATUS_REMESSA)
+        self.assertEqual(slot.status, S.STATUS_RECEBIDO_SEDE)  # o comprovante é a chegada à sede
+        self.assertIn("comprovante de entrega", slot.received_sede_by)
         self.assertEqual(req.status, R.STATUS_ATENDIDA)
         self.assertEqual((item.vinculo, item.chamado), (I.VINCULO_AUTO, f"CHAMADO: {req.numero}"))
         rem = EmcRemessa.query.one()
@@ -426,6 +427,7 @@ class VinculoTests(LocacaoTestCase):
         self.assertIsNone(item.slot_id)
         L.confirm_link(item, new, self.sede)  # a sede escolhe outra
         self.assertEqual(new.slots[0].patrimonio, "162101")
+        self.assertEqual(new.slots[0].status, S.STATUS_RECEBIDO_SEDE)  # o comprovante já tinha chegado
         self.assertEqual(item.vinculo, I.VINCULO_MANUAL)
         with self.assertRaises(L.LocacaoError):
             L.confirm_link(item, old, self.obra)
@@ -603,7 +605,6 @@ class VagaTests(LocacaoTestCase):
         _comprovante(["170011", "170012"], ticket=req.numero)
         a, b = req.slots
         self.assertEqual((a.patrimonio, b.patrimonio), ("170011", "170012"))
-        L.confirm_received_sede(a, self.sede)
         with self.assertRaises(L.LocacaoError):  # patrimônio duplicado
             L.reassign(req, {a.id: "170011", b.id: "170011"}, self.obra)
         self.assertEqual(L.reassign(req, {a.id: "170012", b.id: "170011"}, self.obra), 2)
@@ -642,6 +643,132 @@ class VagaTests(LocacaoTestCase):
         days = req.slots[0].stage_days()
         self.assertEqual(days["total"], 3)
         self.assertEqual(days[S.STATUS_ENVIADO_EMC], 3)
+
+
+class EnvioObraTests(LocacaoTestCase):
+    """"Enviado à obra" pela nota de movimentação da sede (0001) para a obra na view do Protheus."""
+
+    def _mov(self, dia, descri, origem="0001", destino="0450", fornecedor="MILPLAN ENGENHARIA S.A", nota="21922/01"):
+        from atlas.devolucoes import Movement
+
+        return Movement(data=dia, nota=nota, descri=descri, fornecedor=fornecedor, origem=origem, destino=destino)
+
+    def test_movimentacao_da_sede_para_a_obra(self):
+        req = self.sent()
+        _remessa("200040", patrimonios=("191175",))
+        _comprovante(["191175"], ticket=req.numero)
+        slot = req.slots[0]
+        self.assertEqual(slot.status, S.STATUS_RECEBIDO_SEDE)
+        hoje = L._received_day(slot)
+        descri = "NOTEBOOK DELL PRO 14 - PAT: 191175 - NFE: 89036"
+        ignoradas = [
+            self._mov(hoje - timedelta(days=2), descri),  # antes do comprovante
+            self._mov(hoje, descri, origem="0450", destino="0001"),  # obra -> sede (devolução)
+            self._mov(hoje, descri, destino="0001", fornecedor="EMC TECNOLOGIA LTDA"),  # devolução à EMC
+            self._mov(hoje, "NOTEBOOK DELL PRO 14 - PAT: 1911750 - NFE: 191175"),  # outro patrimônio / número da NF
+        ]
+        result = L.check_progress(ignoradas)
+        self.assertEqual((result.checked, result.advanced), (1, 0))
+        self.assertEqual(slot.status, S.STATUS_RECEBIDO_SEDE)
+        result = L.check_progress(ignoradas + [self._mov(hoje, descri)])  # mesmo dia do comprovante vale
+        self.assertEqual(result.advanced, 1)
+        self.assertEqual(slot.status, S.STATUS_ENVIADO_OBRA)
+        self.assertEqual(slot.sent_obra_source, f"Nota 21922/01 de {hoje:%d/%m/%Y} (0001 → 0450)")
+
+    def test_destino_diferente_da_obra_avisa_no_historico(self):
+        req = self.sent()
+        _remessa("200041", patrimonios=("191176",))
+        _comprovante(["191176"], ticket=req.numero)
+        dia = L._received_day(req.slots[0]) + timedelta(days=1)
+        L.check_progress([self._mov(dia, "NOTEBOOK - PAT: 191176", destino="0452")])
+        self.assertEqual(req.slots[0].status, S.STATUS_ENVIADO_OBRA)
+        note = [e for e in req.events if e.status == S.STATUS_ENVIADO_OBRA][-1].note
+        self.assertIn("destino 0452", note)
+
+    def test_sem_comprovante_nao_confere_e_confirmacao_manual(self):
+        req = self.sent()
+        _remessa("200042", patrimonios=("191177",))
+        item = EmcRemessaItem.query.one()
+        L.confirm_link(item, req, self.sede)  # vinculado à mão, sem comprovante
+        slot = req.slots[0]
+        self.assertEqual(slot.status, S.STATUS_REMESSA)
+        self.assertEqual(L.check_progress([]).checked, 0)  # só vagas recebidas na sede
+        L.confirm_received_sede(slot, self.sede)  # vale para qualquer tipo
+        self.assertEqual(slot.status, S.STATUS_RECEBIDO_SEDE)
+        _comprovante(["191177"], ticket=req.numero)  # comprovante depois: não muda nada
+        self.assertEqual(slot.status, S.STATUS_RECEBIDO_SEDE)
+
+    def test_comprovante_depois_do_vinculo_manual_marca_a_sede(self):
+        req = self.sent(lines=(("desktop", 1),))
+        _remessa("200043", patrimonios=("191178",), descricao="COMPUTADOR DELL OPTIPLEX")
+        item = EmcRemessaItem.query.one()
+        L.confirm_link(item, req, self.sede)
+        _comprovante(["191178"], os_numero="300050")  # sem TICKET: o vínculo manual fica, a vaga chega à sede
+        slot = next(sl for sl in req.slots if sl.patrimonio == "191178")
+        self.assertEqual(slot.status, S.STATUS_RECEBIDO_SEDE)
+        self.assertIn("O.S. 300050", slot.received_sede_by)
+
+    def test_nome_do_campo_no_protheus(self):
+        from atlas.protheus import FEATURES
+
+        self.assertEqual(FEATURES["devolucao"].label, "Movimentação de dispositivos")
+
+
+class PerfilDeAcordoTests(LocacaoTestCase):
+    def _data(self, lines, slots, observacao=""):
+        return L.read_form(_form(lines, slots, observacao))
+
+    def test_perfil_do_notebook_e_justificativa(self):
+        lines = [("notebook", 2), ("tablet", 1)]
+        slots = _full(lines)
+        slots["notebook-1"]["perfil"] = "alto_desempenho"
+        slots["notebook-2"]["perfil"] = "padrao"
+        data = self._data(lines, slots)
+        errors = L.validate("M.450", data, self.sede, ["M.450"])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Alto Desempenho, a justificativa é obrigatória", errors[0])
+        slots["notebook-1"]["justificativa"] = "Modelagem 3D e renderização."
+        slots["tablet-1"]["justificativa"] = "Uso em campo."
+        slots["tablet-1"]["perfil"] = "alto_desempenho"  # perfil só vale para notebook: ignorado
+        req = self.create(self.sede, lines, slots=slots)
+        n1, n2, tab = req.slots
+        self.assertEqual((n1.perfil, n1.justificativa), ("alto_desempenho", "Modelagem 3D e renderização."))
+        self.assertEqual((n2.perfil, n2.justificativa), ("padrao", None))
+        self.assertEqual((tab.perfil, tab.justificativa), (None, "Uso em campo."))
+        html = L.email_html(req)
+        self.assertIn("Alto Desempenho", html)
+        self.assertIn("Modelagem 3D", html)
+        slots["notebook-1"]["perfil"] = "intermediario"
+        slots["notebook-1"]["justificativa"] = ""
+        errors = L.validate("M.450", self._data(lines, slots), self.sede, ["M.450"])
+        self.assertIn("Intermediário, a justificativa é obrigatória", errors[0])
+        slots["notebook-1"]["perfil"] = "turbo"
+        self.assertIn("escolha o perfil", L.validate("M.450", self._data(lines, slots), self.sede, ["M.450"])[0])
+
+    def test_de_acordo_dispensado_so_na_troca(self):
+        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001"}}
+        data = self._data([("notebook", 1)], slots)  # 150001 já é item de contrato da M.450 (setUp)
+        req = L.create_request("M.450", data, None, self.sede, ["M.450"])  # Troca: sem De Acordo
+        db.session.commit()
+        self.assertIsNone(req.de_acordo_file)
+        self.assertNotIn("segue anexo", L.email_html(req))
+        self.assertTrue(L.send_to_emc(req, "teste").ok)
+        mixed = _full([("notebook", 2)])
+        mixed["notebook-1"].update({"motivo": "troca", "patrimonio": "150001"})
+        with self.assertRaises(L.LocacaoError) as ctx:  # há vaga de Aquisição: obrigatório
+            L.create_request("M.450", self._data([("notebook", 2)], mixed), None, self.sede, ["M.450"])
+        self.assertIn("Aquisição", str(ctx.exception))
+        db.session.rollback()
+        req2 = self.create(self.sede, [("notebook", 1)])
+        self.assertIn("segue anexo", L.email_html(req2))
+
+    def test_tela_do_formulario(self):
+        client = app.test_client()
+        self.login(client, self.sede)
+        page = client.get("/locacao/nova?filial=M.450").get_data(as_text=True)
+        self.assertIn("Alto Desempenho", page)
+        self.assertIn("Justificativa", page)
+        self.assertIn("só Troca dispensa", page)
 
 
 class TelaTests(LocacaoTestCase):

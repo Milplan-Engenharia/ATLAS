@@ -90,7 +90,9 @@
                 <tr class="{{ 'table-primary' if slot and s.id == slot.id }}">
                     <td class="text-nowrap"><a href="#" data-locacao="{{ url_for('locacao.detalhe', request_id=req.id, vaga=s.id) }}">{{ slot_name(s) }}</a>
                         {% if s.parent_slot_id %}<div class="small text-secondary">monitor do desktop</div>{% endif %}</td>
-                    <td>{{ s.colaborador or '—' }}</td>
+                    <td>{{ s.colaborador or '—' }}
+                        {% if s.perfil %}<div class="small"><span class="badge text-bg-light border">{{ s.perfil_label }}</span></div>{% endif %}
+                        {% if s.justificativa %}<div class="small text-secondary">Justificativa: {{ s.justificativa }}</div>{% endif %}</td>
                     <td>{{ s.motivo_label }}{% if s.patrimonio_substituir %}<div class="small text-secondary">substitui {{ s.patrimonio_substituir }}</div>{% endif %}</td>
                     <td>
                         {% if editable and s.tipo in patrimonios_by_tipo and s.status != 'concluido' and not s.is_cancelled %}
@@ -112,11 +114,11 @@
                     {% if editable %}<td class="text-center">{% if s.patrimonio and s.status != 'concluido' %}<input class="form-check-input" type="checkbox" name="concluir" value="{{ s.id }}" aria-label="Recebido">{% endif %}</td>{% endif %}
                     {% if is_sede %}
                     <td class="text-nowrap">
-                        {% if s.patrimonio and s.status == 'remessa_emitida' and s.needs_sede_stage %}
-                        <button type="submit" form="sede-{{ s.id }}" class="btn btn-outline-primary btn-sm py-0" title="Confirmar que chegou à TI da sede">Recebido na sede</button>
+                        {% if s.patrimonio and s.status == 'remessa_emitida' %}
+                        <button type="submit" form="sede-{{ s.id }}" class="btn btn-outline-primary btn-sm py-0" title="Confirmar que chegou à sede (quando o comprovante de entrega não for lido)">Recebido na sede</button>
                         {% endif %}
                         {% if s.patrimonio and s.status in ('remessa_emitida', 'recebido_sede') %}
-                        <button type="submit" form="envio-{{ s.id }}" class="btn btn-outline-primary btn-sm py-0" title="Confirmar o envio à obra (quando não houver mapa/comprovante)">Enviado à obra</button>
+                        <button type="submit" form="envio-{{ s.id }}" class="btn btn-outline-primary btn-sm py-0" title="Confirmar o envio à obra (quando não houver nota de movimentação da sede para a obra no Protheus)">Enviado à obra</button>
                         {% endif %}
                         {% if item and s.status != 'concluido' %}
                         <button type="submit" form="desv-{{ s.id }}" class="btn btn-outline-danger btn-sm py-0" title="Tirar o patrimônio desta vaga (volta ao saldo)"><i class="bi bi-x-lg"></i></button>

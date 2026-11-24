@@ -29,14 +29,17 @@
 {% macro vagas(req, tipo_labels) -%}
 <table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin-bottom:12px;">
     <tr><th style="{{ th }}">#</th><th style="{{ th }}">Tipo</th><th style="{{ th }}">Colaborador</th>
-        <th style="{{ th }}">Motivo</th><th style="{{ th }}">Patrimônio a substituir</th></tr>
+        <th style="{{ th }}">Perfil</th><th style="{{ th }}">Motivo</th><th style="{{ th }}">Patrimônio a substituir</th>
+        <th style="{{ th }}">Justificativa</th></tr>
     {% for s in req.slots %}
     <tr>
         <td style="{{ td }}">{{ loop.index }}</td>
         <td style="{{ td }}">{{ tipo_labels.get(s.tipo, s.tipo) }}{% if s.parent_slot_id %} (do desktop){% endif %}</td>
         <td style="{{ td }}">{{ s.colaborador or '—' }}</td>
+        <td style="{{ td }}">{{ s.perfil_label or '—' }}</td>
         <td style="{{ td }}">{{ s.motivo_label }}</td>
         <td style="{{ td }}">{{ s.patrimonio_substituir or '—' }}</td>
+        <td style="{{ td }}">{{ s.justificativa or '—' }}</td>
     </tr>
     {% endfor %}
 </table>

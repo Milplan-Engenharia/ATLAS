@@ -20,7 +20,7 @@ from urllib.parse import quote
 from atlas.comprovante_pdf import normalize_text
 from atlas.comprovantes_emc import _parse_graph_datetime, client_for, get_config
 from atlas.extensions import db
-from atlas.locacoes import NfeError, check_progress, is_remessa_locacao, parse_nfe_xml, register_nfe
+from atlas.locacoes import NfeError, is_remessa_locacao, parse_nfe_xml, register_nfe
 from atlas.models import EmcNfMessage
 from atlas.sharepoint_client import SharePointError
 
@@ -150,11 +150,6 @@ def process_nfs() -> NfsResult:
             result.new += 1
         db.session.commit()
 
-    try:
-        check_progress()
-    except Exception:
-        db.session.rollback()
-        log.exception("Solicitar Locação: erro na conferência do envio à obra")
     config = get_config()
     config.nf_last_checked_at, config.nf_last_error = datetime.utcnow(), None
     db.session.commit()

@@ -9,8 +9,11 @@ Parte 1 — abertura, aprovação e envio à EMC
 - 1 desktop sempre gera 1 monitor: N desktops criam uma linha automática de N monitores, cada um
   ligado ao seu desktop (`parent_slot_id`) e com o mesmo colaborador/motivo. O monitor gerado
   pode ter um patrimônio a substituir próprio (opcional; preenchido, a vaga dele vira Troca).
-- "De Acordo" do gerente obrigatório (.msg, .eml, imagem ou PDF), guardado em
-  instance/locacao_de_acordo/ com nome único e anexado no e-mail à EMC.
+- Notebook tem perfil (Padrão, Intermediário, Alto Desempenho); acima do Padrão a justificativa
+  da vaga é obrigatória. Toda vaga tem justificativa (opcional fora desse caso).
+- "De Acordo" do gerente (.msg, .eml, imagem ou PDF) obrigatório quando há vaga de Aquisição
+  (só Troca dispensa), guardado em instance/locacao_de_acordo/ com nome único e anexado no
+  e-mail à EMC.
 - Usuário de obra só pede para as obras dele e precisa da aprovação de um usuário sede (rejeição
   com justificativa; a obra corrige e reenvia com o mesmo número). Solicitação da sede vai direto.
 - Envio: e-mail para os endereços de Configurações > Conexões > EMC com cópia para o solicitante,
@@ -28,6 +31,10 @@ Parte 2 — recebimento (ver README, "Solicitar Locação")
   (`remove_items`, em lote, motivo opcional) e trazê-los de volta (`restore_item`).
 - Transferência entre obras (mesma nfRemessa, outro contrato) nunca abate saldo: só item novo no
   cache gera remessa pela API, e a NF de remessa só existe no envio da EMC.
+- "Recebido na sede": comprovante de entrega lido para o patrimônio (ou confirmação da sede).
+  "Enviado à obra": nota de movimentação na view do Protheus "Movimentação de dispositivos" com o
+  patrimônio no C6_DESCRI, ORIGEM 0001 (sede), destino uma obra (não 0001, não a EMC) e C6_DATFAT
+  no dia do recebimento na sede ou depois (`check_progress`, na tarefa da EMC), ou confirmação.
 - Status da vaga só avança (exceção: desvincular um patrimônio, que é correção da sede e fica
   no histórico). Troca concluída mostra "Devolução pendente" até existir uma devolução do
   patrimônio substituído (as duas solicitações ficam ligadas).
@@ -57,7 +64,6 @@ from atlas.extensions import db
 from atlas.mapas_movimentacao import normalize_patrimonio
 from atlas.models import (
     Device,
-    DispatchItem,
     EmcContractBranch,
     EmcContractItem,
     EmcCredential,
@@ -125,6 +131,8 @@ class SlotInput:
     motivo: str = S.MOTIVO_AQUISICAO
     patrimonio_substituir: str = ""
     parent_key: str | None = None  # monitor gerado: chave do desktop
+    perfil: str | None = None  # só notebook (RentalSlot.PERFIL_*)
+    justificativa: str = ""
 
     @property
     def generated(self) -> bool:
@@ -177,7 +185,8 @@ def all_lines(lines: list[tuple[str, int]]) -> list[tuple[str, int, str]]:
 
 def read_form(form) -> RequestInput:
     """Formulário da tela (templates/locacao_form.html): linhas `linha_tipo`/`linha_qtd` e, por
-    vaga, `<chave>__matricula`, `__nome`, `__motivo`, `__patrimonio`."""
+    vaga, `<chave>__matricula`, `__nome`, `__motivo`, `__patrimonio`, `__justificativa` e, no
+    notebook, `__perfil`."""
     lines = normalize_lines(list(zip(form.getlist("linha_tipo"), form.getlist("linha_qtd"))))
     slots = expand_slots([(t, q) for t, q in lines if t in TIPOS])
     by_key = {s.key: s for s in slots}
@@ -191,6 +200,9 @@ def read_form(form) -> RequestInput:
         motivo = form.get(f"{s.key}__motivo") or S.MOTIVO_AQUISICAO
         s.motivo = motivo if motivo in S.MOTIVO_LABELS else S.MOTIVO_AQUISICAO
         s.patrimonio_substituir = (form.get(f"{s.key}__patrimonio") or "").strip() if s.motivo == S.MOTIVO_TROCA else ""
+        s.justificativa = " ".join((form.get(f"{s.key}__justificativa") or "").split())[:500]
+        if s.tipo == device_type.RENTAL_NOTEBOOK:
+            s.perfil = (form.get(f"{s.key}__perfil") or S.PERFIL_PADRAO).strip()
     for s in slots:  # monitor gerado herda colaborador do desktop
         if s.generated:
             parent = by_key[s.parent_key]
@@ -248,10 +260,31 @@ def validate(filial: str, data: RequestInput, user, allowed_filiais) -> list[str
                 errors.append(f"{label}: o patrimônio {s.patrimonio_substituir} já está em outra vaga ({seen[key]}).")
             else:
                 seen[key] = label
+    for s in data.slots:
+        if s.perfil is None:
+            continue
+        label = f"{TIPO_LABELS.get(s.tipo, s.tipo)} {s.key.split('-')[1]}"
+        if s.perfil not in S.PERFIL_LABELS:
+            errors.append(f"{label}: escolha o perfil do notebook (Padrão, Intermediário ou Alto Desempenho).")
+        elif s.perfil in S.PERFIS_COM_JUSTIFICATIVA and not s.justificativa:
+            errors.append(f"{label}: no perfil {S.PERFIL_LABELS[s.perfil]}, a justificativa é obrigatória.")
     if any(not (s.matricula and s.nome) for s in data.slots if not s.generated) and not data.observacao:
         errors.append("Há vaga sem matrícula ou sem nome do colaborador: explique na Observação (por exemplo, "
                       "colaborador ainda não contratado ou equipamento de uso comum).")
     return errors
+
+
+def de_acordo_required(data: RequestInput) -> bool:
+    """O "De Acordo" é obrigatório quando há vaga de Aquisição; só Troca dispensa."""
+    return any(s.motivo == S.MOTIVO_AQUISICAO for s in data.slots if not s.generated)
+
+
+def _has_file(file_storage) -> bool:
+    return bool(file_storage is not None and (getattr(file_storage, "filename", "") or "").strip())
+
+
+DE_ACORDO_FALTA = ("Anexe o \"De Acordo\" do gerente ou responsável (e-mail .msg/.eml, imagem ou PDF): é obrigatório "
+                   "quando há vaga de Aquisição (só a Troca dispensa).")
 
 
 def de_acordo_dir() -> str:
@@ -264,7 +297,7 @@ def save_de_acordo(file_storage) -> tuple[str, str, str]:
     """Grava o "De Acordo" em de_acordo_dir()/<ano>/<id>.<ext>. (caminho relativo, nome, tipo)."""
     original = (getattr(file_storage, "filename", "") or "").strip()
     if not original:
-        raise LocacaoError("Anexe o \"De Acordo\" do gerente ou responsável (e-mail .msg/.eml, imagem ou PDF).")
+        raise LocacaoError(DE_ACORDO_FALTA)
     ext = os.path.splitext(original)[1].lower()
     if ext not in DE_ACORDO_TYPES:
         raise LocacaoError("O \"De Acordo\" deve ser um e-mail (.msg ou .eml), uma imagem (JPG, PNG, WEBP, GIF) ou um PDF.")
@@ -325,6 +358,7 @@ def _fill_slots(req: RentalRequest, data: RequestInput) -> None:
     for pos, s in enumerate(data.slots):
         slot = RentalSlot(position=pos, tipo=s.tipo, matricula=s.matricula or None, nome=s.nome or None,
                           motivo=s.motivo, patrimonio_substituir=s.patrimonio_substituir or None,
+                          perfil=s.perfil, justificativa=s.justificativa or None,
                           status=S.STATUS_SOLICITADO, status_changed_at=req.requested_at)
         req.slots.append(slot)
         keys[s.key] = slot
@@ -342,9 +376,13 @@ def create_request(filial: str, data: RequestInput, de_acordo, user, allowed_fil
     """Grava a solicitação. Obra: aguardando aprovação. Sede: aprovada na hora (quem chama manda
     à EMC com `send_to_emc`). LocacaoError com todos os problemas, sem gravar nada."""
     errors = validate(filial, data, user, allowed_filiais)
+    if not _has_file(de_acordo) and de_acordo_required(data):
+        errors.append(DE_ACORDO_FALTA)
     if errors:
         raise LocacaoError(errors)
-    file_rel, file_name, file_type = save_de_acordo(de_acordo)
+    file_rel = file_name = file_type = None
+    if _has_file(de_acordo):
+        file_rel, file_name, file_type = save_de_acordo(de_acordo)
     now = datetime.utcnow()
     req = RentalRequest(
         filial=filial,
@@ -424,9 +462,11 @@ def resubmit(req: RentalRequest, data: RequestInput, de_acordo, user, allowed_fi
     if not can_edit(req, user):
         raise LocacaoError("Só o solicitante corrige, e só solicitações rejeitadas.")
     errors = validate(req.filial, data, user, allowed_filiais)
+    if not _has_file(de_acordo) and not req.de_acordo_file and de_acordo_required(data):
+        errors.append(DE_ACORDO_FALTA)
     if errors:
         raise LocacaoError(errors)
-    if de_acordo is not None and getattr(de_acordo, "filename", ""):
+    if _has_file(de_acordo):
         req.de_acordo_file, req.de_acordo_name, req.de_acordo_type = save_de_acordo(de_acordo)
     now = datetime.utcnow()
     for slot in list(req.slots):
@@ -458,6 +498,9 @@ def form_values(req: RentalRequest) -> dict:
         values[f"{key}__nome"] = slot.nome or ""
         values[f"{key}__motivo"] = slot.motivo
         values[f"{key}__patrimonio"] = slot.patrimonio_substituir or ""
+        values[f"{key}__justificativa"] = slot.justificativa or ""
+        if slot.perfil:
+            values[f"{key}__perfil"] = slot.perfil
         for child in req.slots:
             if child.parent_slot_id == slot.id:
                 values[f"{key}-monitor__patrimonio"] = child.patrimonio_substituir or ""
@@ -485,7 +528,7 @@ DEFAULT_BODY = """<p>Prezados,</p>
 <p style="margin-bottom:4px;"><strong>Vagas (colaborador de cada equipamento)</strong></p>
 {{ vagas }}
 {{ observacao }}
-<p>O "De Acordo" do responsável segue anexo.</p>
+{{ de_acordo }}
 <p>Atenciosamente,<br>TI — MILPLAN ENGENHARIA S.A.</p>"""
 
 # Pedido à EMC para devolver o código no comprovante: é o que liga a entrega à solicitação. Se o
@@ -510,6 +553,7 @@ PLACEHOLDERS = {
     "itens": "Tabela com tipo e quantidade",
     "vagas": "Tabela com as vagas: tipo, colaborador, motivo e patrimônio a substituir",
     "observacao": "Parágrafo \"Observação: ...\" (vazio quando não há observação)",
+    "de_acordo": "Parágrafo \"O De Acordo do responsável segue anexo.\" (vazio quando não há anexo: só Troca)",
 }
 
 
@@ -534,6 +578,8 @@ def email_values(req) -> dict:
         "itens": Markup(get_template_attribute(blocks, "itens")(req, TIPO_LABELS)),
         "vagas": Markup(get_template_attribute(blocks, "vagas")(req, TIPO_LABELS)),
         "observacao": Markup(f"<p><strong>Observação:</strong> {escape(obs)}</p>") if obs else Markup(""),
+        "de_acordo": (Markup('<p>O "De Acordo" do responsável segue anexo.</p>') if getattr(req, "de_acordo_file", None)
+                      else Markup("")),
     }
 
 
@@ -567,17 +613,19 @@ def example_request():
     """Solicitação fictícia para a pré-visualização do modelo (não vai para o banco)."""
     from types import SimpleNamespace as NS
 
-    def slot(tipo, nome, motivo, pat=None, parent=None):
+    def slot(tipo, nome, motivo, pat=None, parent=None, perfil=None, justificativa=None):
         return NS(tipo=tipo, colaborador=nome, motivo_label=RentalSlot.MOTIVO_LABELS[motivo],
-                  patrimonio_substituir=pat, parent_slot_id=parent)
+                  patrimonio_substituir=pat, parent_slot_id=parent, perfil=perfil, justificativa=justificativa,
+                  perfil_label=RentalSlot.PERFIL_LABELS.get(perfil, ""))
 
     return NS(
         numero="LOC-000123", filial="Filial de exemplo", numero_contrato="00000",
         requested_by="fulano.teste", requested_by_name="Fulano de Teste", requested_by_email="fulano@exemplo.com.br",
-        requested_at=datetime.utcnow(), observacao="Exemplo de observação.",
+        requested_at=datetime.utcnow(), observacao="Exemplo de observação.", de_acordo_file="exemplo.pdf",
         lines=[NS(tipo="notebook", quantidade=1, origem=None), NS(tipo="desktop", quantidade=1, origem=None),
                NS(tipo="monitor", quantidade=1, origem="desktop")],
-        slots=[slot("notebook", "000001 - Colaborador Exemplo", "troca", "100000"),
+        slots=[slot("notebook", "000001 - Colaborador Exemplo", "troca", "100000", perfil="alto_desempenho",
+                    justificativa="Uso de softwares de modelagem 3D."),
                slot("desktop", "000002 - Outro Exemplo", "aquisicao"),
                slot("monitor", "000002 - Outro Exemplo", "aquisicao", parent=1)],
     )
@@ -1080,7 +1128,21 @@ def _apply_ref(item: EmcRemessaItem, ref: EmcComprovanteRef, by: str) -> None:
             _to_pending(item, f"O comprovante cita {req.numero}, mas a solicitação {problem}.", req if ok else None)
         return
     item.chamado_nota = None
-    assign(item, req, EmcRemessaItem.VINCULO_AUTO, by)
+    slot = assign(item, req, EmcRemessaItem.VINCULO_AUTO, by)
+    receive_by_comprovante(slot, ref)
+
+
+def receive_by_comprovante(slot: RentalSlot | None, ref: EmcComprovanteRef | None) -> bool:
+    """Comprovante de entrega lido para o patrimônio da vaga -> "Recebido na sede", com a data do
+    comprovante (referência para a nota de movimentação para a obra). Não faz commit."""
+    if slot is None or ref is None or not slot.patrimonio or slot.status != S.STATUS_REMESSA:
+        return False
+    when = ref.data_entrega or to_brasilia(ref.created_at or datetime.utcnow()).date()
+    slot.received_sede_at = datetime.combine(when, datetime.min.time()) + timedelta(hours=15)  # ~12h Brasília
+    slot.received_sede_by = f"comprovante de entrega{' O.S. ' + ref.os_numero if ref.os_numero else ''}"[:80]
+    return _advance(slot, S.STATUS_RECEBIDO_SEDE, SYSTEM_USER,
+                    note=f"Patrimônio {slot.patrimonio} recebido na sede: comprovante de entrega da EMC de "
+                         f"{when:%d/%m/%Y}" + (f" (O.S. {ref.os_numero})." if ref.os_numero else "."))
 
 
 def link_item(item: EmcRemessaItem, by: str = SYSTEM_USER) -> None:
@@ -1141,6 +1203,8 @@ def confirm_link(item: EmcRemessaItem, req: RentalRequest, user) -> RentalSlot:
     if item.tipo is None:
         raise LocacaoError("Tipo do equipamento não identificado: informe o tipo antes de vincular.")
     slot = assign(item, req, EmcRemessaItem.VINCULO_MANUAL, user.username)
+    if item.comprovante_at:  # o comprovante já tinha chegado: a vaga já está na sede
+        receive_by_comprovante(slot, _ref_for(item))
     db.session.commit()
     return slot
 
@@ -1300,8 +1364,8 @@ def reassign(req: RentalRequest, mapping: dict[int, str], user) -> int:
 def confirm_received_sede(slot: RentalSlot, user) -> None:
     if user.is_obra:
         raise LocacaoError("Só a sede confirma o recebimento na sede.")
-    if not slot.patrimonio or not slot.needs_sede_stage or slot.status != S.STATUS_REMESSA:
-        raise LocacaoError("Só notebooks/tablets com remessa emitida são confirmados na sede.")
+    if not slot.patrimonio or slot.status != S.STATUS_REMESSA:
+        raise LocacaoError("Só vagas com remessa emitida (e sem comprovante de entrega) são confirmadas na sede.")
     now = datetime.utcnow()
     slot.received_sede_at, slot.received_sede_by = now, user.username
     _advance(slot, S.STATUS_RECEBIDO_SEDE, user.username, note=f"Patrimônio {slot.patrimonio} recebido na TI da sede.", at=now)
@@ -1344,35 +1408,66 @@ def confirm_receipt(req: RentalRequest, slot_ids: list[int], user) -> int:
 # --- conferência automática -----------------------------------------------------------------------
 
 
-def check_progress() -> int:
-    """Vagas com patrimônio em "Remessa emitida"/"Recebido na sede": se o patrimônio aparece no
-    Envio à Obra (mapas ou comprovante) a partir da emissão da remessa -> "Enviado à obra".
-    Devolve quantas avançaram. Faz commit."""
+@dataclass
+class ProgressResult:
+    checked: int = 0  # vagas recebidas na sede conferidas
+    advanced: int = 0  # vagas que passaram para "Enviado à obra"
+    error: str | None = None
+
+    @property
+    def summary(self) -> str:
+        if self.error:
+            return f"Locações: envio à obra não conferido ({self.error})."
+        return f"Locações: {self.checked} vaga(s) conferida(s), {self.advanced} enviada(s) à obra."
+
+
+def _received_day(slot: RentalSlot) -> date | None:
+    return to_brasilia(slot.received_sede_at).date() if slot.received_sede_at else None
+
+
+def check_progress(movements=None) -> ProgressResult:
+    """Vagas "Recebido na sede": nota de movimentação na view do Protheus (Configurações >
+    Conexões > Protheus, "Movimentação de dispositivos") com o patrimônio no C6_DESCRI, ORIGEM
+    0001 (sede), DESTINO uma obra (não 0001; nota para a EMC é devolução) e C6_DATFAT no dia do
+    comprovante de entrega ou depois -> "Enviado à obra". C6_DATFAT só tem o dia, então "depois do
+    comprovante" é "no mesmo dia ou depois", como na Solicitar Devolução. `movements` (testes): as
+    linhas já lidas. Faz commit."""
+    from atlas.devolucoes import EMC_FORNECEDOR, SEDE_CODIGO, DevolucaoError, descri_has_patrimonio, read_movements
+    from atlas.obras import filial_code
+
+    result = ProgressResult()
     slots = (RentalSlot.query.join(RentalRequest, RentalRequest.id == RentalSlot.request_id)
              .filter(RentalRequest.deleted_at.is_(None), RentalSlot.patrimonio.isnot(None),
-                     RentalSlot.status.in_((S.STATUS_REMESSA, S.STATUS_RECEBIDO_SEDE))).all())
+                     RentalSlot.status == S.STATUS_RECEBIDO_SEDE).all())
+    slots = [sl for sl in slots if _received_day(sl)]
     if not slots:
-        return 0
-    keys = {normalize_patrimonio(s.patrimonio) for s in slots}
-    dispatch: dict[str, list[DispatchItem]] = {}
-    for d in DispatchItem.query.all():
-        k = normalize_patrimonio(d.patrimonio)
-        if k in keys:
-            dispatch.setdefault(k, []).append(d)
-    advanced = 0
+        return result
+    if movements is None:
+        try:
+            movements = read_movements(min(_received_day(sl) for sl in slots))
+        except DevolucaoError as exc:
+            result.error = str(exc)
+            return result
+    outgoing = [m for m in movements if m.origem == SEDE_CODIGO and m.destino != SEDE_CODIGO
+                and m.fornecedor != EMC_FORNECEDOR]
     for slot in slots:
-        item = db.session.get(EmcRemessaItem, slot.remessa_item_id) if slot.remessa_item_id else None
-        since = to_brasilia(item.remessa.emitida_em).date() if item and item.remessa.emitida_em else None
-        found = sorted((d for d in dispatch.get(normalize_patrimonio(slot.patrimonio), [])
-                        if since is None or d.data_modificacao.date() >= since), key=lambda d: d.data_modificacao)
-        if found:
-            d = found[0]
-            slot.sent_obra_at, slot.sent_obra_source = datetime.utcnow(), f"{d.origem_label}: {d.arquivo}"[:200]
-            if _advance(slot, S.STATUS_ENVIADO_OBRA, SYSTEM_USER,
-                        note=f"Patrimônio {slot.patrimonio} no Envio à Obra em {d.data_modificacao:%d/%m/%Y} ({d.origem_label})."):
-                advanced += 1
+        result.checked += 1
+        since = _received_day(slot)
+        found = next((m for m in sorted(outgoing, key=lambda m: m.data)
+                      if m.data >= since and descri_has_patrimonio(m.descri, slot.patrimonio)), None)
+        if found is None:
+            continue
+        expected = filial_code(slot.request.filial)
+        other = f" — atenção: destino {found.destino}, a solicitação é de {slot.request.filial}" if (
+            expected and found.destino != expected) else ""
+        slot.sent_obra_at = datetime.combine(found.data, datetime.min.time()) + timedelta(hours=15)
+        slot.sent_obra_source = f"Nota {found.nota or 's/n'} de {found.data:%d/%m/%Y} ({found.origem} → {found.destino})"[:200]
+        if _advance(slot, S.STATUS_ENVIADO_OBRA, SYSTEM_USER,
+                    note=f"Patrimônio {slot.patrimonio}: nota de movimentação {found.nota or 's/n'} de "
+                         f"{found.data:%d/%m/%Y} da sede para a obra ({found.origem} → {found.destino}){other}."):
+            result.advanced += 1
     db.session.commit()
-    return advanced
+    return result
 
 
 def apply_receipt(os_numero: str | None, patrimonios: list[str], data_entrega: date | None,
@@ -1409,7 +1504,12 @@ def apply_receipt(os_numero: str | None, patrimonios: list[str], data_entrega: d
             db.session.add(ref)
             db.session.flush()
         item = latest.get(key)
-        if item is None or item.slot_id or item.vinculo == EmcRemessaItem.VINCULO_MANUAL:
+        if item is not None and item.slot_id:  # já vinculado (à mão ou antes): só marca a chegada à sede
+            item.comprovante_at = item.comprovante_at or ref.created_at or datetime.utcnow()
+            item.chamado = item.chamado or ref.ticket
+            receive_by_comprovante(db.session.get(RentalSlot, item.slot_id), ref)
+            continue
+        if item is None or item.vinculo == EmcRemessaItem.VINCULO_MANUAL:
             continue
         _apply_ref(item, ref, by)
         linked += 1 if item.slot_id else 0
