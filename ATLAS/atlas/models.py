@@ -636,6 +636,18 @@ class EmcContractBranch(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     numero_contrato = db.Column(db.String(50), unique=True, nullable=False)
     filial = db.Column(db.String(120), nullable=False)
+    # Orçamento de locação de equipamentos da obra (Acompanhamentos > EMC): valor total estimado,
+    # meses previstos e o período previsto. Limite mensal = valor total / meses.
+    orcamento_total = db.Column(db.Float, nullable=True)
+    meses_previstos = db.Column(db.Integer, nullable=True)
+    inicio_previsto = db.Column(db.Date, nullable=True)
+    fim_previsto = db.Column(db.Date, nullable=True)
+
+    @property
+    def limite_mensal(self) -> float | None:
+        if self.orcamento_total and self.meses_previstos:
+            return self.orcamento_total / self.meses_previstos
+        return None
 
 
 class EmcContractItem(db.Model):

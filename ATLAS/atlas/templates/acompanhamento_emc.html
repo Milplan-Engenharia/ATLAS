@@ -1,0 +1,511 @@
+{% extends "base.html" %}
+{% from "_ui.html" import info_box %}
+{% block title %}Acompanhamento EMC{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Equipamentos locados da EMC por obra: custos, aquisições, devoluções e o limite mensal do orçamento de cada obra.
+    {% if current_user.is_obra %}Só as suas obras.{% endif %}</p>
+{% endblock %}
+{% block page_actions %}
+<span class="small text-secondary" title="Última leitura da API de Itens de Contrato da EMC">
+    <i class="bi bi-arrow-repeat me-1"></i>Última atualização: {{ panel.updated or 'ainda não atualizado' }}
+</span>
+{% endblock %}
+
+{% macro kpi(key, icon, color, label) -%}
+    {{ info_box(icon, color, label, ('<span data-kpi="' ~ key ~ '">—</span>')|safe, ('<span data-kpi-note="' ~ key ~ '"></span>')|safe) }}
+{%- endmacro %}
+
+{% block content %}
+{# ---------------- Filtros compactos (teste: se agradar, vira o padrão dos módulos) ---------------- #}
+<div class="card mb-3 emc-filterbar">
+    <div class="card-body py-2 px-3">
+        <div class="d-flex flex-wrap align-items-end gap-2 gap-lg-3">
+            <i class="bi bi-funnel-fill text-primary fs-5 me-1 align-self-center" aria-hidden="true"></i>
+            <div class="fb-field">
+                <label for="fb-pat">Patrimônio</label>
+                <div class="fb-search"><input type="search" id="fb-pat" class="form-control form-control-sm" placeholder="Pesquisar" data-fb="p" autocomplete="off"><i class="bi bi-search"></i></div>
+            </div>
+            <div class="fb-field">
+                <label for="fb-serie">N. Série</label>
+                <div class="fb-search"><input type="search" id="fb-serie" class="form-control form-control-sm" placeholder="Pesquisar" data-fb="s" autocomplete="off"><i class="bi bi-search"></i></div>
+            </div>
+            <div class="fb-field">
+                <label for="fb-nf">NF</label>
+                <div class="fb-search"><input type="search" id="fb-nf" class="form-control form-control-sm" placeholder="Pesquisar" data-fb="nf" autocomplete="off"><i class="bi bi-search"></i></div>
+            </div>
+            <div class="fb-field">
+                <label id="fb-obra-label">Obra</label>
+                <div class="dropdown" data-fb-multi="o">
+                    <button type="button" class="form-select form-select-sm text-start" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                            aria-expanded="false" aria-labelledby="fb-obra-label"><span data-fb-summary>Todas</span></button>
+                    <div class="dropdown-menu p-2 small" data-fb-options></div>
+                </div>
+            </div>
+            <div class="fb-field">
+                <label for="fb-data">Data Aquisição</label>
+                <select id="fb-data" class="form-select form-select-sm" data-fb="d"></select>
+            </div>
+            <div class="fb-field">
+                <label id="fb-tipo-label">Tipo</label>
+                <div class="dropdown" data-fb-multi="t">
+                    <button type="button" class="form-select form-select-sm text-start" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                            aria-expanded="false" aria-labelledby="fb-tipo-label"><span data-fb-summary>Todos</span></button>
+                    <div class="dropdown-menu p-2 small" data-fb-options></div>
+                </div>
+            </div>
+            <div class="ms-auto d-flex align-items-center gap-2">
+                <span class="badge text-bg-primary d-none" data-fb-count></span>
+                <button type="button" class="btn btn-primary btn-sm" data-fb-clear><i class="bi bi-eraser me-1"></i>Limpar filtros</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{# ---------------- Indicadores ---------------- #}
+<div class="row g-3 mb-3 kpi-row emc-kpis">
+    <div class="col">{{ kpi('custo', 'bi-cash-stack', 'primary', 'Custo mensal total') }}</div>
+    <div class="col">{{ kpi('qtd', 'bi-pc-display-horizontal', 'secondary', 'Dispositivos EMC') }}</div>
+    <div class="col">{{ kpi('media', 'bi-building', 'info', 'Custo médio por obra') }}</div>
+    <div class="col">{{ kpi('Desktop', 'bi-pc-display', 'secondary', 'Desktops') }}</div>
+    <div class="col">{{ kpi('Notebook', 'bi-laptop', 'secondary', 'Notebooks') }}</div>
+    <div class="col">{{ kpi('Monitor', 'bi-display', 'secondary', 'Monitores') }}</div>
+    <div class="col" data-kpi-box="limite">{{ kpi('limite', 'bi-speedometer', 'success', 'Limite mensal') }}</div>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-12 col-xl-8">
+        <div class="card card-outline card-primary h-100">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-list-check me-1"></i>Itens ativos contratados <span class="badge text-bg-secondary ms-1" data-count="itens"></span></h3>
+            </div>
+            <div class="card-body p-0 table-scroll emc-scroll">
+                <table class="table table-sm table-hover align-middle mb-0 table-atlas table-center text-nowrap" id="tb-itens">
+                    <thead class="table-light"><tr><th>Obra</th><th>N. Série</th><th>PAT</th><th>Modelo</th><th>Tipo</th><th>Aquisição</th><th>Valor</th><th>NF</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-xl-4">
+        <div class="card card-outline card-primary h-100">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-box-arrow-in-down me-1"></i>Aquisições nos últimos 30 dias</h3>
+                <div class="card-tools small text-secondary">clique numa obra para filtrar</div>
+            </div>
+            <div class="card-body emc-chart"><svg data-chart="aquisicoes" role="img" aria-label="Aquisições nos últimos 30 dias por obra" width="100%" height="300"></svg></div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-12 col-lg-6 col-xl-3">
+        <div class="card card-outline card-primary h-100">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-building me-1"></i>Custo total por obra</h3>
+            </div>
+            <div class="card-body p-0 table-scroll emc-scroll">
+                <table class="table table-sm table-hover align-middle mb-0 table-atlas table-center" id="tb-obras">
+                    <thead class="table-light"><tr><th>Obra</th><th>Dispositivos</th><th>Custo</th><th title="Percentual do custo total">%</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-lg-6 col-xl-5">
+        <div class="card card-outline card-primary h-100">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-box-arrow-left me-1"></i>Itens devolvidos <span class="badge text-bg-secondary ms-1" data-count="devolvidos"></span></h3>
+            </div>
+            <div class="card-body p-0 table-scroll emc-scroll">
+                <table class="table table-sm table-hover align-middle mb-0 table-atlas table-center text-nowrap" id="tb-devolvidos">
+                    <thead class="table-light"><tr><th>Obra</th><th>N. Série</th><th>Patrimônio</th><th>Data Início</th><th>Data Saída</th><th>Status</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-xl-4">
+        <div class="card card-outline card-primary h-100">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-box-arrow-up me-1"></i>Devolvidos nos últimos 60 dias</h3>
+                <div class="card-tools small text-secondary">clique numa obra para filtrar</div>
+            </div>
+            <div class="card-body emc-chart"><svg data-chart="devolvidos" role="img" aria-label="Devolvidos nos últimos 60 dias por obra" width="100%" height="300"></svg></div>
+        </div>
+    </div>
+</div>
+
+{# ---------------- Locado no mês x limite mensal ---------------- #}
+<div class="card card-outline card-primary mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-speedometer me-1"></i>Locado no mês x limite mensal por obra</h3>
+        <div class="card-tools small text-secondary">Limite mensal = valor total estimado ÷ meses previstos{% if current_user.is_admin %}
+            (<a href="{{ url_for('settings.index') }}#emc-filiais">Configurações &gt; EMC</a>){% endif %} · considera só o filtro de Obra</div>
+    </div>
+    <div class="card-body">
+        <div class="row g-4">
+            <div class="col-12 col-xxl-7">
+                <div class="d-flex flex-wrap gap-3 small text-secondary mb-2">
+                    <span><span class="lg-swatch bg-success"></span>até 90% do limite</span>
+                    <span><span class="lg-swatch bg-warning"></span>de 90% a 100%</span>
+                    <span><span class="lg-swatch bg-danger"></span>acima do limite</span>
+                    <span><span class="lg-swatch bg-secondary"></span>sem orçamento</span>
+                    <span><span class="lg-limit"></span>limite mensal</span>
+                </div>
+                <div data-compare></div>
+            </div>
+            <div class="col-12 col-xxl-5">
+                <div class="small fw-semibold mb-1">Evolução mensal (obras do filtro)</div>
+                <div class="d-flex flex-wrap gap-3 small text-secondary mb-1">
+                    <span><span class="lg-swatch" style="background:var(--bs-primary)"></span>locado no mês</span>
+                    <span><span class="lg-limit"></span>limite mensal (meses dentro do período previsto)</span>
+                </div>
+                <div class="emc-chart position-relative"><svg data-chart="evolucao" role="img" aria-label="Total locado por mês e limite mensal" width="100%" height="240"></svg></div>
+                <div class="small text-secondary">Meses anteriores: último snapshot diário da EMC do mês; mês atual: dados atuais.</div>
+            </div>
+        </div>
+    </div>
+    <div class="card-body p-0 border-top table-scroll">
+        <table class="table table-sm table-hover align-middle mb-0 table-atlas text-nowrap" id="tb-limite">
+            <thead class="table-light"><tr><th class="ps-3">Obra</th><th>Contrato</th><th>Início previsto</th><th>Final previsto</th>
+                <th class="text-end">Meses</th><th class="text-end">Valor total estimado</th><th class="text-end">Limite mensal</th>
+                <th class="text-end">Locado no mês</th><th class="text-end">Saldo do mês</th><th style="min-width:10rem">% do limite</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<style>
+/* Filtros compactos (teste para o padrão do ATLAS). */
+.emc-filterbar .fb-field { display: flex; flex-direction: column; min-width: 8.5rem; }
+.emc-filterbar .fb-field > label { font-size: .72rem; color: var(--bs-secondary-color); margin-bottom: .1rem; line-height: 1.1; }
+.emc-filterbar .form-control-sm, .emc-filterbar .form-select-sm { font-size: .78rem; padding-top: .15rem; padding-bottom: .15rem; min-height: 1.75rem; }
+.emc-filterbar .fb-search { position: relative; }
+.emc-filterbar .fb-search input { padding-right: 1.6rem; }
+.emc-filterbar .fb-search .bi { position: absolute; right: .5rem; top: 50%; transform: translateY(-50%); font-size: .7rem; color: var(--bs-secondary-color); pointer-events: none; }
+.emc-filterbar .dropdown .form-select { min-width: 8.5rem; }
+.emc-filterbar .dropdown-menu { max-height: 280px; overflow-y: auto; min-width: 11rem; }
+.emc-filterbar .fb-active { border-color: var(--bs-primary); box-shadow: 0 0 0 .1rem rgba(var(--bs-primary-rgb), .25); }
+.emc-filterbar .btn-sm { font-size: .78rem; }
+.emc-scroll { max-height: 340px; }
+.emc-kpis > .col { min-width: 9.5rem; }
+.emc-kpis .info-box-icon { width: 54px; font-size: 1.4rem; }
+.emc-chart { --grid: rgba(0,0,0,.08); --axis: #6c757d; }
+[data-bs-theme="dark"] .emc-chart { --grid: rgba(255,255,255,.1); --axis: #adb5bd; }
+.emc-chart svg text { fill: var(--axis); font-size: 11px; }
+.emc-chart svg .bar { fill: var(--bs-primary); cursor: pointer; transition: opacity .15s; }
+.emc-chart svg .bar.dim { opacity: .3; }
+.emc-chart svg .bar:hover { opacity: .8; }
+.emc-chart svg text.val { fill: var(--bs-body-color); font-weight: 600; }
+#tb-obras tbody tr { cursor: pointer; }
+#tb-obras tbody tr.table-active td { font-weight: 600; }
+.lg-swatch { display: inline-block; width: 12px; height: 8px; border-radius: 2px; margin-right: .35rem; vertical-align: middle; }
+.lg-limit { display: inline-block; width: 3px; height: 12px; background: var(--bs-body-color); margin-right: .35rem; vertical-align: middle; }
+.cmp-row { display: grid; grid-template-columns: 4.5rem 1fr 15rem; align-items: center; gap: .75rem; padding: .3rem 0; cursor: pointer; border-radius: .25rem; }
+.cmp-row:hover { background: var(--bs-tertiary-bg); }
+.cmp-row.dim { opacity: .35; }
+.cmp-track { position: relative; height: 1.1rem; background: var(--bs-tertiary-bg); border-radius: .25rem; }
+.cmp-bar { position: absolute; left: 0; top: 0; bottom: 0; border-radius: .25rem; }
+.cmp-limit { position: absolute; top: -.2rem; bottom: -.2rem; width: 3px; background: var(--bs-body-color); border-radius: 1px; }
+.cmp-val { font-size: .8rem; text-align: right; white-space: nowrap; }
+.emc-tooltip { position: absolute; pointer-events: none; background: var(--bs-body-bg); border: 1px solid var(--bs-border-color); border-radius: .375rem;
+               padding: .35rem .55rem; font-size: .78rem; box-shadow: 0 .25rem .75rem rgba(0,0,0,.12); z-index: 5; white-space: nowrap; }
+@media (max-width: 575.98px) { .cmp-row { grid-template-columns: 4rem 1fr; } .cmp-val { grid-column: 1 / -1; text-align: left; } }
+</style>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    var P = {{ panel|tojson }};
+    var NS = "http://www.w3.org/2000/svg";
+    var collator = new Intl.Collator("pt-BR", {numeric: true, sensitivity: "base"});
+    var brl = function (v) { return (v || 0).toLocaleString("pt-BR", {style: "currency", currency: "BRL", minimumFractionDigits: 0, maximumFractionDigits: 0}); };
+    var brl2 = function (v) { return (v || 0).toLocaleString("pt-BR", {style: "currency", currency: "BRL"}); };
+    var num = function (v) { return (v || 0).toLocaleString("pt-BR"); };
+    var dmy = function (iso) { return iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "—"; };
+    var esc = function (t) { var d = document.createElement("div"); d.textContent = t == null ? "" : t; return d.innerHTML; };
+    var today = new Date(P.today + "T00:00:00");
+    var daysAgo = function (n) { var d = new Date(today); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
+
+    // ---------- filtros ----------
+    var F = {p: "", s: "", nf: "", d: "", o: [], t: []};
+    var obrasAll = Array.from(new Set(P.itens.map(function (i) { return i.o; }).concat(P.obras.map(function (o) { return o.o; }), P.devolvidos.map(function (d) { return d.o; })))).sort(collator.compare);
+    var tiposAll = Array.from(new Set(P.itens.map(function (i) { return i.t; }).concat(P.devolvidos.map(function (d) { return d.t; })))).sort(collator.compare);
+    var years = Array.from(new Set(P.itens.map(function (i) { return i.d && i.d.slice(0, 4); }).filter(Boolean))).sort().reverse();
+    var dateSel = document.getElementById("fb-data");
+    [["", "Todos"], ["30", "Últimos 30 dias"], ["90", "Últimos 90 dias"], ["365", "Últimos 12 meses"]].concat(years.map(function (y) { return ["y" + y, y]; }))
+        .forEach(function (o) { var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; dateSel.appendChild(op); });
+
+    function buildMulti(key, values, allLabel) {
+        var box = document.querySelector('[data-fb-multi="' + key + '"]');
+        var menu = box.querySelector("[data-fb-options]");
+        values.forEach(function (v, i) {
+            var id = "fb-" + key + "-" + i;
+            var div = document.createElement("div"); div.className = "form-check";
+            div.innerHTML = '<input class="form-check-input" type="checkbox" id="' + id + '"><label class="form-check-label" for="' + id + '"></label>';
+            div.querySelector("label").textContent = v;
+            var cb = div.querySelector("input"); cb.value = v;
+            cb.addEventListener("change", function () {
+                F[key] = Array.from(menu.querySelectorAll("input:checked")).map(function (c) { return c.value; });
+                render();
+            });
+            menu.appendChild(div);
+        });
+        box.allLabel = allLabel;
+    }
+    buildMulti("o", obrasAll, "Todas");
+    buildMulti("t", tiposAll, "Todos");
+    function syncMulti(key) {
+        var box = document.querySelector('[data-fb-multi="' + key + '"]');
+        box.querySelectorAll("input").forEach(function (c) { c.checked = F[key].indexOf(c.value) !== -1; });
+        var sum = box.querySelector("[data-fb-summary]");
+        sum.textContent = !F[key].length ? box.allLabel : (F[key].length === 1 ? F[key][0] : F[key].length + " selecionadas");
+        box.querySelector("button").classList.toggle("fb-active", F[key].length > 0);
+    }
+    document.querySelectorAll("[data-fb]").forEach(function (el) {
+        el.addEventListener(el.tagName === "SELECT" ? "change" : "input", function () {
+            F[el.dataset.fb] = el.value.trim(); el.classList.toggle("fb-active", !!el.value); render();
+        });
+    });
+    document.querySelector("[data-fb-clear]").addEventListener("click", function () {
+        F = {p: "", s: "", nf: "", d: "", o: [], t: []};
+        document.querySelectorAll("[data-fb]").forEach(function (el) { el.value = ""; el.classList.remove("fb-active"); });
+        render();
+    });
+    // Filtro cruzado: clicar numa obra (gráfico, tabela) liga/desliga ela no filtro de Obra.
+    function toggleObra(o) {
+        var i = F.o.indexOf(o);
+        if (i === -1) F.o.push(o); else F.o.splice(i, 1);
+        render();
+    }
+
+    var has = function (v, term) { return !term || (v || "").toLowerCase().indexOf(term.toLowerCase()) !== -1; };
+    function dateOk(iso) {
+        if (!F.d) return true;
+        if (!iso) return false;
+        if (F.d[0] === "y") return iso.slice(0, 4) === F.d.slice(1);
+        return iso >= daysAgo(+F.d);
+    }
+    var obraOk = function (o) { return !F.o.length || F.o.indexOf(o) !== -1; };
+    var tipoOk = function (t) { return !F.t.length || F.t.indexOf(t) !== -1; };
+    function itemOk(i) { return obraOk(i.o) && tipoOk(i.t) && has(i.p, F.p) && has(i.s, F.s) && has(i.nf, F.nf) && dateOk(i.d); }
+    // Devolvidos: sem NF de remessa; com filtro de NF ficam de fora.
+    function devOk(d) { return obraOk(d.o) && tipoOk(d.t) && has(d.p, F.p) && has(d.s, F.s) && !F.nf && dateOk(d.di); }
+
+    // ---------- gráfico de barras por obra ----------
+    var tip = document.createElement("div"); tip.className = "emc-tooltip d-none"; document.body.appendChild(tip);
+    function showTip(ev, html) { tip.innerHTML = html; tip.classList.remove("d-none"); tip.style.left = (ev.pageX + 12) + "px"; tip.style.top = (ev.pageY - 30) + "px"; }
+    function hideTip() { tip.classList.add("d-none"); }
+    function el(svg, name, attrs) {
+        var e = document.createElementNS(NS, name);
+        for (var k in attrs) e.setAttribute(k, attrs[k]);
+        svg.appendChild(e); return e;
+    }
+    function bars(svg, rows, unit) {
+        svg.innerHTML = "";
+        var W = svg.clientWidth || 400, H = +svg.getAttribute("height"), T = 22, B = 26, L = 6, R = 6;
+        if (!rows.length) {
+            el(svg, "text", {x: W / 2, y: H / 2, "text-anchor": "middle"}).textContent = "Nada no período com os filtros atuais.";
+            return;
+        }
+        var max = Math.max.apply(null, rows.map(function (r) { return r[1]; })) || 1;
+        var slot = (W - L - R) / rows.length, bw = Math.min(46, slot * .7);
+        el(svg, "line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--grid)"});
+        rows.forEach(function (r, i) {
+            var h = (H - T - B) * r[1] / max, x = L + slot * i + (slot - bw) / 2;
+            var rect = el(svg, "rect", {x: x, y: H - B - h, width: bw, height: Math.max(1, h), rx: 2,
+                "class": "bar" + (F.o.length && F.o.indexOf(r[0]) === -1 ? " dim" : "")});
+            rect.addEventListener("click", function () { toggleObra(r[0]); });
+            rect.addEventListener("mousemove", function (ev) { showTip(ev, "<strong>" + esc(r[0]) + "</strong>: " + num(r[1]) + " " + unit); });
+            rect.addEventListener("mouseleave", hideTip);
+            el(svg, "text", {x: x + bw / 2, y: H - B - h - 5, "text-anchor": "middle", "class": "val"}).textContent = num(r[1]);
+            var lbl = el(svg, "text", {x: x + bw / 2, y: H - 8, "text-anchor": "middle"});
+            lbl.textContent = slot < 34 ? r[0].replace(/^M\./, "") : r[0];
+        });
+    }
+    function countBy(list, key) {
+        var acc = {};
+        list.forEach(function (x) { acc[x[key]] = (acc[x[key]] || 0) + 1; });
+        return Object.keys(acc).map(function (k) { return [k, acc[k]]; }).sort(function (a, b) { return b[1] - a[1] || collator.compare(a[0], b[0]); });
+    }
+
+    // ---------- tabelas ----------
+    function fillTable(id, rows, emptyText, cols) {
+        var tb = document.querySelector("#" + id + " tbody");
+        if (!rows.length) { tb.innerHTML = '<tr><td colspan="' + cols + '" class="text-secondary text-center py-3">' + emptyText + "</td></tr>"; return; }
+        tb.innerHTML = rows.join("");
+    }
+    var statusBadge = function (d) {
+        var c = d.fim ? "success" : "warning";
+        return '<span class="badge text-bg-' + c + '"' + (d.dev ? ' title="' + esc(d.dev) + '"' : "") + ">" + esc(d.st) + "</span>";
+    };
+
+    // ---------- orçamento ----------
+    var budget = {};
+    P.obras.forEach(function (o) { budget[o.o] = o; });
+    function pctColor(p) { return p == null ? "secondary" : (p > 100 ? "danger" : (p >= 90 ? "warning" : "success")); }
+    function monthInPeriod(b, ym) {
+        if (!b) return false;
+        if (b.inicio && ym < b.inicio.slice(0, 7)) return false;
+        if (b.fim && ym > b.fim.slice(0, 7)) return false;
+        return true;
+    }
+
+    function render() {
+        syncMulti("o"); syncMulti("t");
+        var active = ["p", "s", "nf", "d"].filter(function (k) { return F[k]; }).length + (F.o.length ? 1 : 0) + (F.t.length ? 1 : 0);
+        var badge = document.querySelector("[data-fb-count]");
+        badge.textContent = active + " filtro(s) ativo(s)"; badge.classList.toggle("d-none", !active);
+
+        var itens = P.itens.filter(itemOk);
+        var devs = P.devolvidos.filter(devOk);
+
+        // Indicadores.
+        var custo = itens.reduce(function (s, i) { return s + i.v; }, 0);
+        var obrasComItens = new Set(itens.map(function (i) { return i.o; }));
+        var set = function (k, v, note) {
+            document.querySelector('[data-kpi="' + k + '"]').textContent = v;
+            document.querySelector('[data-kpi-note="' + k + '"]').textContent = note || "";
+        };
+        set("custo", brl(custo), "por mês");
+        set("qtd", num(itens.length), devs.filter(function (d) { return d.fim; }).length + " devolvido(s)");
+        set("media", brl(obrasComItens.size ? custo / obrasComItens.size : 0), obrasComItens.size + " obra(s)");
+        ["Desktop", "Notebook", "Monitor"].forEach(function (t) {
+            var sel = itens.filter(function (i) { return i.t === t; });
+            set(t, num(sel.length), brl(sel.reduce(function (s, i) { return s + i.v; }, 0)) + " por mês");
+        });
+
+        // Itens ativos.
+        document.querySelector('[data-count="itens"]').textContent = num(itens.length);
+        fillTable("tb-itens", itens.slice().sort(function (a, b) { return (b.d || "").localeCompare(a.d || ""); }).map(function (i) {
+            return "<tr><td>" + esc(i.o) + "</td><td>" + esc(i.s) + "</td><td>" + esc(i.p || "—") + '</td><td class="text-start">' + esc(i.m) +
+                "</td><td>" + esc(i.t) + '</td><td data-sort="' + (i.d || "") + '">' + dmy(i.d) + '</td><td data-sort="' + i.v + '">' + brl2(i.v) +
+                "</td><td>" + esc(i.nf || "—") + "</td></tr>";
+        }), "Nenhum item com os filtros atuais.", 8);
+
+        // Custo por obra.
+        var porObra = {};
+        itens.forEach(function (i) { var a = porObra[i.o] = porObra[i.o] || [0, 0]; a[0]++; a[1] += i.v; });
+        var obrasRows = Object.keys(porObra).sort(function (a, b) { return porObra[b][1] - porObra[a][1]; });
+        fillTable("tb-obras", obrasRows.map(function (o) {
+            var a = porObra[o], pct = custo ? a[1] / custo * 100 : 0;
+            return '<tr data-obra="' + esc(o) + '" class="' + (F.o.indexOf(o) !== -1 ? "table-active" : "") + '"><td>' + esc(o) + "</td><td>" + num(a[0]) +
+                '</td><td data-sort="' + a[1] + '">' + brl(a[1]) + '</td><td data-sort="' + pct + '">' + pct.toLocaleString("pt-BR", {maximumFractionDigits: 0}) + "%</td></tr>";
+        }), "Nenhum item com os filtros atuais.", 4);
+
+        // Devolvidos.
+        document.querySelector('[data-count="devolvidos"]').textContent = num(devs.length);
+        fillTable("tb-devolvidos", devs.map(function (d) {
+            return "<tr><td>" + esc(d.o) + "</td><td>" + esc(d.s || "—") + "</td><td>" + esc(d.p || "—") + '</td><td data-sort="' + (d.di || "") + '">' + dmy(d.di) +
+                '</td><td data-sort="' + (d.ds || "") + '">' + dmy(d.ds) + "</td><td>" + statusBadge(d) + "</td></tr>";
+        }), "Nenhum item devolvido com os filtros atuais.", 6);
+
+        // Gráficos de aquisições (30 dias) e devoluções concluídas (60 dias).
+        var d30 = daysAgo(30), d60 = daysAgo(60);
+        bars(document.querySelector('[data-chart="aquisicoes"]'), countBy(itens.filter(function (i) { return i.d && i.d >= d30; }), "o"), "item(ns)");
+        bars(document.querySelector('[data-chart="devolvidos"]'), countBy(devs.filter(function (d) { return d.fim && d.ds && d.ds >= d60; }), "o"), "item(ns)");
+
+        renderCompare();
+    }
+
+    // ---------- locado no mês x limite (só o filtro de Obra) ----------
+    function renderCompare() {
+        var locado = {};
+        P.itens.forEach(function (i) { var a = locado[i.o] = locado[i.o] || {v: 0, n: 0}; a.v += i.v; a.n++; });
+        var nomes = Array.from(new Set(Object.keys(locado).concat(P.obras.map(function (o) { return o.o; })))).sort(collator.compare);
+        var rows = nomes.map(function (o) {
+            var b = budget[o], v = locado[o] ? locado[o].v : 0, lim = b && b.limite;
+            return {o: o, b: b, v: v, n: locado[o] ? locado[o].n : 0, lim: lim, pct: lim ? v / lim * 100 : null};
+        });
+        var max = Math.max.apply(null, rows.map(function (r) { return Math.max(r.v, r.lim || 0); }).concat([1])) * 1.05;
+        var box = document.querySelector("[data-compare]");
+        box.innerHTML = "";
+        rows.forEach(function (r) {
+            var div = document.createElement("div");
+            div.className = "cmp-row" + (F.o.length && F.o.indexOf(r.o) === -1 ? " dim" : "");
+            div.title = "Clique para filtrar a obra";
+            var color = pctColor(r.pct);
+            div.innerHTML = '<span class="fw-semibold small">' + esc(r.o) + '</span><div class="cmp-track"><div class="cmp-bar bg-' + color + '" style="width:' +
+                (r.v / max * 100) + '%"></div>' + (r.lim ? '<div class="cmp-limit" style="left:calc(' + (r.lim / max * 100) + '% - 1px)" title="Limite mensal: ' + brl2(r.lim) + '"></div>' : "") +
+                '</div><span class="cmp-val"><strong>' + brl(r.v) + "</strong>" + (r.lim ? " / " + brl(r.lim) + ' <span class="text-' + color + '-emphasis fw-semibold">(' +
+                r.pct.toLocaleString("pt-BR", {maximumFractionDigits: 0}) + "%)</span>" : ' <span class="text-secondary">sem orçamento</span>') + "</span>";
+            div.addEventListener("click", function () { toggleObra(r.o); });
+            box.appendChild(div);
+        });
+        if (!rows.length) box.innerHTML = '<p class="text-secondary mb-0">Nenhuma obra.</p>';
+
+        // KPI do limite (obras do filtro, ou todas).
+        var sel = rows.filter(function (r) { return obraOk(r.o); });
+        var limTot = sel.reduce(function (s, r) { return s + (r.lim || 0); }, 0);
+        var vComLim = sel.filter(function (r) { return r.lim; }).reduce(function (s, r) { return s + r.v; }, 0);
+        var pctTot = limTot ? vComLim / limTot * 100 : null;
+        document.querySelector('[data-kpi="limite"]').textContent = limTot ? brl(limTot) : "—";
+        document.querySelector('[data-kpi-note="limite"]').textContent = limTot ? "locado: " + pctTot.toLocaleString("pt-BR", {maximumFractionDigits: 0}) + "% do limite" : "nenhuma obra com orçamento";
+        var icon = document.querySelector('[data-kpi-box="limite"] .info-box-icon');
+        icon.className = icon.className.replace(/text-bg-\w+/, "text-bg-" + pctColor(pctTot));
+
+        // Tabela.
+        fillTable("tb-limite", sel.map(function (r) {
+            var b = r.b || {}, saldo = r.lim ? r.lim - r.v : null, color = pctColor(r.pct);
+            return '<tr><td class="ps-3 fw-semibold">' + esc(r.o) + "</td><td>" + esc(b.contrato || "—") + '</td><td data-sort="' + (b.inicio || "") + '">' + dmy(b.inicio) +
+                '</td><td data-sort="' + (b.fim || "") + '">' + dmy(b.fim) + '</td><td class="text-end">' + (b.meses || "—") + '</td><td class="text-end" data-sort="' + (b.total || "") + '">' +
+                (b.total ? brl2(b.total) : "—") + '</td><td class="text-end" data-sort="' + (r.lim || "") + '">' + (r.lim ? brl2(r.lim) : "—") + '</td><td class="text-end" data-sort="' + r.v + '">' +
+                brl2(r.v) + '</td><td class="text-end ' + (saldo != null && saldo < 0 ? "text-danger fw-semibold" : "") + '" data-sort="' + (saldo == null ? "" : saldo) + '">' + (saldo == null ? "—" : brl2(saldo)) +
+                '</td><td data-sort="' + (r.pct == null ? "" : r.pct) + '">' + (r.pct == null ? '<span class="text-secondary small">sem orçamento</span>' :
+                '<div class="d-flex align-items-center gap-2"><div class="progress flex-grow-1" style="height:.5rem" role="progressbar" aria-valuenow="' + Math.round(r.pct) +
+                '" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar bg-' + color + '" style="width:' + Math.min(100, r.pct) + '%"></div></div><span class="small fw-semibold">' +
+                r.pct.toLocaleString("pt-BR", {maximumFractionDigits: 0}) + "%</span></div>") + "</td></tr>";
+        }), "Nenhuma obra.", 10);
+
+        renderEvolution();
+    }
+
+    function renderEvolution() {
+        var svg = document.querySelector('[data-chart="evolucao"]');
+        svg.innerHTML = "";
+        var W = svg.clientWidth || 400, H = +svg.getAttribute("height"), T = 22, B = 26, L = 60, R = 8;
+        var months = P.historico.map(function (m) {
+            var v = 0, lim = 0;
+            Object.keys(m.obras).forEach(function (o) { if (obraOk(o)) v += m.obras[o].v; });
+            P.obras.forEach(function (b) { if (obraOk(b.o) && b.limite && monthInPeriod(b, m.mes)) lim += b.limite; });
+            return {mes: m.mes, v: v, lim: lim, dia: m.dia};
+        });
+        if (!months.length) return;
+        var max = Math.max.apply(null, months.map(function (m) { return Math.max(m.v, m.lim); }).concat([1])) * 1.1;
+        var step = Math.pow(10, Math.floor(Math.log10(max / 4)));
+        [1, 2, 2.5, 5, 10].some(function (k) { if (max / (step * k) <= 5) { step *= k; return true; } return false; });
+        max = Math.ceil(max / step) * step;
+        var y = function (v) { return T + (1 - v / max) * (H - T - B); };
+        for (var g = 0; g <= max + 1e-9; g += step) {
+            el(svg, "line", {x1: L, x2: W - R, y1: y(g), y2: y(g), stroke: "var(--grid)"});
+            el(svg, "text", {x: L - 6, y: y(g) + 4, "text-anchor": "end"}).textContent = brl(g);
+        }
+        var slot = (W - L - R) / months.length, bw = Math.min(42, slot * .6);
+        var limPts = [];
+        months.forEach(function (m, i) {
+            var x = L + slot * i + (slot - bw) / 2;
+            var rect = el(svg, "rect", {x: x, y: y(m.v), width: bw, height: Math.max(1, y(0) - y(m.v)), rx: 2, "class": "bar"});
+            rect.addEventListener("mousemove", function (ev) {
+                showTip(ev, "<strong>" + m.mes.slice(5) + "/" + m.mes.slice(0, 4) + "</strong> (" + dmy(m.dia) + ")<br>Locado: " + brl2(m.v) +
+                    (m.lim ? "<br>Limite: " + brl2(m.lim) + " (" + (m.v / m.lim * 100).toLocaleString("pt-BR", {maximumFractionDigits: 0}) + "%)" : ""));
+            });
+            rect.addEventListener("mouseleave", hideTip);
+            el(svg, "text", {x: x + bw / 2, y: y(m.v) - 5, "text-anchor": "middle", "class": "val"}).textContent = brl(m.v);
+            el(svg, "text", {x: x + bw / 2, y: H - 8, "text-anchor": "middle"}).textContent = m.mes.slice(5) + "/" + m.mes.slice(2, 4);
+            if (m.lim) limPts.push([L + slot * i, L + slot * (i + 1), y(m.lim)]);
+        });
+        limPts.forEach(function (p) {
+            el(svg, "line", {x1: p[0] + 2, x2: p[1] - 2, y1: p[2], y2: p[2], stroke: "var(--bs-body-color)", "stroke-width": 3, "stroke-linecap": "round"});
+        });
+    }
+
+    document.querySelector("#tb-obras tbody").addEventListener("click", function (ev) {
+        var tr = ev.target.closest("tr[data-obra]");
+        if (tr) toggleObra(tr.dataset.obra);
+    });
+    render();
+    var timer;
+    window.addEventListener("resize", function () { clearTimeout(timer); timer = setTimeout(render, 150); });
+});
+</script>
+{% endblock %}

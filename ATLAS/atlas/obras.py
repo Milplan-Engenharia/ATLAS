@@ -7,7 +7,8 @@ Usuário de obra (`User.is_obra`; administrador nunca é):
 - tem uma tela Início própria (atlas/inicio_obra.py): acesso rápido configurável e os
   números de cada obra;
 - só vê a seção Dispositivos — Geral, Nome do Dispositivo, Windows 10, Solicitar Devolução,
-  Solicitar Locação e Bloqueio/Desbloqueio —, sem Registro e sem nada administrativo;
+  Solicitar Locação e Bloqueio/Desbloqueio — e Acompanhamentos > EMC, sem Registro e sem nada
+  administrativo;
 - nunca bloqueia/desbloqueia máquinas direto nem dispara "Atualizar dados" (o desbloqueio é
   pelo formulário, que confere os dados e só aceita máquinas das obras dele);
 - só enxerga as máquinas das obras marcadas (filial pela EMC) e as devoluções delas.
@@ -42,10 +43,12 @@ OBRA_ENDPOINTS = {
     # Sininho do topo (cada usuário vê só as dele) e nome do colaborador pela matrícula.
     "avisos.*",
     "colaborador.*",
+    # Acompanhamentos > EMC (só com os dados das obras do usuário).
+    "acompanhamento_emc.*",
 }
 # Módulos de atlas/catalog.py visíveis no menu para o perfil Obra.
-OBRA_MODULES = {"geral", "modulo1", "modulo4", "devolucao", "locacao", "desbloqueio"}
-OBRA_CATEGORIES = {"pc_lock"}
+OBRA_MODULES = {"geral", "modulo1", "modulo4", "devolucao", "locacao", "desbloqueio", "acompanhamento_emc"}
+OBRA_CATEGORIES = {"pc_lock", "acompanhamentos"}
 # Rotas de devolução que só a sede faz (conferência manual dos status). A exclusão
 # (devolucao.excluir) é liberada para a obra só na primeira etapa — regra em devolucoes.can_delete.
 SEDE_ONLY_ENDPOINTS = {

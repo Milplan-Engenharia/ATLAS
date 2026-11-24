@@ -1238,7 +1238,49 @@ def add_branch_mapping():
 
     db.session.commit()
     flash("Mapeamento de filial salvo.", "success")
-    return redirect(url_for("settings.index"))
+    return redirect(url_for("settings.index") + "#emc-filiais")
+
+
+@bp.route("/emc/filiais/<int:mapping_id>/orcamento", methods=["POST"])
+@login_required
+def save_branch_budget(mapping_id):
+    """Orçamento de locação da obra (Acompanhamentos > EMC): valor total, meses e período previstos."""
+    from atlas.acompanhamento_emc import months_between, parse_money
+
+    mapping = db.session.get(EmcContractBranch, mapping_id)
+    if mapping is None:
+        return redirect(url_for("settings.index") + "#emc-filiais")
+    try:
+        total = parse_money(request.form.get("orcamento_total", ""))
+        meses_txt = request.form.get("meses_previstos", "").strip()
+        meses = int(meses_txt) if meses_txt else None
+        inicio = _parse_iso_date(request.form.get("inicio_previsto", ""))
+        fim = _parse_iso_date(request.form.get("fim_previsto", ""))
+    except ValueError:
+        flash(f"{mapping.filial}: valores inválidos (valor em R$, meses inteiro e datas válidas).", "danger")
+        return redirect(url_for("settings.index") + "#emc-filiais")
+    if total is not None and total < 0 or meses is not None and meses <= 0:
+        flash(f"{mapping.filial}: o valor não pode ser negativo e os meses precisam ser maiores que zero.", "danger")
+        return redirect(url_for("settings.index") + "#emc-filiais")
+    if inicio and fim and fim < inicio:
+        flash(f"{mapping.filial}: o final previsto é anterior ao início.", "danger")
+        return redirect(url_for("settings.index") + "#emc-filiais")
+    if meses is None and inicio and fim:
+        meses = months_between(inicio, fim)
+    mapping.orcamento_total = total
+    mapping.meses_previstos = meses
+    mapping.inicio_previsto = inicio
+    mapping.fim_previsto = fim
+    db.session.commit()
+    flash(f"Orçamento de locação da {mapping.filial} salvo.", "success")
+    return redirect(url_for("settings.index") + "#emc-filiais")
+
+
+def _parse_iso_date(text: str):
+    from datetime import date
+
+    text = (text or "").strip()
+    return date.fromisoformat(text) if text else None
 
 
 @bp.route("/emc/filiais/<int:mapping_id>/excluir", methods=["POST"])

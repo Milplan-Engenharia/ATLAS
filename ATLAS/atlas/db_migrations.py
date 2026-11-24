@@ -93,6 +93,11 @@ _COLUMNS = [
     ("emc_credential", "locacao_template_updated_by", "VARCHAR(80)"),
     ("emc_remessa_itens", "chamado", "VARCHAR(60)"),
     ("rental_slots", "perfil", "VARCHAR(20)"),
+    # Acompanhamentos > EMC: orçamento de locação por obra (Configurações > EMC).
+    ("emc_contract_branch", "orcamento_total", "FLOAT"),
+    ("emc_contract_branch", "meses_previstos", "INTEGER"),
+    ("emc_contract_branch", "inicio_previsto", "DATE"),
+    ("emc_contract_branch", "fim_previsto", "DATE"),
     ("rental_slots", "justificativa", "VARCHAR(500)"),
     ("emc_remessa_itens", "chamado_nota", "VARCHAR(300)"),
     ("emc_remessa_itens", "comprovante_at", "DATETIME"),

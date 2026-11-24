@@ -44,6 +44,8 @@ class ToolCategory:
     label: str
     description: str = ""
     modules: tuple[ToolModule, ...] = field(default_factory=tuple)
+    # Separador do menu lateral em que a seção aparece (MENU_GROUPS).
+    group: str = "auditoria"
 
     @property
     def available(self) -> bool:
@@ -65,9 +67,14 @@ def _category(
     label: str,
     description: str = "",
     modules: tuple[ToolModule, ...] = (),
+    group: str = "auditoria",
 ) -> ToolCategory:
     sorted_modules = tuple(sorted(modules, key=lambda m: (not m.first, alphabetical_key(m.label))))
-    return ToolCategory(id, label, description, sorted_modules)
+    return ToolCategory(id, label, description, sorted_modules, group)
+
+
+# Separadores do menu lateral, na ordem: (id, rótulo).
+MENU_GROUPS = (("auditoria", "AUDITORIA"), ("acompanhamento", "ACOMPANHAMENTO"))
 
 
 _CATEGORIES = (
@@ -171,6 +178,23 @@ _CATEGORIES = (
         ),
     ),
     _category("rede", "Rede", "Ferramentas de infraestrutura de rede."),
+    # Separador "Acompanhamento": painéis de acompanhamento (visíveis também para as obras,
+    # com os dados só das obras do usuário).
+    _category(
+        "acompanhamentos",
+        "Acompanhamentos",
+        "Painéis de acompanhamento dos custos e do parque por obra.",
+        (
+            ToolModule(
+                "acompanhamento_emc",
+                "EMC",
+                "acompanhamento_emc.index",
+                "Equipamentos locados da EMC por obra: custos, aquisições, devoluções e o limite mensal do orçamento.",
+                log_label="Acompanhamentos > EMC",
+            ),
+        ),
+        group="acompanhamento",
+    ),
     _category(
         "telefonia",
         "Telefonia",

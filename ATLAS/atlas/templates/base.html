@@ -18,12 +18,12 @@
 
 {# Ícones (Bootstrap Icons) das categorias e módulos de atlas/catalog.py. #}
 {% set category_icons = {'pc_lock': 'bi-laptop', 'rede': 'bi-diagram-3', 'telefonia': 'bi-phone',
-                         'softwares': 'bi-app-indicator', 'microsoft': 'bi-microsoft'} %}
+                         'softwares': 'bi-app-indicator', 'microsoft': 'bi-microsoft', 'acompanhamentos': 'bi-clipboard-data'} %}
 {% set module_icons = {'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
                        'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
                        'modulo6': 'bi-app-indicator', 'contratados': 'bi-key', 'devolucao': 'bi-box-arrow-in-left', 'desbloqueio': 'bi-unlock',
                        'm365': 'bi-arrow-left-right', 'faturamento': 'bi-receipt',
-                       'geral': 'bi-grid', 'telefonia_faturamento': 'bi-receipt'} %}
+                       'geral': 'bi-grid', 'telefonia_faturamento': 'bi-receipt', 'acompanhamento_emc': 'bi-bar-chart-line'} %}
 {% set current_blueprint = request.blueprint or '' %}
 
 {% from "_ui.html" import flash_messages %}
@@ -171,8 +171,12 @@
                         </a>
                     </li>
 
-                    <li class="nav-header">AUDITORIA</li>
-                    {% for category in tool_categories %}
+                    {% for group_id, group_label in menu_groups %}
+                    {% set group_categories = tool_categories|selectattr('group', 'equalto', group_id)|list %}
+                    {% if group_categories %}
+                    <li class="nav-header">{{ group_label }}</li>
+                    {% endif %}
+                    {% for category in group_categories %}
                         {% set open = category.contains(current_blueprint) %}
                         <li class="nav-item {{ 'menu-open' if open }}">
                             {# O clique na categoria só expande o submenu: toda tela é um módulo. #}
@@ -207,6 +211,7 @@
                             </ul>
                             {% endif %}
                         </li>
+                    {% endfor %}
                     {% endfor %}
 
                     {# Registro é de todo o ATLAS (bloqueios de todas as seções, listas de softwares

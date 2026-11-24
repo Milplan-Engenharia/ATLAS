@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import click
 from flask import Flask, request
 
-from atlas.catalog import visible_categories
+from atlas.catalog import MENU_GROUPS, visible_categories
 from atlas.config import Config, INSTANCE_DIR
 from atlas.extensions import db, login_manager
 from atlas.timezone import format_brasilia
@@ -39,6 +39,7 @@ def create_app(config_class=Config):
 
     from atlas import auth
     from atlas.blueprints import (
+        acompanhamento_emc,
         avisos,
         colaborador,
         contratados,
@@ -85,16 +86,22 @@ def create_app(config_class=Config):
     app.register_blueprint(novidades.editor_bp)
     app.register_blueprint(avisos.bp)
     app.register_blueprint(colaborador.bp)
+    app.register_blueprint(acompanhamento_emc.bp)
 
     @app.context_processor
     def inject_catalog():
         # atlas_test_mode: selo "Modo de teste" no topo (várias telas passam o próprio `config`).
         from flask_login import current_user
 
-        return {"tool_categories": visible_categories(current_user), "atlas_test_mode": app.config["TEST_MODE"]}
+        return {"tool_categories": visible_categories(current_user), "menu_groups": MENU_GROUPS,
+                "atlas_test_mode": app.config["TEST_MODE"]}
 
     # Datas do banco (UTC) sempre exibidas no horário de Brasília: {{ dt|brt }}.
     app.add_template_filter(format_brasilia, "brt")
+    # Valor em reais sem o símbolo: 1234.5 -> "1.234,50" (campos de Configurações > EMC).
+    from atlas.acompanhamento_emc import brl_plain
+
+    app.add_template_filter(brl_plain, "brl_plain")
     # Linha telefônica só com dígitos -> (31) 99999-9999.
     from atlas.telefonia import _phone
 

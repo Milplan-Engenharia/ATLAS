@@ -730,6 +730,27 @@ planilha de `Documentação/Faturamento Lattine/gerar_rateio_lattine.py`. Regras
 - **Exportação** — `.xlsx` com Rateio total, Rateio licenças (por filial e licença), Valor por
   licença, Rateio armazenamento (por obra), Sites e Contas. **Fechar** trava o pedido e o snapshot.
 
+## Acompanhamentos > EMC (painel de equipamentos locados)
+
+Separador **ACOMPANHAMENTO** do menu lateral (`MENU_GROUPS` em `atlas/catalog.py`), seção
+Acompanhamentos, módulo **EMC** (`/acompanhamento/emc/`, blueprint `acompanhamento_emc`, regras em
+`atlas/acompanhamento_emc.py`). Visível para todos, inclusive o perfil Obra — que recebe só os dados
+das obras dele (a restrição é feita no servidor, antes de mandar os dados à tela).
+
+- Painel interativo no estilo Power BI: a tela recebe todos os dados de uma vez (JSON) e filtra/cruza
+  no navegador. Filtros compactos no topo (Patrimônio, N. Série, NF, Obra, Data Aquisição, Tipo) —
+  **teste do formato menor**; se aprovado, vira o padrão dos demais módulos. Clicar numa obra (gráficos,
+  Custo total por obra, comparativo) liga/desliga a obra no filtro.
+- Indicadores: custo mensal, dispositivos, custo médio por obra, desktops, notebooks, monitores e o
+  limite mensal (com o % locado). Tabelas: itens ativos, custo por obra, itens devolvidos (saídas
+  detectadas nos snapshots + itens da Solicitar Devolução com o andamento). Gráficos: aquisições nos
+  últimos 30 dias e devolvidos nos últimos 60 dias, por obra.
+- **Locado no mês x limite mensal**: em Configurações > EMC > Filiais x contrato cada obra tem início e
+  final previstos, meses previstos (preenchidos pelas datas, ajustáveis) e valor total estimado de
+  locação; limite mensal = valor total ÷ meses. Barras por obra (verde até 90%, amarelo 90–100%,
+  vermelho acima) e evolução mensal (último snapshot diário de cada mês; mês atual = cache). O limite
+  só conta nos meses dentro do período previsto. Esse bloco considera só o filtro de Obra.
+
 ## Telefonia > Faturamento (rateio da conta das operadoras)
 
 Substitui as planilhas `Conta_Vivo.xlsm` / `Conta_VIVO_SEDE_<ano>.xlsx`. Regras em
