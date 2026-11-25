@@ -4,8 +4,7 @@ obras/filiais e a sede.
 Mesmas regras validadas na planilha `Documentação/Faturamento Lattine/gerar_rateio_lattine.py`:
 
 Snapshot (foto do ambiente num dia, escolhida para fechar a competência; a tarefa
-"ATLAS - Snapshot Microsoft" tira um por dia, às 18:00 por padrão, e apaga os diários depois da
-retenção de Configurações > Microsoft — máximo de 180 dias)
+"ATLAS - Snapshot Microsoft" tira um por dia, às 18:00 por padrão; nenhum é apagado por tempo)
 - contas e licenças atribuídas: Graph GET /users (assignedLicenses) + /subscribedSkus;
 - armazenamento de cada site: GET /reports/getSharePointSiteUsageDetail(period='D7'), com a URL
   e o nome de GET /sites/getAllSites (o relatório esconde as URLs quando o tenant oculta nomes);
@@ -443,44 +442,16 @@ def capture_snapshot(username: str, protheus_csv: tuple[str, bytes] | None = Non
                           sites, employees, protheus_csv[0] if protheus_csv else "view", note)
 
 
-MAX_RETENTION_DAYS = 180
-
-
-def prune_snapshots(retention_days: int) -> int:
-    """Apaga os snapshots diários (agendados) com mais de `retention_days` dias. Os usados por um
-    faturamento e os tirados ou importados na tela ficam. Faz commit. Devolve quantos apagou."""
-    from datetime import timedelta
-
-    limit = datetime.utcnow() - timedelta(days=retention_days)
-    used = {b.snapshot_id for b in LattineBilling.query.filter(LattineBilling.snapshot_id.isnot(None)).all()}
-    old = M365Snapshot.query.filter(M365Snapshot.source.in_((M365Snapshot.SOURCE_SCHEDULED, M365Snapshot.SOURCE_LICENSES)),
-                                    M365Snapshot.taken_at < limit).all()
-    count = 0
-    for snap in old:
-        if snap.id in used:
-            continue
-        for model in (M365SnapshotSku, M365SnapshotLicense, M365SnapshotSite, M365SnapshotEmployee):
-            model.query.filter_by(snapshot_id=snap.id).delete()
-        db.session.delete(snap)
-        count += 1
-    db.session.commit()
-    return count
-
-
 def daily_snapshot(performed_by: str) -> str:
-    """Tarefa "ATLAS - Snapshot Microsoft": snapshot do dia (Graph + view do Protheus) e limpeza
-    dos diários fora da retenção. Levanta FaturamentoError se o snapshot falhar."""
-    from atlas import m365
-
+    """Tarefa "ATLAS - Snapshot Microsoft": snapshot do dia (Graph + view do Protheus); nenhum é
+    apagado por tempo. Levanta FaturamentoError se o snapshot falhar."""
     from atlas import licencas_m365
 
     snap = capture_snapshot(performed_by, source=M365Snapshot.SOURCE_SCHEDULED)
     # Softwares > Contratados espelha os SKUs mapeados (Copilot, Project) sobre este snapshot.
     contratados = licencas_m365.after_snapshot(snap)
-    removed = prune_snapshots(m365.get_config().snapshot_retention_days or 90)
     return (f"{snap.label}: {snap.accounts_count} conta(s), {snap.assignments_count} licença(s), "
-            f"{snap.sites_count} site(s), {snap.employees_count} registro(s) do Protheus; "
-            f"{removed} snapshot(s) diário(s) fora da retenção apagado(s). {contratados}")
+            f"{snap.sites_count} site(s), {snap.employees_count} registro(s) do Protheus. {contratados}")
 
 
 def _decode(data: bytes) -> str:

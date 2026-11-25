@@ -13,7 +13,6 @@ from flask_login import current_user, login_required
 from atlas import m365
 from atlas.blueprints.settings import bp
 from atlas.extensions import db
-from atlas.faturamento import MAX_RETENTION_DAYS, prune_snapshots
 from atlas.models import (LattineBilling, LicenseLog, M365ApiToken, M365FixedAccount, M365Participant, M365ProductMap, M365Sku,
                           M365Snapshot, SharePointConfig, SoftwareProduct, User)
 from atlas.security import encrypt_secret
@@ -44,7 +43,6 @@ def settings_context() -> dict:
         "m365_participants": participants,
         "m365_sessions": sessions,
         "m365_participant_count": sum(1 for p in participants.values() if p.is_requester or p.is_provisioner),
-        "snapshot_max_retention": MAX_RETENTION_DAYS,
         "m365_fixed_accounts": M365FixedAccount.query.order_by(M365FixedAccount.cost_center, M365FixedAccount.email).all(),
         "m365_product_maps": M365ProductMap.query.order_by(M365ProductMap.sku).all(),
         "m365_software_products": SoftwareProduct.query.order_by(SoftwareProduct.nome).all(),
@@ -57,28 +55,6 @@ def settings_context() -> dict:
             .filter(M365Snapshot.source == M365Snapshot.SOURCE_SCHEDULED).scalar(),
         },
     }
-
-
-@bp.route("/m365/snapshots", methods=["POST"])
-@login_required
-def save_m365_snapshots():
-    """Retenção dos snapshots diários do Faturamento (1 a MAX_RETENTION_DAYS dias)."""
-    target = redirect(url_for("settings.index") + TAB_CONNECTION)
-    try:
-        days = int(request.form.get("snapshot_retention_days", ""))
-    except ValueError:
-        days = 0
-    if not 1 <= days <= MAX_RETENTION_DAYS:
-        flash(f"A retenção dos snapshots deve ficar entre 1 e {MAX_RETENTION_DAYS} dias.", "danger")
-        return target
-    config = m365.get_config()
-    config.snapshot_retention_days = days
-    config.updated_at = config.updated_at or datetime.utcnow()
-    db.session.commit()
-    removed = prune_snapshots(days)
-    flash(f"Snapshots diários guardados por {days} dia(s)."
-          + (f" {removed} snapshot(s) mais antigo(s) apagado(s)." if removed else ""), "success")
-    return target
 
 
 @bp.route("/m365/emails-fixos", methods=["POST"])

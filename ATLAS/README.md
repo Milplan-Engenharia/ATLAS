@@ -620,7 +620,7 @@ softwares mapeados espelham o Microsoft 365:
 - **Atualizar licenças agora** (permissão "Licenças de software") — tira um snapshot na hora
   (contas e licenças do Graph + view de colaboradores do Protheus, ligadas pelo e-mail; mesmo
   `faturamento.capture_snapshot`, ~15 s) com origem "Atualização de licenças (Contratados)"
-  (`M365Snapshot.SOURCE_LICENSES`, apagado pela mesma retenção dos diários) e roda a sincronização
+  (`M365Snapshot.SOURCE_LICENSES`, guardado como os diários) e roda a sincronização
   sobre ele. "Sincronizar com Microsoft 365" roda só sobre o último snapshot, sem nova leitura.
 
 **Lista de Contratados** — a coluna **Setor** (e o filtro) substitui Status: setor do colaborador
@@ -704,10 +704,9 @@ planilha de `Documentação/Faturamento Lattine/gerar_rateio_lattine.py`. Regras
 - **Snapshot diário** — tarefa `ATLAS - Snapshot Microsoft` (`scripts/sync_fontes.py snapshot
   --agendado`), padrão todos os dias às 18:00 (agenda em Configurações > Microsoft). Lê o Graph e
   a view do Protheus (sem CSV: a view precisa estar configurada) e grava com origem "agendado".
-  A cada execução apaga os snapshots diários mais antigos que a retenção
-  (`m365_config.snapshot_retention_days`, 1 a 180 dias, padrão 90, na mesma tela). Não apaga os
-  usados por um faturamento nem os tirados ou importados na tela. A lista dos snapshots fica em
-  Configurações > Licenças M365 (botão "Ver snapshots" no card da retenção); o "Novo snapshot"
+  Não há retenção: nenhum snapshot é apagado por tempo, só quando alguém exclui
+  (`m365_config.snapshot_retention_days` ficou no banco, sem uso). A lista dos snapshots fica em
+  Configurações > Licenças M365 (botão "Ver snapshots" no card dos snapshots diários); o "Novo snapshot"
   continua na tela inicial do Faturamento.
 - **Pedido** (`lattine_billings`, `lattine_billing_items`) — importação da planilha
   "PEDIDOS MILPLAN - <MÊS>_<AA>.xlsx": blocos "Nome da assinatura" e seção de cada um (anual,

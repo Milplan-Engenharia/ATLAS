@@ -1635,7 +1635,7 @@ class M365Config(db.Model):
     widget_interval_minutes = db.Column(db.Integer, nullable=False, default=1)
     alert_default = db.Column(db.Integer, nullable=False, default=0)
     show_unmapped_negative = db.Column(db.Boolean, nullable=False, default=True)
-    # Microsoft > Faturamento: dias que os snapshots diários ficam guardados (1 a 180).
+    # Sem uso: os snapshots do Microsoft não são mais apagados por tempo (não há retenção).
     snapshot_retention_days = db.Column(db.Integer, nullable=False, default=90)
     last_checked_at = db.Column(db.DateTime, nullable=True)  # UTC: última leitura (com ou sem erro)
     last_success_at = db.Column(db.DateTime, nullable=True)  # UTC: última leitura bem-sucedida
@@ -1808,10 +1808,10 @@ class M365Snapshot(db.Model):
 
     SOURCE_GRAPH = "graph"
     SOURCE_FILES = "arquivos"
-    # Snapshot diário da tarefa "ATLAS - Snapshot Microsoft": é o único apagado pela retenção
-    # (M365Config.snapshot_retention_days); os tirados ou importados na tela ficam até alguém excluir.
+    # Snapshot diário da tarefa "ATLAS - Snapshot Microsoft". Nenhum snapshot do Microsoft é
+    # apagado por tempo (sem retenção): ficam até alguém excluir.
     SOURCE_SCHEDULED = "agendado"
-    # Botão "Atualizar agora" de Softwares > Contratados: também entra na retenção dos diários.
+    # Botão "Atualizar agora" de Softwares > Contratados.
     SOURCE_LICENSES = "licencas"
     SOURCE_LABELS = {SOURCE_GRAPH: "Microsoft Graph", SOURCE_FILES: "Arquivos importados",
                      SOURCE_SCHEDULED: "Diário (agendado)", SOURCE_LICENSES: "Atualização de licenças (Contratados)"}

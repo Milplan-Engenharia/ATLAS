@@ -264,8 +264,7 @@ SOURCES: dict[str, Source] = {
             60,
             {"enabled": True, "frequency": SourceSchedule.FREQ_DAILY, "weekdays": "0,1,2,3,4,5,6", "send_time": "18:00"},
             help="Guarda contas, licenças, armazenamento dos sites e colaboradores do Protheus para o fechamento do "
-            "Microsoft > Faturamento. Os snapshots diários são apagados depois do tempo de retenção definido em "
-            "Configurações > Microsoft (os usados por um faturamento ficam).",
+            "Microsoft > Faturamento. Nenhum snapshot é apagado automaticamente.",
         ),
         Source(
             "emc_snapshot",

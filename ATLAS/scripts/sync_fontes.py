@@ -2,8 +2,8 @@
 comprovantes de entrega da EMC (e-mail -> desktops no Envio à Obra), a view do Protheus
 (licenças de software — Softwares > Contratados), as licenças do Microsoft 365
 (Microsoft > Movimentações de Licenças) ou o snapshot diário do ambiente Microsoft
-(Microsoft > Faturamento; tarefa "ATLAS - Snapshot Microsoft", também apaga os fora da retenção) ou o
-snapshot diário da API da EMC (tarefa "ATLAS - Snapshot EMC", idem).
+(Microsoft > Faturamento; tarefa "ATLAS - Snapshot Microsoft") ou o snapshot diário da API da EMC
+(tarefa "ATLAS - Snapshot EMC"); nenhum snapshot é apagado por tempo.
 
 Mesma sincronização do botão "Atualizar dados" das telas (`data_sync.sync_absolute` /
 `data_sync.sync_emc`) e do "Ler comprovantes agora" do Envio à Obra

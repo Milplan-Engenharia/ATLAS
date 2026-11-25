@@ -71,36 +71,23 @@
 
 <div class="card card-outline card-secondary mb-3" id="m365-snapshots">
     <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-camera me-1"></i>Snapshots diários (Faturamento)</h3></div>
-    <form method="post" action="{{ url_for('settings.save_m365_snapshots') }}">
+    <div>
         <div class="card-body">
             <p class="small text-secondary">A tarefa "ATLAS - Snapshot Microsoft" guarda todo dia (horário abaixo, padrão 18:00) as contas e licenças,
                 o armazenamento dos sites e os colaboradores do Protheus, para fechar o
                 <a href="{{ url_for('faturamento.index') }}">Microsoft &gt; Faturamento</a> com os dados de qualquer dia.
-                Snapshots diários mais antigos que a retenção são apagados a cada execução; os usados por um faturamento
-                e os tirados ou importados na tela não são apagados.</p>
-            <div class="row g-3 align-items-end">
-                <div class="col-sm-6 col-lg-3">
-                    <label for="m365_retention" class="form-label">Guardar os snapshots diários por</label>
-                    <div class="input-group">
-                        <input type="number" class="form-control" id="m365_retention" name="snapshot_retention_days"
-                               min="1" max="{{ snapshot_max_retention }}" required value="{{ cfg.snapshot_retention_days }}">
-                        <span class="input-group-text">dias</span>
-                    </div>
-                    <div class="form-text">De 1 a {{ snapshot_max_retention }} dias.</div>
-                </div>
-                <div class="col-sm-6 col-lg-9 small text-secondary">
-                    {{ snapshot_counts.diarios }} snapshot(s) diário(s) guardado(s){% if snapshot_counts.mais_antigo %}, o mais antigo de
-                    {{ snapshot_counts.mais_antigo|brt('%d/%m/%Y') }}{% endif %}.
-                </div>
+                Sem limite de dias: nenhum snapshot é apagado automaticamente; só sai o que alguém excluir na lista.</p>
+            <div class="small text-secondary">
+                {{ snapshot_counts.diarios }} snapshot(s) diário(s) guardado(s){% if snapshot_counts.mais_antigo %}, o mais antigo de
+                {{ snapshot_counts.mais_antigo|brt('%d/%m/%Y') }}{% endif %}.
             </div>
         </div>
         <div class="card-footer d-flex flex-wrap gap-2">
-            <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar retenção</button>
             <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#m365-snapshots-lista">
                 <i class="bi bi-list-ul me-1"></i>Ver snapshots <span class="badge text-bg-secondary ms-1">{{ m365_snapshots|length }}</span>
             </button>
         </div>
-    </form>
+    </div>
 </div>
 {{ source_schedule_card(source_schedules['snapshot']) }}
 
