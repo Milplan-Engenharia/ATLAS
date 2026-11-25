@@ -29,7 +29,7 @@
                             <input type="hidden" name="patrimonio" value="{{ item.patrimonio }}">
                             <input type="hidden" name="obs_{{ item.patrimonio }}" value="{{ obs }}">
                         </td>
-                        <td><code class="text-body">{{ item.serie }}</code></td>
+                        <td><code class="text-body">{{ item.serie|emc_serie }}</code></td>
                         <td>{{ item.device_name or '—' }}</td>
                         <td class="small">{{ obs or '—' }}</td>
                     </tr>

@@ -55,7 +55,7 @@
                 {% for i in removed %}
                 {% set r = i.remessa %}
                 <tr>
-                    <td class="ps-3 fw-semibold">{{ i.patrimonio }}<div class="small text-secondary">{{ i.serie or '' }}</div></td>
+                    <td class="ps-3 fw-semibold">{{ i.patrimonio }}<div class="small text-secondary">{{ i.serie|emc_serie }}</div></td>
                     <td class="small">{{ tipo_labels.get(i.tipo, '(não identificado)') }}<div class="text-secondary">{{ i.modelo or '' }}</div></td>
                     <td>{{ r.filial or '—' }}<div class="small text-secondary">contrato {{ r.numero_contrato or '?' }}</div></td>
                     <td class="small">NF {{ r.nf_numero }}{% if r.os_numero %}<div>O.S. {{ r.os_numero }}</div>{% endif %}</td>
@@ -114,7 +114,7 @@
                 {% set cands = candidates[i.id] %}
                 <tr>
                     <td class="ps-3"><input type="checkbox" class="form-check-input" name="item_id" value="{{ i.id }}" form="remover-form" data-item aria-label="Marcar {{ i.patrimonio }}"></td>
-                    <td class="fw-semibold">{{ i.patrimonio }}<div class="small text-secondary">{{ i.serie or '' }}</div></td>
+                    <td class="fw-semibold">{{ i.patrimonio }}<div class="small text-secondary">{{ i.serie|emc_serie }}</div></td>
                     <td class="small">
                         <form method="post" action="{{ url_for('locacao.item_tipo', item_id=i.id) }}" class="d-flex gap-1 mb-1">
                             <select name="tipo" class="form-select form-select-sm" style="max-width:130px" onchange="this.form.submit()" aria-label="Tipo">

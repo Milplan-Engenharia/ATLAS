@@ -27,7 +27,7 @@
 
     {% if item %}
     <h6 class="fw-semibold">Acompanhamento do dispositivo {{ item.patrimonio }}
-        <span class="fw-normal text-secondary">{{ item.device_name or '' }}{% if item.numero_serie %} · {{ item.numero_serie }}{% endif %}</span></h6>
+        <span class="fw-normal text-secondary">{{ item.device_name or '' }}{% if item.numero_serie %} · {{ item.numero_serie|emc_serie }}{% endif %}</span></h6>
     <div class="row g-2 mb-3">
         {% for step in timeline %}
         <div class="col-6 col-lg-3">
@@ -67,7 +67,7 @@
                     <td class="fw-semibold"><a href="#" data-devolucao="{{ url_for('devolucao.detalhe', request_id=req.id, item=i.id) }}">{{ i.patrimonio }}</a></td>
                     {# Linha selecionada: fundo azul claro também no tema escuro, então o número de série herda
                        a cor escura da linha (text-body o deixaria branco, sumindo no fundo). #}
-                    <td><code class="{{ 'text-reset' if is_selected else 'text-body' }}">{{ i.numero_serie or '—' }}</code></td>
+                    <td><code class="{{ 'text-reset' if is_selected else 'text-body' }}">{{ (i.numero_serie|emc_serie) or '—' }}</code></td>
                     <td>{{ i.device_name or '—' }}</td>
                     <td class="small">{{ i.modelo or '—' }}</td>
                     <td class="small">{{ i.observacao or '—' }}</td>

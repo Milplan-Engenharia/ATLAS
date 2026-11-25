@@ -54,7 +54,7 @@
                 </thead>
                 <tbody>
                     {% for i in items %}
-                    <tr data-item-row data-search="{{ [i.patrimonio, i.serie, i.device_name or '', i.modelo or '']|join(' ')|lower }}"
+                    <tr data-item-row data-search="{{ [i.patrimonio, i.serie|emc_serie, i.device_name or '', i.modelo or '']|join(' ')|lower }}"
                         class="{{ 'opacity-50' if i.open_request }}">
                         <td class="ps-3">
                             {% if i.open_request %}
@@ -65,7 +65,7 @@
                             {% endif %}
                         </td>
                         <td class="fw-semibold"><label for="pat_{{ loop.index }}" class="mb-0">{{ i.patrimonio }}</label></td>
-                        <td><code class="text-body">{{ i.serie }}</code></td>
+                        <td><code class="text-body">{{ i.serie|emc_serie }}</code></td>
                         <td>{{ i.device_name or '—' }}</td>
                         <td class="small">{{ i.tipo or '' }}<div class="text-secondary">{{ i.modelo or '' }}</div></td>
                         <td>

@@ -23,7 +23,7 @@
         <td style="border:1px solid #d0d0d0;">{{ item.request.numero }}</td>
         <td style="border:1px solid #d0d0d0;">{{ item.request.filial }}</td>
         <td style="border:1px solid #d0d0d0;"><strong>{{ item.patrimonio }}</strong></td>
-        <td style="border:1px solid #d0d0d0;">{{ item.numero_serie or '—' }}</td>
+        <td style="border:1px solid #d0d0d0;">{{ (item.numero_serie|emc_serie) or '—' }}</td>
         <td style="border:1px solid #d0d0d0;">{{ item.modelo or '—' }}</td>
         <td style="border:1px solid #d0d0d0;">{{ item.device_name or '—' }}</td>
         {% if not deleted_by %}<td style="border:1px solid #d0d0d0;color:#6c757d;">{{ labels.get(old, old) }}</td>{% endif %}

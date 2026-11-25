@@ -102,6 +102,11 @@ def create_app(config_class=Config):
     from atlas.acompanhamento_emc import brl_plain
 
     app.add_template_filter(brl_plain, "brl_plain")
+    # Número de série da API da EMC: sempre só os últimos 8 dígitos na tela (regra de
+    # atlas/emc_lookup.py; o banco guarda a série completa).
+    from atlas.emc_lookup import normalize_serial_key
+
+    app.add_template_filter(normalize_serial_key, "emc_serie")
     # Linha telefônica só com dígitos -> (31) 99999-9999.
     from atlas.telefonia import _phone
 

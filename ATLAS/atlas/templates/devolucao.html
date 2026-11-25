@@ -93,7 +93,7 @@
                     </td>
                     <td><a href="#" class="fw-semibold" data-devolucao="{{ url }}"
                         {% if r.id not in opened.ids %}data-devolucao-id="{{ r.id }}"{% set opened.ids = opened.ids + [r.id] %}{% endif %}>{{ i.patrimonio }}</a></td>
-                    <td><code class="text-body">{{ i.numero_serie or '—' }}</code></td>
+                    <td><code class="text-body">{{ (i.numero_serie|emc_serie) or '—' }}</code></td>
                     <td>{{ i.device_name or '—' }}</td>
                     <td>{{ r.filial }}</td>
                     <td><a href="#" class="text-reset" data-devolucao="{{ url }}" title="Abrir a solicitação de origem">{{ r.numero }}</a></td>

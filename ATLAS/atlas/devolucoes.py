@@ -516,7 +516,7 @@ def _descricoes(req: ReturnRequest) -> dict[str, str]:
 
 def _map_rows(req: ReturnRequest) -> list[list[str]]:
     desc = _descricoes(req)
-    return [[req.filial, i.patrimonio, i.numero_serie or "", desc.get(i.patrimonio, ""), i.device_name or "",
+    return [[req.filial, i.patrimonio, normalize_serial_key(i.numero_serie), desc.get(i.patrimonio, ""), i.device_name or "",
              i.observacao or ""] for i in req.items]
 
 

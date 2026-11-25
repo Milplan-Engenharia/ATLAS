@@ -7,6 +7,8 @@ from atlas.models import EmcContractBranch, EmcContractItem
 
 
 def normalize_serial_key(serial: str | None) -> str:
+    """Últimos 8 dígitos do número de série — chave de conciliação e também o que o ATLAS
+    exibe sempre que mostra a série da EMC (filtro Jinja `|emc_serie`)."""
     if not serial:
         return ""
     return serial.strip().upper()[-8:]

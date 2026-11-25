@@ -195,7 +195,7 @@
                 <tr>
                     <td class="ps-3 text-nowrap" title="{{ ('Ainda na situação anterior em ' ~ m.previous_on.strftime('%d/%m/%Y')) if m.previous_on }}">{{ m.detected_on.strftime('%d/%m/%Y') }}</td>
                     <td>{{ m.imobilizado or '—' }}</td>
-                    <td><code class="text-body">{{ m.serie }}</code></td>
+                    <td><code class="text-body" title="{{ m.serie }}">{{ m.serie|emc_serie }}</code></td>
                     <td class="small">{{ m.modelo or '—' }}</td>
                     <td class="text-nowrap"><i class="bi {{ m.kind_icon }} me-1"></i>{{ m.kind_label }}</td>
                     <td class="small">{{ m.origem_label }}</td>

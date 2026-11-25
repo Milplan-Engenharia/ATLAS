@@ -18,6 +18,7 @@ tudo de uma vez, já restrito.
 from datetime import date, datetime
 
 from atlas.device_type import RENTAL_LABELS, rental_tipo
+from atlas.emc_lookup import normalize_serial_key
 from atlas.models import (
     EmcContractBranch,
     EmcContractItem,
@@ -104,7 +105,7 @@ def build_panel(user=None) -> dict:
             continue
         itens.append({
             "o": obra,
-            "s": it.serie,
+            "s": normalize_serial_key(it.serie),
             "p": it.imobilizado or "",
             "m": it.modelo or "",
             "t": _tipo(it.modelo),
@@ -154,7 +155,7 @@ def _devolvidos(obra_of, visible, data_inicio_by_serie: dict, active_series: set
     for mv in saidas:
         obra = mv.filial_origem or obra_of(mv.contrato_origem)
         rows[mv.serie] = {
-            "o": obra, "s": mv.serie, "p": mv.imobilizado or "", "m": mv.modelo or "", "t": _tipo(mv.modelo),
+            "o": obra, "s": normalize_serial_key(mv.serie), "p": mv.imobilizado or "", "m": mv.modelo or "", "t": _tipo(mv.modelo),
             "di": data_inicio_by_serie.get(mv.serie), "ds": mv.detected_on.isoformat(), "st": STATUS_DEVOLVIDO,
             "fim": True,
         }
@@ -173,7 +174,7 @@ def _devolvidos(obra_of, visible, data_inicio_by_serie: dict, active_series: set
             continue
         ds = to_brasilia(item.concluded_at).date().isoformat() if concluded and item.concluded_at else None
         rows[serie] = {
-            "o": req.filial, "s": item.numero_serie or "", "p": item.patrimonio, "m": item.modelo or "",
+            "o": req.filial, "s": normalize_serial_key(item.numero_serie), "p": item.patrimonio, "m": item.modelo or "",
             "t": _tipo(item.modelo), "di": data_inicio_by_serie.get(item.numero_serie),
             "ds": ds, "st": ReturnRequest.STATUS_LABELS.get(item.status, item.status),
             "fim": concluded or (bool(item.numero_serie) and item.numero_serie not in active_series and ds is not None),
