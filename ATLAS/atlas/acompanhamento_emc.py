@@ -79,6 +79,45 @@ def _tipo(modelo: str | None) -> str:
     return RENTAL_LABELS.get(rental_tipo(modelo), TIPO_OUTROS)
 
 
+# --- "Atualizar dados" (só sede) ----------------------------------------------------------
+
+def refresh_all(username: str) -> list[tuple[str, str]]:
+    """Atualiza tudo o que o painel usa e devolve as mensagens (categoria, texto):
+    1. itens de contrato da EMC (cache: itens ativos, custos, aquisições, mês atual);
+    2. snapshot do dia (histórico mensal e devolvidos detectados nas saídas): substitui o do
+       mesmo dia feito por este botão, para não acumular, e processa as movimentações;
+    3. andamento das devoluções (view do Protheus + API da EMC).
+    Uma etapa com erro não impede as outras."""
+    from atlas.data_sync import sync_emc
+    from atlas.devolucoes import check_status
+    from atlas.emc_snapshots import EmcSnapshotError, delete_snapshot, fetch_items, save_snapshot
+    from atlas.extensions import db
+
+    messages = []
+    count, removed, error = sync_emc(username)
+    if error:
+        db.session.rollback()
+        messages.append(("danger", f"Itens de contrato da EMC: {error}"))
+    else:
+        db.session.commit()
+        extra = f" ({removed} removido(s))" if removed else ""
+        messages.append(("success", f"Itens de contrato da EMC: {count} item(ns) atualizados{extra}."))
+
+    try:
+        items = fetch_items()
+        for old in EmcSnapshot.query.filter_by(source=EmcSnapshot.SOURCE_PANEL, collected_on=today_brasilia()).all():
+            delete_snapshot(old)
+        snap = save_snapshot(items, username, EmcSnapshot.SOURCE_PANEL, "Atualizar dados (Acompanhamentos > EMC)")
+        messages.append(("success", f"Histórico: {snap.label} gravado ({snap.items_count} item(ns)); movimentações conferidas."))
+    except EmcSnapshotError as exc:
+        db.session.rollback()
+        messages.append(("danger", f"Histórico (snapshot da EMC): {exc}"))
+
+    result = check_status()
+    messages.append(("warning" if result.errors else "success", f"Devoluções: {result.summary}"))
+    return messages
+
+
 # --- painel ------------------------------------------------------------------------------
 
 def build_panel(user=None) -> dict:

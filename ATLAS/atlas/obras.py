@@ -72,6 +72,8 @@ SEDE_ONLY_ENDPOINTS = {
     "locacao.vaga_envio_obra",
     "locacao.reorganizar",
     "locacao.importar_xml",
+    # Acompanhamentos > EMC: o "Atualizar dados" é só da sede.
+    "acompanhamento_emc.atualizar",
 }
 
 

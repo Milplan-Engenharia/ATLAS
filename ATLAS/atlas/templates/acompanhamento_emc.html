@@ -2,13 +2,22 @@
 {% from "_ui.html" import info_box %}
 {% block title %}Acompanhamento EMC{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">Equipamentos locados da EMC por obra: custos, aquisições, devoluções e o limite mensal do orçamento de cada obra.
+<p class="text-secondary mb-0 small">Equipamentos locados da EMC por obra: custos, aquisições, devoluções, o limite mensal do orçamento e a evolução mensal de cada obra.
     {% if current_user.is_obra %}Só as suas obras.{% endif %}</p>
 {% endblock %}
 {% block page_actions %}
-<span class="small text-secondary" title="Última leitura da API de Itens de Contrato da EMC">
-    <i class="bi bi-arrow-repeat me-1"></i>Última atualização: {{ panel.updated or 'ainda não atualizado' }}
-</span>
+<div class="d-flex flex-wrap gap-2 align-items-center">
+    <span class="small text-secondary" title="Última leitura da API de Itens de Contrato da EMC">
+        <i class="bi bi-clock-history me-1"></i>Última atualização: {{ panel.updated or 'ainda não atualizado' }}
+    </span>
+    {% if not current_user.is_obra %}
+    <form method="post" action="{{ url_for('acompanhamento_emc.atualizar') }}" data-atualizar>
+        <button type="submit" class="btn btn-primary btn-sm"
+                title="Lê agora os itens de contrato da EMC, guarda o snapshot do dia (histórico mensal e devolvidos) e confere o andamento das devoluções">
+            <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados</button>
+    </form>
+    {% endif %}
+</div>
 {% endblock %}
 
 {% macro kpi(key, icon, color, label) -%}
@@ -69,7 +78,6 @@
     <div class="col">{{ kpi('Desktop', 'bi-pc-display', 'secondary', 'Desktops') }}</div>
     <div class="col">{{ kpi('Notebook', 'bi-laptop', 'secondary', 'Notebooks') }}</div>
     <div class="col">{{ kpi('Monitor', 'bi-display', 'secondary', 'Monitores') }}</div>
-    <div class="col" data-kpi-box="limite">{{ kpi('limite', 'bi-speedometer', 'success', 'Limite mensal') }}</div>
 </div>
 
 <div class="row g-3 mb-3">
@@ -143,27 +151,14 @@
             (<a href="{{ url_for('settings.index') }}#emc-filiais">Configurações &gt; EMC</a>){% endif %} · considera só o filtro de Obra</div>
     </div>
     <div class="card-body">
-        <div class="row g-4">
-            <div class="col-12 col-xxl-7">
-                <div class="d-flex flex-wrap gap-3 small text-secondary mb-2">
-                    <span><span class="lg-swatch bg-success"></span>até 90% do limite</span>
-                    <span><span class="lg-swatch bg-warning"></span>de 90% a 100%</span>
-                    <span><span class="lg-swatch bg-danger"></span>acima do limite</span>
-                    <span><span class="lg-swatch bg-secondary"></span>sem orçamento</span>
-                    <span><span class="lg-limit"></span>limite mensal</span>
-                </div>
-                <div data-compare></div>
-            </div>
-            <div class="col-12 col-xxl-5">
-                <div class="small fw-semibold mb-1">Evolução mensal (obras do filtro)</div>
-                <div class="d-flex flex-wrap gap-3 small text-secondary mb-1">
-                    <span><span class="lg-swatch" style="background:var(--bs-primary)"></span>locado no mês</span>
-                    <span><span class="lg-limit"></span>limite mensal (meses dentro do período previsto)</span>
-                </div>
-                <div class="emc-chart position-relative"><svg data-chart="evolucao" role="img" aria-label="Total locado por mês e limite mensal" width="100%" height="240"></svg></div>
-                <div class="small text-secondary">Meses anteriores: último snapshot diário da EMC do mês; mês atual: dados atuais.</div>
-            </div>
+        <div class="d-flex flex-wrap gap-3 small text-secondary mb-2">
+            <span><span class="lg-swatch bg-success"></span>até 90% do limite</span>
+            <span><span class="lg-swatch bg-warning"></span>de 90% a 100%</span>
+            <span><span class="lg-swatch bg-danger"></span>acima do limite</span>
+            <span><span class="lg-swatch bg-secondary"></span>sem orçamento</span>
+            <span><span class="lg-limit"></span>limite mensal</span>
         </div>
+        <div data-compare></div>
     </div>
     <div class="card-body p-0 border-top table-scroll">
         <table class="table table-sm table-hover align-middle mb-0 table-atlas text-nowrap" id="tb-limite">
@@ -172,6 +167,19 @@
                 <th class="text-end">Locado no mês</th><th class="text-end">Saldo do mês</th><th style="min-width:10rem">% do limite</th></tr></thead>
             <tbody></tbody>
         </table>
+    </div>
+</div>
+
+{# ---------------- Evolução mensal por obra ---------------- #}
+<div class="card card-outline card-primary mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-graph-up me-1"></i>Evolução mensal por obra</h3>
+        <div class="card-tools small text-secondary">Total locado no mês · considera só o filtro de Obra</div>
+    </div>
+    <div class="card-body emc-chart">
+        <div class="d-flex flex-wrap gap-3 small mb-2" data-evo-legend></div>
+        <div class="position-relative"><svg data-chart="evolucao" role="img" aria-label="Total locado por mês em cada obra" width="100%" height="320"></svg></div>
+        <div class="small text-secondary mt-1">Meses anteriores: último snapshot diário da EMC do mês; mês atual: dados atuais. Clique numa obra da legenda para filtrar.</div>
     </div>
 </div>
 {% endblock %}
@@ -192,11 +200,14 @@
 .emc-scroll { max-height: 340px; }
 .emc-kpis > .col { min-width: 9.5rem; }
 .emc-kpis .info-box-icon { width: 54px; font-size: 1.4rem; }
-.emc-chart { --grid: rgba(0,0,0,.08); --axis: #6c757d; }
-[data-bs-theme="dark"] .emc-chart { --grid: rgba(255,255,255,.1); --axis: #adb5bd; }
+.emc-chart { --grid: rgba(0,0,0,.08); --axis: #6c757d;
+  --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#6250d6; --s8:#e34948; --s9:#0aa5c4; --s10:#8a6d3b; --s11:#7f8c8d; --s12:#b23cc4; }
+[data-bs-theme="dark"] .emc-chart { --grid: rgba(255,255,255,.1); --axis: #adb5bd;
+  --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#22a822; --s7:#9085e9; --s8:#e66767; --s9:#2fb9d6; --s10:#b8955a; --s11:#a3adb0; --s12:#c76ad6; }
+.evo-legend-item { cursor: pointer; user-select: none; }
+.evo-legend-item .swatch { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: .35rem; }
 .emc-chart svg text { fill: var(--axis); font-size: 11px; }
 .emc-chart svg .bar { fill: var(--bs-primary); cursor: pointer; transition: opacity .15s; }
-.emc-chart svg .bar.dim { opacity: .3; }
 .emc-chart svg .bar:hover { opacity: .8; }
 .emc-chart svg text.val { fill: var(--bs-body-color); font-weight: 600; }
 #tb-obras tbody tr { cursor: pointer; }
@@ -205,7 +216,6 @@
 .lg-limit { display: inline-block; width: 3px; height: 12px; background: var(--bs-body-color); margin-right: .35rem; vertical-align: middle; }
 .cmp-row { display: grid; grid-template-columns: 4.5rem 1fr 15rem; align-items: center; gap: .75rem; padding: .3rem 0; cursor: pointer; border-radius: .25rem; }
 .cmp-row:hover { background: var(--bs-tertiary-bg); }
-.cmp-row.dim { opacity: .35; }
 .cmp-track { position: relative; height: 1.1rem; background: var(--bs-tertiary-bg); border-radius: .25rem; }
 .cmp-bar { position: absolute; left: 0; top: 0; bottom: 0; border-radius: .25rem; }
 .cmp-limit { position: absolute; top: -.2rem; bottom: -.2rem; width: 3px; background: var(--bs-body-color); border-radius: 1px; }
@@ -313,8 +323,7 @@ document.addEventListener("DOMContentLoaded", function () {
         el(svg, "line", {x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: "var(--grid)"});
         rows.forEach(function (r, i) {
             var h = (H - T - B) * r[1] / max, x = L + slot * i + (slot - bw) / 2;
-            var rect = el(svg, "rect", {x: x, y: H - B - h, width: bw, height: Math.max(1, h), rx: 2,
-                "class": "bar" + (F.o.length && F.o.indexOf(r[0]) === -1 ? " dim" : "")});
+            var rect = el(svg, "rect", {x: x, y: H - B - h, width: bw, height: Math.max(1, h), rx: 2, "class": "bar"});
             rect.addEventListener("click", function () { toggleObra(r[0]); });
             rect.addEventListener("mousemove", function (ev) { showTip(ev, "<strong>" + esc(r[0]) + "</strong>: " + num(r[1]) + " " + unit); });
             rect.addEventListener("mouseleave", hideTip);
@@ -344,12 +353,6 @@ document.addEventListener("DOMContentLoaded", function () {
     var budget = {};
     P.obras.forEach(function (o) { budget[o.o] = o; });
     function pctColor(p) { return p == null ? "secondary" : (p > 100 ? "danger" : (p >= 90 ? "warning" : "success")); }
-    function monthInPeriod(b, ym) {
-        if (!b) return false;
-        if (b.inicio && ym < b.inicio.slice(0, 7)) return false;
-        if (b.fim && ym > b.fim.slice(0, 7)) return false;
-        return true;
-    }
 
     function render() {
         syncMulti("o"); syncMulti("t");
@@ -406,6 +409,7 @@ document.addEventListener("DOMContentLoaded", function () {
         bars(document.querySelector('[data-chart="devolvidos"]'), countBy(devs.filter(function (d) { return d.fim && d.ds && d.ds >= d60; }), "o"), "item(ns)");
 
         renderCompare();
+        renderEvolution();
     }
 
     // ---------- locado no mês x limite (só o filtro de Obra) ----------
@@ -413,7 +417,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var locado = {};
         P.itens.forEach(function (i) { var a = locado[i.o] = locado[i.o] || {v: 0, n: 0}; a.v += i.v; a.n++; });
         var nomes = Array.from(new Set(Object.keys(locado).concat(P.obras.map(function (o) { return o.o; })))).sort(collator.compare);
-        var rows = nomes.map(function (o) {
+        var rows = nomes.filter(obraOk).map(function (o) {
             var b = budget[o], v = locado[o] ? locado[o].v : 0, lim = b && b.limite;
             return {o: o, b: b, v: v, n: locado[o] ? locado[o].n : 0, lim: lim, pct: lim ? v / lim * 100 : null};
         });
@@ -422,7 +426,7 @@ document.addEventListener("DOMContentLoaded", function () {
         box.innerHTML = "";
         rows.forEach(function (r) {
             var div = document.createElement("div");
-            div.className = "cmp-row" + (F.o.length && F.o.indexOf(r.o) === -1 ? " dim" : "");
+            div.className = "cmp-row";
             div.title = "Clique para filtrar a obra";
             var color = pctColor(r.pct);
             div.innerHTML = '<span class="fw-semibold small">' + esc(r.o) + '</span><div class="cmp-track"><div class="cmp-bar bg-' + color + '" style="width:' +
@@ -434,15 +438,7 @@ document.addEventListener("DOMContentLoaded", function () {
         });
         if (!rows.length) box.innerHTML = '<p class="text-secondary mb-0">Nenhuma obra.</p>';
 
-        // KPI do limite (obras do filtro, ou todas).
-        var sel = rows.filter(function (r) { return obraOk(r.o); });
-        var limTot = sel.reduce(function (s, r) { return s + (r.lim || 0); }, 0);
-        var vComLim = sel.filter(function (r) { return r.lim; }).reduce(function (s, r) { return s + r.v; }, 0);
-        var pctTot = limTot ? vComLim / limTot * 100 : null;
-        document.querySelector('[data-kpi="limite"]').textContent = limTot ? brl(limTot) : "—";
-        document.querySelector('[data-kpi-note="limite"]').textContent = limTot ? "locado: " + pctTot.toLocaleString("pt-BR", {maximumFractionDigits: 0}) + "% do limite" : "nenhuma obra com orçamento";
-        var icon = document.querySelector('[data-kpi-box="limite"] .info-box-icon');
-        icon.className = icon.className.replace(/text-bg-\w+/, "text-bg-" + pctColor(pctTot));
+        var sel = rows;
 
         // Tabela.
         fillTable("tb-limite", sel.map(function (r) {
@@ -456,48 +452,78 @@ document.addEventListener("DOMContentLoaded", function () {
                 '" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar bg-' + color + '" style="width:' + Math.min(100, r.pct) + '%"></div></div><span class="small fw-semibold">' +
                 r.pct.toLocaleString("pt-BR", {maximumFractionDigits: 0}) + "%</span></div>") + "</td></tr>";
         }), "Nenhuma obra.", 10);
-
-        renderEvolution();
     }
+
+    // Cor fixa por obra (ordem alfabética de todas as obras do usuário), para não trocar ao filtrar.
+    var obraColor = {};
+    obrasAll.forEach(function (o, i) { obraColor[o] = "var(--s" + (i % 12 + 1) + ")"; });
+    var mesLabel = function (ym) { return ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][+ym.slice(5) - 1] + "/" + ym.slice(2, 4); };
 
     function renderEvolution() {
         var svg = document.querySelector('[data-chart="evolucao"]');
-        svg.innerHTML = "";
-        var W = svg.clientWidth || 400, H = +svg.getAttribute("height"), T = 22, B = 26, L = 60, R = 8;
-        var months = P.historico.map(function (m) {
-            var v = 0, lim = 0;
-            Object.keys(m.obras).forEach(function (o) { if (obraOk(o)) v += m.obras[o].v; });
-            P.obras.forEach(function (b) { if (obraOk(b.o) && b.limite && monthInPeriod(b, m.mes)) lim += b.limite; });
-            return {mes: m.mes, v: v, lim: lim, dia: m.dia};
+        var legend = document.querySelector("[data-evo-legend]");
+        svg.innerHTML = ""; legend.innerHTML = "";
+        var W = svg.clientWidth || 600, H = +svg.getAttribute("height"), T = 14, B = 28, L = 72, R = 16;
+        var months = P.historico;
+        var obras = Array.from(new Set([].concat.apply([], months.map(function (m) { return Object.keys(m.obras); })))).filter(obraOk).sort(collator.compare);
+        if (!months.length || !obras.length) {
+            el(svg, "text", {x: W / 2, y: H / 2, "text-anchor": "middle"}).textContent = "Sem histórico para as obras do filtro.";
+            return;
+        }
+        var series = obras.map(function (o) {
+            return {o: o, color: obraColor[o] || "var(--s11)", pts: months.map(function (m) { return m.obras[o] ? m.obras[o].v : null; })};
         });
-        if (!months.length) return;
-        var max = Math.max.apply(null, months.map(function (m) { return Math.max(m.v, m.lim); }).concat([1])) * 1.1;
+        series.forEach(function (s) {
+            var item = document.createElement("span"); item.className = "evo-legend-item"; item.title = "Clique para filtrar a obra";
+            item.innerHTML = '<span class="swatch" style="background:' + s.color + '"></span>' + esc(s.o);
+            item.addEventListener("click", function () { toggleObra(s.o); });
+            legend.appendChild(item);
+        });
+        var max = Math.max.apply(null, [].concat.apply([], series.map(function (s) { return s.pts.filter(function (v) { return v != null; }); })).concat([1])) * 1.1;
         var step = Math.pow(10, Math.floor(Math.log10(max / 4)));
         [1, 2, 2.5, 5, 10].some(function (k) { if (max / (step * k) <= 5) { step *= k; return true; } return false; });
         max = Math.ceil(max / step) * step;
         var y = function (v) { return T + (1 - v / max) * (H - T - B); };
+        var n = months.length;
+        var x = function (i) { return n === 1 ? (L + W - R) / 2 : L + i * (W - L - R) / (n - 1); };
         for (var g = 0; g <= max + 1e-9; g += step) {
             el(svg, "line", {x1: L, x2: W - R, y1: y(g), y2: y(g), stroke: "var(--grid)"});
             el(svg, "text", {x: L - 6, y: y(g) + 4, "text-anchor": "end"}).textContent = brl(g);
         }
-        var slot = (W - L - R) / months.length, bw = Math.min(42, slot * .6);
-        var limPts = [];
-        months.forEach(function (m, i) {
-            var x = L + slot * i + (slot - bw) / 2;
-            var rect = el(svg, "rect", {x: x, y: y(m.v), width: bw, height: Math.max(1, y(0) - y(m.v)), rx: 2, "class": "bar"});
-            rect.addEventListener("mousemove", function (ev) {
-                showTip(ev, "<strong>" + m.mes.slice(5) + "/" + m.mes.slice(0, 4) + "</strong> (" + dmy(m.dia) + ")<br>Locado: " + brl2(m.v) +
-                    (m.lim ? "<br>Limite: " + brl2(m.lim) + " (" + (m.v / m.lim * 100).toLocaleString("pt-BR", {maximumFractionDigits: 0}) + "%)" : ""));
+        months.forEach(function (m, i) { el(svg, "text", {x: x(i), y: H - 8, "text-anchor": "middle"}).textContent = mesLabel(m.mes); });
+        series.forEach(function (s) {
+            var d = "", pen = false;
+            s.pts.forEach(function (v, i) {
+                if (v == null) { pen = false; return; }
+                d += (pen ? "L" : "M") + x(i) + "," + y(v); pen = true;
             });
-            rect.addEventListener("mouseleave", hideTip);
-            el(svg, "text", {x: x + bw / 2, y: y(m.v) - 5, "text-anchor": "middle", "class": "val"}).textContent = brl(m.v);
-            el(svg, "text", {x: x + bw / 2, y: H - 8, "text-anchor": "middle"}).textContent = m.mes.slice(5) + "/" + m.mes.slice(2, 4);
-            if (m.lim) limPts.push([L + slot * i, L + slot * (i + 1), y(m.lim)]);
+            if (d) el(svg, "path", {d: d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round"});
+            s.pts.forEach(function (v, i) { if (v != null) el(svg, "circle", {cx: x(i), cy: y(v), r: 3.5, fill: s.color, stroke: "var(--bs-body-bg)", "stroke-width": 1.5}); });
         });
-        limPts.forEach(function (p) {
-            el(svg, "line", {x1: p[0] + 2, x2: p[1] - 2, y1: p[2], y2: p[2], stroke: "var(--bs-body-color)", "stroke-width": 3, "stroke-linecap": "round"});
+        var cross = el(svg, "line", {y1: T, y2: H - B, stroke: "var(--axis)", "stroke-dasharray": "3 3", visibility: "hidden"});
+        var hit = el(svg, "rect", {x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent"});
+        hit.addEventListener("mousemove", function (ev) {
+            var px = ev.clientX - svg.getBoundingClientRect().left;
+            var i = n === 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round((px - L) / ((W - L - R) / (n - 1)))));
+            cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+            var rows = series.filter(function (s) { return s.pts[i] != null; }).sort(function (a, b) { return b.pts[i] - a.pts[i]; });
+            var total = rows.reduce(function (t, s) { return t + s.pts[i]; }, 0);
+            showTip(ev, "<strong>" + mesLabel(months[i].mes) + "</strong> <span class=\"text-secondary\">(" + dmy(months[i].dia) + ")</span>" +
+                rows.map(function (s) {
+                    return '<div class="d-flex justify-content-between gap-3"><span><span class="lg-swatch" style="background:' + s.color + '"></span>' + esc(s.o) +
+                        "</span><strong>" + brl(s.pts[i]) + "</strong></div>";
+                }).join("") + (rows.length > 1 ? '<div class="d-flex justify-content-between gap-3 border-top mt-1 pt-1"><span>Total</span><strong>' + brl(total) + "</strong></div>" : ""));
         });
+        hit.addEventListener("mouseleave", function () { cross.setAttribute("visibility", "hidden"); hideTip(); });
     }
+
+    // "Atualizar dados" pode levar alguns segundos: trava o botão para não enviar duas vezes.
+    var formAtualizar = document.querySelector("[data-atualizar]");
+    if (formAtualizar) formAtualizar.addEventListener("submit", function () {
+        var btn = formAtualizar.querySelector("button");
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Atualizando...';
+    });
 
     document.querySelector("#tb-obras tbody").addEventListener("click", function (ev) {
         var tr = ev.target.closest("tr[data-obra]");

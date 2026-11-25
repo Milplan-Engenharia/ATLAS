@@ -103,9 +103,11 @@ def delete_snapshot(snap: EmcSnapshot) -> None:
 
 
 def prune_snapshots(retention_days: int) -> int:
-    """Apaga os snapshots diários (agendados) com mais de `retention_days` dias. Faz commit."""
+    """Apaga os snapshots diários (agendados e os do "Atualizar dados" de Acompanhamentos > EMC)
+    com mais de `retention_days` dias. Faz commit."""
     limit = datetime.utcnow() - timedelta(days=retention_days)
-    old = EmcSnapshot.query.filter(EmcSnapshot.source == EmcSnapshot.SOURCE_SCHEDULED, EmcSnapshot.taken_at < limit).all()
+    old = EmcSnapshot.query.filter(EmcSnapshot.source.in_((EmcSnapshot.SOURCE_SCHEDULED, EmcSnapshot.SOURCE_PANEL)),
+                                   EmcSnapshot.taken_at < limit).all()
     for snap in old:
         EmcSnapshotItem.query.filter_by(snapshot_id=snap.id).delete()
         db.session.delete(snap)

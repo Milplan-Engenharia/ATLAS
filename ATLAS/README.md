@@ -741,15 +741,20 @@ das obras dele (a restrição é feita no servidor, antes de mandar os dados à 
   no navegador. Filtros compactos no topo (Patrimônio, N. Série, NF, Obra, Data Aquisição, Tipo) —
   **teste do formato menor**; se aprovado, vira o padrão dos demais módulos. Clicar numa obra (gráficos,
   Custo total por obra, comparativo) liga/desliga a obra no filtro.
-- Indicadores: custo mensal, dispositivos, custo médio por obra, desktops, notebooks, monitores e o
-  limite mensal (com o % locado). Tabelas: itens ativos, custo por obra, itens devolvidos (saídas
+- Indicadores: custo mensal, dispositivos, custo médio por obra, desktops, notebooks e monitores.
+  Filtrar uma obra tira as demais de toda a tela (nada fica só esmaecido). Tabelas: itens ativos, custo por obra, itens devolvidos (saídas
   detectadas nos snapshots + itens da Solicitar Devolução com o andamento). Gráficos: aquisições nos
   últimos 30 dias e devolvidos nos últimos 60 dias, por obra.
 - **Locado no mês x limite mensal**: em Configurações > EMC > Filiais x contrato cada obra tem início e
   final previstos, meses previstos (preenchidos pelas datas, ajustáveis) e valor total estimado de
   locação; limite mensal = valor total ÷ meses. Barras por obra (verde até 90%, amarelo 90–100%,
-  vermelho acima) e evolução mensal (último snapshot diário de cada mês; mês atual = cache). O limite
-  só conta nos meses dentro do período previsto. Esse bloco considera só o filtro de Obra.
+  vermelho acima) e tabela com o saldo do mês. Esse bloco considera só o filtro de Obra.
+- **Evolução mensal por obra** (fim da tela): gráfico de linhas com o total locado de cada obra por
+  mês (último snapshot diário de cada mês; mês atual = cache), só as obras do usuário/filtro.
+- **Atualizar dados** (só sede; rota barrada para o perfil Obra): relê os itens de contrato da EMC,
+  grava o snapshot do dia com a fonte "painel" (substitui o do mesmo dia feito pelo botão e entra na
+  retenção dos diários) — que alimenta o histórico mensal e os devolvidos — e confere o andamento das
+  devoluções (Protheus + EMC). Uma etapa com erro não impede as outras.
 
 ## Telefonia > Faturamento (rateio da conta das operadoras)
 

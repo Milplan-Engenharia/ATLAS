@@ -286,7 +286,11 @@ class EmcSnapshot(db.Model):
     # Snapshot diário da tarefa "ATLAS - Snapshot EMC": é o único apagado pela retenção
     # (EmcCredential.snapshot_retention_days); os tirados na tela ficam até alguém excluir.
     SOURCE_SCHEDULED = "agendado"
-    SOURCE_LABELS = {SOURCE_MANUAL: "Tirado na tela", SOURCE_SCHEDULED: "Diário (agendado)"}
+    # "Atualizar dados" de Acompanhamentos > EMC: um por dia (o novo substitui o do mesmo dia) e
+    # apagado pela retenção como os diários.
+    SOURCE_PANEL = "painel"
+    SOURCE_LABELS = {SOURCE_MANUAL: "Tirado na tela", SOURCE_SCHEDULED: "Diário (agendado)",
+                     SOURCE_PANEL: "Atualizar dados (Acompanhamento EMC)"}
 
     id = db.Column(db.Integer, primary_key=True)
     taken_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
