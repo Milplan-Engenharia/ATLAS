@@ -2,16 +2,15 @@
 
 Mesmo modelo dos snapshots do ambiente Microsoft (atlas/faturamento.py): a tarefa
 "ATLAS - Snapshot EMC" (scripts/sync_fontes.py emc_snapshot) guarda todo dia, no horário de
-Configurações, tudo o que a API devolveu — os campos conhecidos e o JSON completo de cada item —
-e apaga os diários mais antigos que a retenção (1 a MAX_RETENTION_DAYS dias). Os tirados na tela
-("Tirar snapshot agora") só saem quando alguém exclui.
+Configurações, tudo o que a API devolveu — os campos conhecidos e o JSON completo de cada item.
+Não há retenção: nenhum snapshot é apagado por tempo (diários, os tirados na tela e os do
+"Atualizar dados" de Acompanhamentos > EMC ficam até alguém excluir).
 
 Cada snapshot novo é comparado com o anterior para o histórico de movimentação dos itens entre
-obras (atlas/emc_movimentos.py, em Dispositivos > Geral), que fica guardado mesmo depois que a
-retenção apaga os snapshots.
+obras (atlas/emc_movimentos.py, em Dispositivos > Geral), que fica guardado mesmo se um snapshot
+for excluído.
 """
 import json
-from datetime import datetime, timedelta
 
 from atlas.emc_client import EmcApiError, EmcClient
 from atlas.emc_lookup import normalize_serial_key
@@ -19,9 +18,6 @@ from atlas.extensions import db
 from atlas.models import EmcCredential, EmcSnapshot, EmcSnapshotItem
 from atlas.security import decrypt_secret
 from atlas.timezone import today_brasilia
-
-MAX_RETENTION_DAYS = 180
-
 
 class EmcSnapshotError(Exception):
     pass
@@ -102,30 +98,10 @@ def delete_snapshot(snap: EmcSnapshot) -> None:
     db.session.commit()
 
 
-def prune_snapshots(retention_days: int) -> int:
-    """Apaga os snapshots diários (agendados e os do "Atualizar dados" de Acompanhamentos > EMC)
-    com mais de `retention_days` dias. Faz commit."""
-    limit = datetime.utcnow() - timedelta(days=retention_days)
-    old = EmcSnapshot.query.filter(EmcSnapshot.source.in_((EmcSnapshot.SOURCE_SCHEDULED, EmcSnapshot.SOURCE_PANEL)),
-                                   EmcSnapshot.taken_at < limit).all()
-    for snap in old:
-        EmcSnapshotItem.query.filter_by(snapshot_id=snap.id).delete()
-        db.session.delete(snap)
-    db.session.commit()
-    return len(old)
-
-
-def retention_days() -> int:
-    cred = db.session.get(EmcCredential, 1)
-    return (cred.snapshot_retention_days if cred else None) or 90
-
-
 def daily_snapshot(performed_by: str) -> str:
-    """Tarefa "ATLAS - Snapshot EMC": snapshot do dia e limpeza dos diários fora da retenção."""
+    """Tarefa "ATLAS - Snapshot EMC": snapshot do dia (nenhum é apagado por tempo)."""
     snap = capture_snapshot(performed_by, EmcSnapshot.SOURCE_SCHEDULED)
-    removed = prune_snapshots(retention_days())
-    return (f"{snap.label}: {snap.items_count} item(ns) em {snap.contracts_count} contrato(s); "
-            f"{removed} snapshot(s) diário(s) fora da retenção apagado(s).")
+    return f"{snap.label}: {snap.items_count} item(ns) em {snap.contracts_count} contrato(s)."
 
 
 def counts() -> dict:

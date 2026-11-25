@@ -273,8 +273,8 @@ SOURCES: dict[str, Source] = {
             "ATLAS - Snapshot EMC",
             60,
             {"enabled": True, "frequency": SourceSchedule.FREQ_DAILY, "weekdays": "0,1,2,3,4,5,6", "send_time": "18:00"},
-            help="Guarda tudo o que a API de Itens de Contrato devolveu no dia, para uso futuro. Os snapshots diários são "
-            "apagados depois do tempo de retenção definido acima (os tirados na tela ficam).",
+            help="Guarda tudo o que a API de Itens de Contrato devolveu no dia (histórico mensal do Acompanhamento EMC). "
+            "Nenhum snapshot é apagado automaticamente.",
         ),
         Source(
             "colaboradores",

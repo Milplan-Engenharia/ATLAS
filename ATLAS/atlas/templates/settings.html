@@ -363,30 +363,18 @@
 
         <div class="card card-outline card-secondary mb-3" id="emc-snapshots">
             <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-camera me-1"></i>Snapshots diários da API</h3></div>
-            <form method="post" action="{{ url_for('settings.save_emc_snapshots') }}">
+            <div>
                 <div class="card-body">
                     <p class="small text-secondary">A tarefa "ATLAS - Snapshot EMC" guarda todo dia (horário abaixo, padrão 18:00) tudo o que a
-                        API de Itens de Contrato devolveu — os campos e o item completo como veio da EMC —, para uso futuro (histórico do
-                        parque contratado). Snapshots diários mais antigos que a retenção são apagados a cada execução; os tirados na tela
-                        não são apagados.</p>
-                    <div class="row g-3 align-items-end">
-                        <div class="col-sm-6 col-lg-3">
-                            <label for="emc_retention" class="form-label">Guardar os snapshots diários por</label>
-                            <div class="input-group">
-                                <input type="number" class="form-control" id="emc_retention" name="snapshot_retention_days"
-                                       min="1" max="{{ emc_snapshot_max_retention }}" required value="{{ emc_cred.snapshot_retention_days or 90 }}">
-                                <span class="input-group-text">dias</span>
-                            </div>
-                            <div class="form-text">De 1 a {{ emc_snapshot_max_retention }} dias.</div>
-                        </div>
-                        <div class="col-sm-6 col-lg-9 small text-secondary">
-                            {{ emc_snapshot_counts.diarios }} snapshot(s) diário(s) guardado(s){% if emc_snapshot_counts.mais_antigo %}, o mais antigo de
-                            {{ emc_snapshot_counts.mais_antigo|brt('%d/%m/%Y') }}{% endif %}.
-                        </div>
+                        API de Itens de Contrato devolveu — os campos e o item completo como veio da EMC —, para o histórico do parque
+                        contratado (evolução mensal do Acompanhamento EMC). Sem limite de dias: nenhum snapshot é apagado
+                        automaticamente; só sai o que alguém excluir na lista.</p>
+                    <div class="small text-secondary">
+                        {{ emc_snapshot_counts.diarios }} snapshot(s) diário(s) guardado(s){% if emc_snapshot_counts.mais_antigo %}, o mais antigo de
+                        {{ emc_snapshot_counts.mais_antigo|brt('%d/%m/%Y') }}{% endif %}.
                     </div>
                 </div>
                 <div class="card-footer d-flex flex-wrap gap-2">
-                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar retenção</button>
                     <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#emc-snapshots-lista">
                         <i class="bi bi-list-ul me-1"></i>Ver snapshots <span class="badge text-bg-secondary ms-1">{{ emc_snapshots|length }}</span>
                     </button>
@@ -394,7 +382,7 @@
                     <button type="submit" form="emc-snapshot-novo" class="btn btn-outline-secondary"><i class="bi bi-camera me-1"></i>Tirar snapshot agora</button>
                     {% endif %}
                 </div>
-            </form>
+            </div>
             {% if emc_cred.is_configured() %}
             <form method="post" action="{{ url_for('settings.take_emc_snapshot') }}" id="emc-snapshot-novo"
                   onsubmit="return confirm('Ler a API da EMC agora e guardar um snapshot?');"></form>

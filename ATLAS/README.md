@@ -752,8 +752,8 @@ das obras dele (a restrição é feita no servidor, antes de mandar os dados à 
 - **Evolução mensal por obra** (fim da tela): gráfico de linhas com o total locado de cada obra por
   mês (último snapshot diário de cada mês; mês atual = cache), só as obras do usuário/filtro.
 - **Atualizar dados** (só sede; rota barrada para o perfil Obra): relê os itens de contrato da EMC,
-  grava o snapshot do dia com a fonte "painel" (substitui o do mesmo dia feito pelo botão e entra na
-  retenção dos diários) — que alimenta o histórico mensal e os devolvidos — e confere o andamento das
+  grava o snapshot do dia com a fonte "painel" (substitui o do mesmo dia feito pelo botão) — que
+  alimenta o histórico mensal e os devolvidos — e confere o andamento das
   devoluções (Protheus + EMC). Uma etapa com erro não impede as outras.
 
 ## Telefonia > Faturamento (rateio da conta das operadoras)
@@ -930,10 +930,10 @@ batendo pela chave de série — confirma que a regra dos últimos 8 dígitos es
 `atlas/emc_snapshots.py`, mesmo modelo dos snapshots do Microsoft: a tarefa `ATLAS - Snapshot EMC`
 (`scripts/sync_fontes.py emc_snapshot --agendado`, padrão todos os dias às 18:00, agenda em
 Configurações > Conexões > EMC) grava em `emc_snapshots`/`emc_snapshot_items` tudo o que
-`/v1/itenscontrato` devolveu (campos conhecidos + JSON completo do item em `raw`) e apaga os
-diários mais antigos que a retenção (`emc_credential.snapshot_retention_days`, 1 a 180, padrão 90).
-"Tirar snapshot agora" grava um manual, que só sai quando alguém exclui. Ainda sem uso além da
-lista: guardados para o histórico do parque contratado.
+`/v1/itenscontrato` devolveu (campos conhecidos + JSON completo do item em `raw`). Não há
+retenção: nenhum snapshot é apagado por tempo (diários, manuais e os do "Atualizar dados" ficam até
+alguém excluir na lista), para o histórico mensal do Acompanhamento EMC e as movimentações.
+`emc_credential.snapshot_retention_days` ficou no banco, sem uso.
 
 ## Fuso horário (horário de Brasília)
 

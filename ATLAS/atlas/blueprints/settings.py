@@ -118,7 +118,6 @@ def index():
         emc_snapshots=EmcSnapshot.query.order_by(EmcSnapshot.taken_at.desc()).all(),
         emc_snapshot_sources=EmcSnapshot.SOURCE_LABELS,
         emc_snapshot_counts=emc_snapshots.counts(),
-        emc_snapshot_max_retention=emc_snapshots.MAX_RETENTION_DAYS,
         branch_mappings=branch_mappings,
         regions=REGIONS,
         blacklist=[r for r in software_rules if r.list_type == SoftwareRule.BLACKLIST],
@@ -1174,27 +1173,6 @@ def test_emc():
 
 
 EMC_SNAPSHOTS = "#emc-snapshots"
-
-
-@bp.route("/emc/snapshots", methods=["POST"])
-@login_required
-def save_emc_snapshots():
-    """Retenção dos snapshots diários da API da EMC (1 a MAX_RETENTION_DAYS dias)."""
-    target = redirect(url_for("settings.index") + EMC_SNAPSHOTS)
-    try:
-        days = int(request.form.get("snapshot_retention_days", ""))
-    except ValueError:
-        days = 0
-    if not 1 <= days <= emc_snapshots.MAX_RETENTION_DAYS:
-        flash(f"A retenção dos snapshots deve ficar entre 1 e {emc_snapshots.MAX_RETENTION_DAYS} dias.", "danger")
-        return target
-    cred = _get_emc_credential()
-    cred.snapshot_retention_days = days
-    db.session.commit()
-    removed = emc_snapshots.prune_snapshots(days)
-    flash(f"Snapshots diários da EMC guardados por {days} dia(s)."
-          + (f" {removed} snapshot(s) mais antigo(s) apagado(s)." if removed else ""), "success")
-    return target
 
 
 @bp.route("/emc/snapshots/novo", methods=["POST"])
