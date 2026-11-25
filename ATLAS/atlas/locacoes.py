@@ -635,8 +635,22 @@ def children_by_parent(req: RentalRequest) -> dict[int, RentalSlot]:
     return {s.parent_slot_id: s for s in req.slots if s.parent_slot_id}
 
 
+def email_cc(req: RentalRequest) -> list[str]:
+    """Cópia do e-mail para a EMC: o solicitante e quem aprovou (sem repetir — a sede que abre
+    a solicitação é aprovada por ela mesma)."""
+    from atlas.models import User
+
+    cc = []
+    approver = User.query.filter_by(username=req.approved_by).first() if req.approved_by else None
+    for email in (req.requested_by_email, approver.email if approver else None):
+        if email and email.lower() not in (c.lower() for c in cc):
+            cc.append(email)
+    return cc
+
+
 def send_to_emc(req: RentalRequest, triggered_by: str) -> SendOutcome:
-    """Manda o e-mail da solicitação aprovada à EMC (cópia para o solicitante, "De Acordo" anexo).
+    """Manda o e-mail da solicitação aprovada à EMC (cópia para o solicitante e o aprovador,
+    "De Acordo" anexo).
     Deu certo: vagas em "Enviado à EMC". Falhou: fica "Aprovada — envio à EMC pendente" com o erro
     (a sede reenvia pelo pop-up). Faz commit."""
     from atlas.config import is_test_mode
@@ -652,12 +666,12 @@ def send_to_emc(req: RentalRequest, triggered_by: str) -> SendOutcome:
     subject = email_subject(req)
     error = None
     link = f"/locacao/?abrir={req.id}"
+    cc = email_cc(req)
     if is_test_mode():
         note = "Modo de teste: o e-mail para a EMC não foi enviado (o conteúdo é gerado normalmente)."
-        from atlas import avisos  # a cópia do solicitante aparece no sininho dele
+        from atlas import avisos  # a cópia (solicitante e aprovador) aparece no sininho deles
 
-        avisos.record(EmailLog.KIND_LOCACAO, [req.requested_by_email] if req.requested_by_email else [], subject,
-                      _wrap(email_html(req)), link=link, email_status="teste")
+        avisos.record(EmailLog.KIND_LOCACAO, cc, subject, _wrap(email_html(req)), link=link, email_status="teste")
     elif not to:
         error = "informe o e-mail para solicitações de locação em Configurações > Conexões > EMC"
     elif invalid_addresses(to):
@@ -671,12 +685,11 @@ def send_to_emc(req: RentalRequest, triggered_by: str) -> SendOutcome:
             with open(path, "rb") as fh:
                 attachments.append((req.de_acordo_name or os.path.basename(path), fh.read(),
                                     req.de_acordo_type or "application/octet-stream"))
-        cc = [req.requested_by_email] if req.requested_by_email else []
         result = _send_logged(EmailLog.KIND_LOCACAO, cred.locacao_account, to, subject, _wrap(email_html(req)),
                               triggered_by, filial=req.filial, cc=cc, attachments=attachments, link=link)
         if result.status != "ok":
             error = result.message
-        note = f"E-mail enviado para {', '.join(to)}" + (f", com cópia para {cc[0]}" if cc else "") + "."
+        note = f"E-mail enviado para {', '.join(to)}" + (f", com cópia para {', '.join(cc)}" if cc else "") + "."
     if error:
         req.send_error = error[:2000]
         _event(req, "email_erro", f"E-mail para a EMC não enviado: {error}", triggered_by, at=now)

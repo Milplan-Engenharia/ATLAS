@@ -242,6 +242,15 @@ class AprovacaoTests(LocacaoTestCase):
         self.assertEqual(req.status, R.STATUS_ENVIADA)
         self.assertTrue(all(s.status == S.STATUS_ENVIADO_EMC for s in req.slots))
 
+    def test_copia_para_solicitante_e_aprovador(self):
+        req = self.create(self.obra, [("notebook", 1)])
+        self.assertEqual(L.email_cc(req), [self.obra.email])
+        L.approve(req, self.sede)
+        self.assertEqual(L.email_cc(req), [self.obra.email, self.sede.email])
+        # Sede abre e se aprova: o e-mail dela vai uma vez só.
+        req2 = self.create(self.sede, [("notebook", 1)])
+        self.assertEqual(L.email_cc(req2), [self.sede.email])
+
     def test_rejeicao_exige_justificativa(self):
         req = self.create(self.obra, [("notebook", 1)])
         with self.assertRaises(L.LocacaoError):
@@ -831,7 +840,8 @@ class AvisosTests(LocacaoTestCase):
         self.assertIn("Enviado à EMC", notes[0].title)
         self.assertEqual(notes[0].email_status, "teste")
         self.assertEqual(notes[0].link, f"/locacao/?abrir={req.id}")
-        self.assertEqual(self._notes(self.sede), [])  # quem fez a mudança não é avisado
+        # Quem aprovou só recebe a cópia do e-mail à EMC; o aviso da vaga não vai para quem fez a mudança.
+        self.assertEqual([n.kind for n in self._notes(self.sede)], ["locacao"])
 
     def test_rejeicao_avisa_e_sininho_desligado_nao(self):
         req = self.create(self.obra, [("notebook", 1)])
