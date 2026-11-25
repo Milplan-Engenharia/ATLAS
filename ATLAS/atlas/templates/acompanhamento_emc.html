@@ -25,8 +25,8 @@
 {%- endmacro %}
 
 {% block content %}
-{# ---------------- Filtros compactos (teste: se agradar, vira o padrão dos módulos) ---------------- #}
-<div class="card mb-3 emc-filterbar">
+{# ---------------- Filtros (barra compacta, padrão do ATLAS: .atlas-filterbar em atlas.css) ---------------- #}
+<div class="card mb-3 atlas-filterbar">
     <div class="card-body py-2 px-3">
         <div class="d-flex flex-wrap align-items-end gap-2 gap-lg-3">
             <i class="bi bi-funnel-fill text-primary fs-5 me-1 align-self-center" aria-hidden="true"></i>
@@ -186,17 +186,6 @@
 
 {% block scripts %}
 <style>
-/* Filtros compactos (teste para o padrão do ATLAS). */
-.emc-filterbar .fb-field { display: flex; flex-direction: column; min-width: 8.5rem; }
-.emc-filterbar .fb-field > label { font-size: .72rem; color: var(--bs-secondary-color); margin-bottom: .1rem; line-height: 1.1; }
-.emc-filterbar .form-control-sm, .emc-filterbar .form-select-sm { font-size: .78rem; padding-top: .15rem; padding-bottom: .15rem; min-height: 1.75rem; }
-.emc-filterbar .fb-search { position: relative; }
-.emc-filterbar .fb-search input { padding-right: 1.6rem; }
-.emc-filterbar .fb-search .bi { position: absolute; right: .5rem; top: 50%; transform: translateY(-50%); font-size: .7rem; color: var(--bs-secondary-color); pointer-events: none; }
-.emc-filterbar .dropdown .form-select { min-width: 8.5rem; }
-.emc-filterbar .dropdown-menu { max-height: 280px; overflow-y: auto; min-width: 11rem; }
-.emc-filterbar .fb-active { border-color: var(--bs-primary); box-shadow: 0 0 0 .1rem rgba(var(--bs-primary-rgb), .25); }
-.emc-filterbar .btn-sm { font-size: .78rem; }
 .emc-scroll { max-height: 340px; }
 .emc-kpis > .col { min-width: 9.5rem; }
 .emc-kpis .info-box-icon { width: 54px; font-size: 1.4rem; }

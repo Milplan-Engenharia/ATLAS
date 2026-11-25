@@ -45,10 +45,13 @@
 {% if users %}
 <div class="card">
     <div class="card-header">
-        <div class="input-group input-group-sm" style="max-width: 420px;">
-            <span class="input-group-text"><i class="bi bi-search"></i></span>
-            <input type="search" class="form-control" id="user-search" placeholder="Pesquisar usuário pelo nome"
-                   aria-label="Pesquisar usuário pelo nome" autocomplete="off">
+        <div class="atlas-filterbar d-flex align-items-end gap-2">
+            <i class="bi bi-funnel-fill text-primary fs-5 me-1 align-self-center" aria-hidden="true"></i>
+            <div class="fb-field" style="min-width: 16rem;">
+                <label for="user-search">Usuário</label>
+                <div class="fb-search"><input type="search" class="form-control form-control-sm" id="user-search" placeholder="Pesquisar pelo nome"
+                       autocomplete="off"><i class="bi bi-search"></i></div>
+            </div>
         </div>
         <div class="card-tools small text-secondary" id="user-search-count">{{ users|length }} usuário(s)</div>
     </div>

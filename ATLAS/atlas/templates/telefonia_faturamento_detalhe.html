@@ -224,7 +224,8 @@
 <div class="card card-outline card-secondary mb-3">
     <div class="card-header">
         <h3 class="card-title fw-semibold"><i class="bi bi-telephone me-1"></i>Custos por linha <span class="badge text-bg-secondary ms-1">{{ result.lines|length }}</span></h3>
-        <div class="card-tools"><input type="search" class="form-control form-control-sm" placeholder="Filtrar linha, nome, centro de custo..." data-filtro-linhas style="width: 260px;"></div>
+        <div class="card-tools atlas-filterbar"><div class="fb-search" style="width: 260px;"><input type="search" class="form-control form-control-sm"
+            placeholder="Pesquisar linha, nome, centro de custo" aria-label="Pesquisar linha, nome ou centro de custo" data-filtro-linhas autocomplete="off"><i class="bi bi-search"></i></div></div>
     </div>
     <div class="card-body p-0 table-scroll" style="max-height: 65vh;">
         <table class="table table-hover table-sm align-middle mb-0 table-atlas" id="tabela-linhas">

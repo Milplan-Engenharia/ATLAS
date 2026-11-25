@@ -182,8 +182,7 @@
 
 {% if total_count %}
     {% call filter_card(url_for('modulo6.index'), clear_filters_url, filters,
-                        hidden=filter_hidden,
-                        collapsed=(secoes.filtros == 'recolhida') if secoes.filtros else None, secao='filtros') %}
+                        hidden=filter_hidden) %}
         {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
         {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
         {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
@@ -328,7 +327,7 @@
 
 {% block scripts %}
 <script>
-// Seções recolhíveis (Filtros, Instalados recentemente): grava no ATLAS, por usuário, se
+// Seção recolhível (Instalados recentemente): grava no ATLAS, por usuário, se
 // ficaram abertas ou recolhidas, para a tela abrir igual na próxima vez.
 document.addEventListener("DOMContentLoaded", function () {
     var url = "{{ url_for('modulo6.salvar_secao') }}";

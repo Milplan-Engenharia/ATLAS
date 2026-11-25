@@ -44,17 +44,24 @@ document.addEventListener("DOMContentLoaded", function () {
     });
 });
 
-// Filtros por opções (_filters.html::choice_filter): texto "N selecionado(s)" no botão.
+// Filtros por opções (_filters.html::choice_filter): "Todos", o nome da opção marcada ou
+// "N selecionados" no botão, com o destaque de filtro ativo (.fb-active).
 document.addEventListener("DOMContentLoaded", function () {
     document.querySelectorAll("[data-choice-filter]").forEach(function (box) {
         var button = box.querySelector("[data-bs-toggle='dropdown']");
         var checks = box.querySelectorAll("input[type=checkbox]");
         checks.forEach(function (cb) {
             cb.addEventListener("change", function () {
-                var n = Array.from(checks).filter(function (c) { return c.checked; }).length;
-                button.textContent = n ? n + " selecionado(s)" : "Todos";
+                var on = Array.from(checks).filter(function (c) { return c.checked; });
+                var label = on.length === 1 ? box.querySelector("label[for='" + on[0].id + "']") : null;
+                button.textContent = !on.length ? "Todos" : (label ? label.textContent.trim() : on.length + " selecionados");
+                button.classList.toggle("fb-active", on.length > 0);
             });
         });
+    });
+    // Campos de texto/data da barra de filtros: destaque enquanto têm valor.
+    document.querySelectorAll(".atlas-filterbar input[type=search], .atlas-filterbar input[type=date], .atlas-filterbar select").forEach(function (el) {
+        el.addEventListener("input", function () { el.classList.toggle("fb-active", !!el.value); });
     });
 });
 

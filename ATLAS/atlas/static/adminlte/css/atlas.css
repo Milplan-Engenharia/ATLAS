@@ -15,9 +15,21 @@ body { font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Robot
 .table-atlas td .small { line-height: 1.1; }
 .table-center th, .table-center td { text-align: center !important; }
 
-/* Filtro por opções: lista rolável dentro do dropdown. */
-.choice-filter .dropdown-menu { max-height: 280px; overflow-y: auto; min-width: 100%; }
-.choice-filter .dropdown-toggle { text-align: left; }
+/* Barra de filtros compacta (padrão do ATLAS, nascida em Acompanhamentos > EMC): rótulo pequeno
+   em cima de cada campo, campos lado a lado, ícone de funil à esquerda e ações à direita. */
+.atlas-filterbar .fb-field { display: flex; flex-direction: column; min-width: 8.5rem; max-width: 16rem; flex: 0 1 auto; }
+.atlas-filterbar .fb-field > label, .atlas-filterbar .fb-field > .fb-label {
+    font-size: .72rem; color: var(--bs-secondary-color); margin-bottom: .1rem; line-height: 1.1;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.atlas-filterbar .form-control-sm, .atlas-filterbar .form-select-sm { font-size: .78rem; padding-top: .15rem; padding-bottom: .15rem; min-height: 1.75rem; }
+.atlas-filterbar .fb-search { position: relative; }
+.atlas-filterbar .fb-search input { padding-right: 1.6rem; }
+.atlas-filterbar .fb-search .bi { position: absolute; right: .5rem; top: 50%; transform: translateY(-50%); font-size: .7rem; color: var(--bs-secondary-color); pointer-events: none; }
+.atlas-filterbar .dropdown .form-select { min-width: 8.5rem; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atlas-filterbar .dropdown-menu { max-height: 280px; overflow-y: auto; min-width: 11rem; }
+.atlas-filterbar .fb-active { border-color: var(--bs-primary); box-shadow: 0 0 0 .1rem rgba(var(--bs-primary-rgb), .25); }
+.atlas-filterbar .btn-sm { font-size: .78rem; }
+@media (max-width: 575.98px) { .atlas-filterbar .fb-field { flex: 1 1 calc(50% - .5rem); max-width: none; } }
 
 /* Barra de ações das listagens fica visível ao rolar. */
 .action-bar { position: sticky; bottom: 0; z-index: 2; }

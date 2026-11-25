@@ -1,31 +1,44 @@
-{# Macros de filtro (mesmos nomes de campo do ATLAS atual — ver atlas/table_filters.py). #}
+{# Macros de filtro (mesmos nomes de campo do ATLAS atual — ver atlas/table_filters.py).
+   Layout da barra compacta (.atlas-filterbar em atlas.css), usada dentro de _ui.html::filter_card. #}
 
-{% macro text_filter(name, label, value, placeholder='') %}
-<div class="col-12 col-sm-6 col-lg-4 col-xxl-3">
-    <label for="f_{{ name }}" class="form-label small mb-1">{{ label }}</label>
-    <input type="text" class="form-control form-control-sm" id="f_{{ name }}" name="f_{{ name }}"
-           value="{{ value }}" placeholder="{{ placeholder }}">
+{% macro text_filter(name, label, value, placeholder='Pesquisar') %}
+<div class="fb-field">
+    <label for="f_{{ name }}" title="{{ label }}">{{ label }}</label>
+    <div class="fb-search">
+        <input type="search" class="form-control form-control-sm {{ 'fb-active' if value }}" id="f_{{ name }}" name="f_{{ name }}"
+               value="{{ value }}" placeholder="{{ placeholder or 'Pesquisar' }}" autocomplete="off"><i class="bi bi-search"></i>
+    </div>
 </div>
 {% endmacro %}
 
-{# Filtro por opções: dropdown com caixas de marcar. Nenhuma marcada = sem filtro. #}
+{# Data (campo com o nome exato, sem o prefixo f_: ex. date_from do Registro). #}
+{% macro date_filter(name, label, value) %}
+<div class="fb-field">
+    <label for="{{ name }}">{{ label }}</label>
+    <input type="date" class="form-control form-control-sm {{ 'fb-active' if value }}" id="{{ name }}" name="{{ name }}" value="{{ value }}">
+</div>
+{% endmacro %}
+
+{# Filtro por opções: dropdown com caixas de marcar. Nenhuma marcada = sem filtro. O botão mostra
+   "Todos", o nome da opção (uma marcada) ou "N selecionados" — atualizado em atlas.js. #}
 {% macro choice_filter(name, label, options, selected) %}
-<div class="col-12 col-sm-6 col-lg-4 col-xxl-3">
-    <span class="form-label small mb-1 d-block">{{ label }}</span>
+{% set chosen = options|selectattr(0, 'in', selected)|list if selected else [] %}
+<div class="fb-field">
+    <span class="fb-label" id="f_{{ name }}_label" title="{{ label }}">{{ label }}</span>
     <div class="dropdown choice-filter" data-choice-filter>
-        <button type="button" class="form-select form-select-sm dropdown-toggle-split"
+        <button type="button" class="form-select form-select-sm text-start {{ 'fb-active' if selected }}" aria-labelledby="f_{{ name }}_label"
                 data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
-            {%- if selected -%}{{ selected|length }} selecionado(s){%- else -%}Todos{%- endif -%}
+            {%- if not selected -%}Todos{%- elif chosen|length == 1 -%}{{ chosen[0][1] }}{%- else -%}{{ selected|length }} selecionados{%- endif -%}
         </button>
-        <div class="dropdown-menu p-2">
+        <div class="dropdown-menu p-2 small">
             {% for value, text in options %}
             <div class="form-check">
                 <input class="form-check-input" type="checkbox" id="f_{{ name }}_{{ loop.index }}"
                        name="f_{{ name }}" value="{{ value }}" {{ 'checked' if value in selected }}>
-                <label class="form-check-label small" for="f_{{ name }}_{{ loop.index }}">{{ text }}</label>
+                <label class="form-check-label" for="f_{{ name }}_{{ loop.index }}">{{ text }}</label>
             </div>
             {% else %}
-            <span class="small text-secondary">Nenhuma opção disponível.</span>
+            <span class="text-secondary">Nenhuma opção disponível.</span>
             {% endfor %}
         </div>
     </div>

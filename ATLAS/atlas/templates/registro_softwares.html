@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_filters.html" import text_filter, choice_filter %}
+{% from "_filters.html" import text_filter, choice_filter, date_filter %}
 {% from "_ui.html" import filter_card, empty_state, registro_tabs, undo_notes with context %}
 {% block title %}Registro{% endblock %}
 {% block page_subtitle %}
@@ -20,14 +20,8 @@
     {{ choice_filter('action', 'Ação', filter_options.action, filters.action) }}
     {{ choice_filter('origin', 'Origem', filter_options.origin, filters.origin) }}
     {{ choice_filter('performed_by', 'Analista', filter_options.performed_by, filters.performed_by) }}
-    <div class="col-6 col-lg-2">
-        <label for="date_from" class="form-label small mb-1">Data de</label>
-        <input type="date" class="form-control form-control-sm" id="date_from" name="date_from" value="{{ date_from }}">
-    </div>
-    <div class="col-6 col-lg-2">
-        <label for="date_to" class="form-label small mb-1">Data até</label>
-        <input type="date" class="form-control form-control-sm" id="date_to" name="date_to" value="{{ date_to }}">
-    </div>
+    {{ date_filter('date_from', 'Data de', date_from) }}
+    {{ date_filter('date_to', 'Data até', date_to) }}
 {% endcall %}
 
 {% if logs %}

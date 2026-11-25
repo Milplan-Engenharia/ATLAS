@@ -738,7 +738,9 @@ das obras dele (a restrição é feita no servidor, antes de mandar os dados à 
 
 - Painel interativo no estilo Power BI: a tela recebe todos os dados de uma vez (JSON) e filtra/cruza
   no navegador. Filtros compactos no topo (Patrimônio, N. Série, NF, Obra, Data Aquisição, Tipo) —
-  **teste do formato menor**; se aprovado, vira o padrão dos demais módulos. Clicar numa obra (gráficos,
+  formato que virou o padrão de todos os filtros do ATLAS (`.atlas-filterbar` em atlas.css,
+  `_ui.html::filter_card` e `_filters.html`: barra sempre aberta, rótulo pequeno em cima de cada campo,
+  funil à esquerda, contador e Filtrar/Limpar filtros à direita). Clicar numa obra (gráficos,
   Custo total por obra, comparativo) liga/desliga a obra no filtro.
 - Indicadores: custo mensal, dispositivos, custo médio por obra, desktops, notebooks e monitores.
   Filtrar uma obra tira as demais de toda a tela (nada fica só esmaecido). Tabelas: itens ativos, custo por obra, itens devolvidos (saídas

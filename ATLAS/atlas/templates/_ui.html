@@ -64,34 +64,24 @@
     {% endif %}
 {% endmacro %}
 
-{# Card de filtros, recolhido quando nenhum filtro está aplicado.
-   Uso: {% call filter_card(url, clear_url, filters) %} ...campos... {% endcall %}
-   collapsed: True/False força recolhido/aberto (ex.: estado lembrado da tela Softwares);
-   secao: nome em data-secao, para a tela gravar quando o analista recolhe/expande. #}
-{% macro filter_card(action, clear_url, filters, hidden={}, extra_active=0, collapsed=None, secao=None) %}
+{# Barra de filtros compacta (padrão do ATLAS, mesmo visual de Acompanhamentos > EMC): campos
+   lado a lado com rótulo pequeno, funil à esquerda, contador e ações à direita. Sempre aberta.
+   Uso: {% call filter_card(url, clear_url, filters) %} ...campos de _filters.html... {% endcall %} #}
+{% macro filter_card(action, clear_url, filters, hidden={}, extra_active=0) %}
     {% set active = filters.values()|select|list|length + extra_active %}
-    {% set is_collapsed = (not active) if collapsed is none else collapsed %}
-    <form method="get" action="{{ action }}" class="card card-outline card-secondary mb-3 {{ 'collapsed-card' if is_collapsed }}"
-          {% if secao %}data-secao="{{ secao }}"{% endif %}>
+    <form method="get" action="{{ action }}" class="card mb-3 atlas-filterbar">
         {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
-        <div class="card-header">
-            <h3 class="card-title"><i class="bi bi-funnel me-1"></i>Filtros
-                {% if active %}<span class="badge text-bg-primary ms-1">{{ active }} ativo(s)</span>{% endif %}
-            </h3>
-            <div class="card-tools">
-                <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Mostrar/ocultar filtros">
-                    <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
-                    <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
-                </button>
+        <div class="card-body py-2 px-3">
+            <div class="d-flex flex-wrap align-items-end gap-2 gap-lg-3">
+                <i class="bi bi-funnel-fill text-primary fs-5 me-1 align-self-center" aria-hidden="true"></i>
+                {{ caller() }}
+                <div class="ms-auto d-flex align-items-center gap-2">
+                    {% if active %}<span class="badge text-bg-primary">{{ active }} ativo(s)</span>{% endif %}
+                    <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search me-1"></i>Filtrar</button>
+                    <a href="{{ clear_url }}" class="btn btn-outline-primary btn-sm"><i class="bi bi-eraser me-1"></i>Limpar filtros</a>
+                </div>
             </div>
         </div>
-        <div class="card-body">
-            <div class="row g-3">{{ caller() }}</div>
-        </div>
-        <div class="card-footer"><div class="d-flex gap-2">
-            <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search me-1"></i>Filtrar</button>
-            <a href="{{ clear_url }}" class="btn btn-outline-secondary btn-sm">Limpar filtros</a>
-        </div></div>
     </form>
 {% endmacro %}
 
