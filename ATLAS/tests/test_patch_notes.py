@@ -29,6 +29,7 @@ class TestConfig(Config):
     TEST_MODE = True
     TESTING = True
     BASE_URL = "https://atlas.exemplo.test"
+    NOVIDADES_ATIVAS = True  # descontinuadas (desligadas por padrão); os testes religam
 
 
 app = create_app(TestConfig)
@@ -317,6 +318,34 @@ class AccessTests(PatchNotesTestCase):
     def test_obra_endpoints(self):
         self.assertIn("novidades.*", OBRA_ENDPOINTS)
         self.assertFalse(any(e.startswith("novidades_editor") for e in OBRA_ENDPOINTS))
+
+    def test_disabled_hides_everything(self):
+        # Descontinuadas: com NOVIDADES_ATIVAS desligado nada aparece nem roda; os dados ficam.
+        admin = _user("admin9", admin=True)
+        edition = PatchNoteEdition(audience="obra", status=PatchNoteEdition.STATUS_PUBLISHED, period_start=date.today(),
+                                   period_end=date.today(), title="Edição", published_at=datetime.utcnow())
+        db.session.add(edition)
+        db.session.commit()
+        app.config["NOVIDADES_ATIVAS"] = False
+        try:
+            self.assertFalse(pn.shows_megaphone(admin))
+            self.assertEqual(pn.pending_drafts_count(admin), 0)
+            self.assertEqual(pn.run_scheduled(datetime.now()), [])
+            client = app.test_client()
+            self.login(client, admin)
+            for url in ["/novidades/", f"/novidades/edicao/{edition.id}", "/novidades/editor/",
+                        "/registro/novidades", "/registro/novidades/exportar.csv"]:
+                self.assertEqual(client.get(url).status_code, 404, url)
+            self.assertEqual(client.post("/configuracoes/patch-notes", data={}).status_code, 404)
+            for url in ["/configuracoes/", "/registro/", "/usuarios/novo"]:
+                page = client.get(url)
+                if page.status_code == 200:
+                    html = page.get_data(as_text=True)
+                    for marker in ("tab-patch-notes", "/novidades", "perm_patch_notes"):
+                        self.assertNotIn(marker, html, (url, marker))
+            self.assertIsNotNone(db.session.get(PatchNoteEdition, edition.id))
+        finally:
+            app.config["NOVIDADES_ATIVAS"] = True
 
     def test_permissions(self):
         obra = _user("obra1", perfil="obra", obras=["M.450"])

@@ -363,6 +363,9 @@ A partir daí, qualquer pessoa autorizada acessa **http://atlas.milplan.local:80
 
 ### Saída para as Novidades (patch notes)
 
+> Novidades **descontinuadas em 2026-11-27** (desligadas por padrão; `ATLAS_NOVIDADES=1` religa).
+> Esta seção e a seguinte só valem se forem religadas.
+
 O servidor precisa de saída HTTPS (443) para:
 
 - `generativelanguage.googleapis.com`: IA que escreve o rascunho (Google Gemini). Sem ela, o rascunho

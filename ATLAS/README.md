@@ -1019,6 +1019,15 @@ marcar Obra + Administrador. Regras em `atlas/obras.py`:
 
 ## Novidades (patch notes semanais)
 
+> **Descontinuadas em 2026-11-27.** Desligadas por padrão (`NOVIDADES_ATIVAS` em `atlas/config.py`,
+> variável `ATLAS_NOVIDADES`): rotas `/novidades*`, `/registro/novidades*` e `/configuracoes/patch-notes*`
+> respondem 404; somem o megafone, a aba Configurações > Patch notes, Registro > Novidades e a
+> permissão Editor no cadastro (o valor gravado não é alterado); agenda, importação do
+> `CHANGELOG_PACOTE.json` e `flask patchnotes-importar` não rodam; o `build_package.ps1` só gera o
+> changelog com `-Changelog`. Tabelas `patch_note_*` e imagens em `instance\patch_notes` ficam
+> intactas. Para religar: `ATLAS_NOVIDADES=1` no `.env` e reiniciar o serviço. O texto abaixo descreve
+> a funcionalidade quando ligada.
+
 Edições curtas sobre o que mudou no ATLAS. O **conteúdo** é focado no que mudou para o perfil **Obra**
 (Sede preparado, desligado), mas **todos** os usuários ativos (obra, sede, administradores) leem e recebem o aviso.
 Regras em `atlas/patch_notes.py`, IA em `atlas/patch_notes_ai.py`, telas em `atlas/blueprints/novidades.py`

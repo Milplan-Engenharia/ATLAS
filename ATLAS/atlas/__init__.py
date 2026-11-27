@@ -133,6 +133,7 @@ def create_app(config_class=Config):
     app.add_template_global(patch_notes.shows_megaphone, "novidades_visivel")
     app.add_template_global(patch_notes.unread_count, "novidades_nao_lidas")
     app.add_template_global(patch_notes.pending_drafts_count, "novidades_rascunhos")
+    app.add_template_global(patch_notes.enabled, "novidades_ativas")
     # Sininho do cabeçalho (atlas/avisos.py): notificações do usuário (todo e-mail que o ATLAS manda).
     from atlas import avisos as avisos_rules
 
@@ -406,9 +407,11 @@ def register_cli(app: Flask):
     def patchnotes_import(arquivo):
         """Importa um CHANGELOG_PACOTE.json para as implementações das Novidades (idempotente:
         commits já importados são ignorados). Implantado em = data desta importação."""
-        from atlas.patch_notes import import_changelog
+        from atlas.patch_notes import enabled, import_changelog
 
         with app.app_context():
+            if not enabled():
+                raise click.ClickException("Novidades descontinuadas (ATLAS_NOVIDADES desligado).")
             try:
                 new, existing = import_changelog(arquivo, "flask patchnotes-importar")
             except (ValueError, OSError) as exc:

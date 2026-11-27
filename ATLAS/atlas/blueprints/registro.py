@@ -2,7 +2,7 @@ import csv
 import io
 from datetime import datetime, timedelta
 
-from flask import Blueprint, Response, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from atlas.block_actions import freeze_devices, latest_success_by_device, remove_freeze
@@ -686,6 +686,10 @@ def _filtered_novidades_logs():
 @bp.route("/novidades")
 @login_required
 def novidades():
+    from atlas.patch_notes import enabled as novidades_ativas
+
+    if not novidades_ativas():
+        abort(404)
     from atlas.models import PatchNoteEdition, PatchNoteLog
 
     logs, total_count, filters, date_from, date_to, filter_options = _filtered_novidades_logs()
@@ -708,6 +712,10 @@ def novidades():
 @bp.route("/novidades/exportar.csv")
 @login_required
 def exportar_novidades_csv():
+    from atlas.patch_notes import enabled as novidades_ativas
+
+    if not novidades_ativas():
+        abort(404)
     from atlas.models import PatchNoteLog
 
     logs, *_ = _filtered_novidades_logs()

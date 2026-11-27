@@ -10,7 +10,8 @@
 
     O nssm.exe entra se estiver em installer\tools\nssm.exe ou for informado em -NssmPath.
 
-    CHANGELOG_PACOTE.json (Novidades / patch notes): commits desde o pacote anterior (hash,
+    CHANGELOG_PACOTE.json (Novidades / patch notes, DESCONTINUADAS em 2026-11-27): só com
+    -Changelog (e o ATLAS só o importa com ATLAS_NOVIDADES=1). Commits desde o pacote anterior (hash,
     data, autor, assunto, corpo, arquivos alterados) e o diff resumido de README.md e
     CONTEXTO_PROJETO.md no período. Base: o commit do pacote ATLAS-*.zip mais recente em
     -OutDir e em dist\ (ou -Desde <commit>); sem nenhum, 4695290. O ATLAS importa o arquivo na
@@ -24,6 +25,8 @@ param(
     [string]$OutDir,
     [string]$NssmPath,
     [switch]$NoWheels,
+    # Gera o CHANGELOG_PACOTE.json das Novidades (descontinuadas: desligado por padrão).
+    [switch]$Changelog,
     # Commit base do CHANGELOG_PACOTE.json (padrão: o do pacote anterior).
     [string]$Desde
 )
@@ -50,7 +53,8 @@ try {
     if ($LASTEXITCODE -ge 8) { throw "robocopy falhou (código $LASTEXITCODE)." }
     Set-Content -Path (Join-Path $stage "VERSION.txt") -Value $version -Encoding ASCII
 
-    # --- CHANGELOG_PACOTE.json (Novidades) ---
+    # --- CHANGELOG_PACOTE.json (Novidades; só com -Changelog) ---
+    if ($Changelog) {
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
     $base = $Desde
     if (-not $base) {
@@ -86,6 +90,7 @@ try {
     $json = ConvertTo-Json $changelog -Depth 6
     [IO.File]::WriteAllText((Join-Path $stage "CHANGELOG_PACOTE.json"), $json, (New-Object Text.UTF8Encoding $false))
     Write-Host "CHANGELOG_PACOTE.json: $($commits.Count) commit(s) desde $base."
+    }
 
     # Widget de Licenças compilado junto: o ATLAS o oferece para download em Microsoft >
     # Movimentações de Licenças (pasta widget\, com o config.json montado na hora do download).

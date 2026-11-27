@@ -20,6 +20,16 @@ from atlas.models import PatchNoteEdition, PatchNoteImage, PatchNoteItem, User
 
 bp = Blueprint("novidades", __name__, url_prefix="/novidades")
 editor_bp = Blueprint("novidades_editor", __name__, url_prefix="/novidades/editor")
+
+
+def _only_when_enabled():
+    # Novidades descontinuadas (config.NOVIDADES_ATIVAS): todas as rotas respondem 404.
+    if not pn.enabled():
+        abort(404)
+
+
+bp.before_request(_only_when_enabled)
+editor_bp.before_request(_only_when_enabled)
 editor_bp.before_request(require_permission("patch_notes"))
 
 IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}

@@ -36,7 +36,7 @@ def index():
     # e o login continua barrado com a mensagem de pedido recusado).
     hidden = {User.ACCESS_PENDING, User.ACCESS_REJECTED}
     return render_template("usuarios.html", users=[u for u in users if u.access_status not in hidden],
-                           pending=pending, permissions=User.PERMISSIONS, access_labels=User.ACCESS_LABELS)
+                           pending=pending, permissions=_permissions(), access_labels=User.ACCESS_LABELS)
 
 
 @bp.route("/<int:user_id>/aprovar", methods=["POST"])
@@ -74,9 +74,18 @@ def recusar(user_id):
     return redirect(url_for("usuarios.index"))
 
 
+def _permissions() -> dict:
+    """Permissões exibidas e gravadas no cadastro. "Editor" (Novidades) só com as Novidades ligadas."""
+    from atlas.patch_notes import enabled as novidades_ativas
+
+    if novidades_ativas():
+        return User.PERMISSIONS
+    return {k: v for k, v in User.PERMISSIONS.items() if k != "patch_notes"}
+
+
 def _form_context() -> dict:
     """Opções do formulário: permissões e obras (filiais do de-para da EMC + as já gravadas)."""
-    return {"permissions": User.PERMISSIONS, "perfis": User.PERFIL_LABELS, "obra_options": branch_names(),
+    return {"permissions": _permissions(), "perfis": User.PERFIL_LABELS, "obra_options": branch_names(),
             "password_allowed": entra_login.password_login_allowed(), "access_labels": User.ACCESS_LABELS}
 
 
@@ -205,7 +214,7 @@ def _apply_form(user: User, is_new: bool) -> list[str]:
     user.is_admin = is_admin
     user.perfil = perfil
     obra = perfil == User.PERFIL_OBRA
-    for perm in User.PERMISSIONS:
+    for perm in _permissions():  # oculta (Novidades desligadas) mantém o valor gravado
         # Perfil Obra não tem permissões de tela (só a seção Dispositivos).
         setattr(user, f"can_{perm}", not obra and form.get(f"perm_{perm}") == "on")
     wanted = set(obras) if obra else set()
@@ -242,7 +251,7 @@ class _FormEcho:
         self.email = form.get("email", "")
         self.active = form.get("active") == "on"
         self.is_admin = form.get("is_admin") == "on"
-        self.permissions = {perm for perm in User.PERMISSIONS if form.get(f"perm_{perm}") == "on"}
+        self.permissions = {perm for perm in _permissions() if form.get(f"perm_{perm}") == "on"}
         self.perfil = form.get("perfil", User.PERFIL_SEDE)
         self.obra_filiais = sorted({o for o in form.getlist("obras") if o})
         self.created_at = user.created_at

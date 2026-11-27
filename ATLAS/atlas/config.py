@@ -61,6 +61,11 @@ class Config:
     # nenhum bloqueio/desbloqueio de máquina no Absolute. Ver is_test_mode().
     TEST_MODE = os.environ.get("ATLAS_MODO_TESTE", "").strip().lower() in ("1", "true", "sim")
 
+    # Novidades (patch notes) DESCONTINUADAS em 2026-11-27: desligadas por padrão. Telas, megafone,
+    # aba de Configurações, Registro > Novidades, permissão Editor, agenda e importação do
+    # CHANGELOG_PACOTE.json ficam fora; tabelas e dados continuam no banco. ATLAS_NOVIDADES=1 religa.
+    NOVIDADES_ATIVAS = os.environ.get("ATLAS_NOVIDADES", "").strip().lower() in ("1", "true", "sim")
+
 
 TEST_MODE_MESSAGE = "ATLAS em modo de teste: bloqueio e desbloqueio de máquinas desabilitados."
 

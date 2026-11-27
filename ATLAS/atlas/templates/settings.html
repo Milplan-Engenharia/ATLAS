@@ -37,7 +37,7 @@
                     {{ menu_item('tab-email', 'bi-envelope-at', 'Contas de E-mail', email_accounts|length) }}
                     {{ menu_item('tab-contatos', 'bi-person-lines-fill', 'Contatos das Filiais') }}
                     {{ menu_item('tab-login', 'bi-person-lock', 'Login Microsoft') }}
-                    {{ menu_item('tab-patch-notes', 'bi-megaphone', 'Patch notes') }}
+                    {% if novidades_ativas() %}{{ menu_item('tab-patch-notes', 'bi-megaphone', 'Patch notes') }}{% endif %}
                     <div class="settings-menu-group"><i class="bi bi-plug"></i>Conexões</div>
                     {{ menu_item('tab-absolute', 'bi-shield-lock', 'Absolute') }}
                     {{ menu_item('tab-easy-inventory', 'bi-pc-display', 'Easy Inventory') }}
@@ -884,10 +884,12 @@
     </div>
 
     {# ---------------- Patch notes / Novidades (atlas/patch_notes.py) ---------------- #}
+    {% if novidades_ativas() %}
     <div class="tab-pane fade" id="tab-patch-notes" role="tabpanel">
         {{ pane_title('Geral', 'Patch notes') }}
         {% include "_settings_patch_notes.html" %}
     </div>
+    {% endif %}
 
     {# ---------------- Contatos das filiais (cadastro único dos alertas) ---------------- #}
     <div class="tab-pane fade" id="tab-contatos" role="tabpanel">

@@ -7,7 +7,7 @@ atlas/patch_notes.py.
 import json
 from datetime import date, datetime
 
-from flask import flash, redirect, request, url_for
+from flask import abort, flash, redirect, request, url_for
 from flask_login import current_user, login_required
 
 from atlas import patch_notes as pn
@@ -23,6 +23,8 @@ TAB = "#patch-notes"
 
 
 def settings_context() -> dict:
+    if not pn.enabled():
+        return {}
     cfg = pn.get_config()
     prefixes = pn.prefix_map(cfg)
     return {
@@ -57,6 +59,8 @@ def _parse_prefixes(text: str, screen_keys: set[str]) -> tuple[dict, list[str]]:
 @bp.route("/patch-notes", methods=["POST"])
 @login_required
 def save_patch_notes():
+    if not pn.enabled():
+        abort(404)
     cfg = pn.get_config()
     form = request.form
     provider = form.get("provider", cfg.provider)
@@ -117,6 +121,8 @@ def save_patch_notes():
 @bp.route("/patch-notes/testar", methods=["POST"])
 @login_required
 def test_patch_notes_ai():
+    if not pn.enabled():
+        abort(404)
     cfg = pn.get_config()
     cfg.last_test_at = datetime.utcnow()
     try:
@@ -133,6 +139,8 @@ def test_patch_notes_ai():
 @bp.route("/patch-notes/webhook-teste", methods=["POST"])
 @login_required
 def test_patch_notes_webhook():
+    if not pn.enabled():
+        abort(404)
     cfg = pn.get_config()
     if is_test_mode():
         flash(pn.TEST_MODE_TEAMS_MESSAGE, "warning")

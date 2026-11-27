@@ -299,9 +299,14 @@ def import_changelog(path: str, performed_by: str = "ATLAS (pacote)") -> tuple[i
     return new, existing
 
 
+def enabled() -> bool:
+    """Novidades descontinuadas: só funcionam com ATLAS_NOVIDADES=1 (config.NOVIDADES_ATIVAS)."""
+    return bool(current_app.config.get("NOVIDADES_ATIVAS"))
+
+
 def import_package_changelog() -> None:
     """Na subida do app: importa o CHANGELOG_PACOTE.json do pacote instalado, se houver."""
-    if not os.path.exists(CHANGELOG_FILE):
+    if not enabled() or not os.path.exists(CHANGELOG_FILE):
         return
     try:
         import_changelog(CHANGELOG_FILE)
@@ -806,7 +811,7 @@ def published_for(user):
 
 
 def shows_megaphone(user) -> bool:
-    return bool(user and user.is_authenticated)
+    return bool(enabled() and user and user.is_authenticated)
 
 
 def unread_count(user) -> int:
@@ -826,7 +831,7 @@ def unread_count(user) -> int:
 
 
 def pending_drafts_count(user) -> int:
-    if not (user and user.is_authenticated and user.has_permission("patch_notes")):
+    if not (enabled() and user and user.is_authenticated and user.has_permission("patch_notes")):
         return 0
     return PatchNoteEdition.query.filter_by(status=PatchNoteEdition.STATUS_DRAFT).count()
 
@@ -965,6 +970,9 @@ def notify_editors(edition: PatchNoteEdition) -> str:
 def run_scheduled(now_local: datetime | None = None) -> list[str]:
     """Chamado pela tarefa "ATLAS - E-mails" (notifications.run_scheduled)."""
     from atlas.agendamento import due_occurrence
+
+    if not enabled():
+        return []
 
     cfg = get_config()
     now_local = now_local or now_brasilia()

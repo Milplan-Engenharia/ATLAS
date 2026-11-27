@@ -332,7 +332,10 @@ cópia em `v1.0\instance\prototipo\`, bloqueios desativados, templates em
   passa a apontar para `v1.2\`. A v1.0 continua rodável (`run.py`/`serve.py`), mas com o banco
   congelado — nunca usar as duas para bloqueios reais ao mesmo tempo.
 
-### 4.14 Novidades — patch notes semanais (2026-11-19)
+### 4.14 Novidades — patch notes semanais (2026-11-19) — DESCONTINUADAS em 2026-11-27
+**Descontinuadas a pedido do usuário (2026-11-27):** tudo desligado por `ATLAS_NOVIDADES` (padrão
+desligado; telas 404, megafone/abas/permissão ocultos, agenda e importação paradas). Código, tabelas e
+dados mantidos; religar = `ATLAS_NOVIDADES=1`. Não usar mais as linhas `Obra:` como obrigação nos commits.
 Pedido (`PROMPT_PATCH_NOTES.md`): edições curtas sobre o que mudou no ATLAS, voltadas ao perfil
 **Obra** (Sede preparado, desligado). Ajuste do usuário: o conteúdo é focado na obra, mas **todos**
 os usuários ativos visualizam (megafone, tela, aviso no Teams e "quem leu"). Detalhes técnicos em `ATLAS/README.md`, "Novidades".
@@ -547,7 +550,7 @@ nova que liste máquinas, **siga o padrão já estabelecido**:
     Brasília — `{{ dt|brt }}` nos templates, `sami/timezone.py::format_brasilia` no Python.
     Pedido do usuário em 2026-09-29 ("todos os registros no horário de Brasília"); decidido
     não converter o banco para não mexer nos dados reais já gravados em UTC.
-14. **Convenção de commit (desde 2026-11-19)**: no fim da mensagem, uma linha
+14. **Convenção de commit (2026-11-19 a 2026-11-27; opcional desde que as Novidades foram descontinuadas)**: no fim da mensagem, uma linha
     `Obra: <texto em linguagem de usuário>` para cada mudança visível ao perfil Obra (e, quando o
     público Sede for ligado, `Sede: ...`). Frase para quem usa o sistema — o que a pessoa pode fazer
     agora e onde —, sem nomes técnicos, arquivos ou endereços e sem emojis. As Novidades
