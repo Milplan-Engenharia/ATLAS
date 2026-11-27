@@ -1072,23 +1072,41 @@ def save_emc_locacao():
 def edit_locacao_template():
     """Modelo do e-mail da Solicitar Locação para a EMC (mesma tela do modelo das inconformidades)."""
     from atlas import locacoes as L
+
+    return _rental_template_screen(L.KIND_LOCACAO)
+
+
+@bp.route("/emc/troca/modelo", methods=["GET", "POST"])
+@login_required
+def edit_troca_template():
+    """Modelo do e-mail da Troca (solicitação em que todas as vagas são Troca), editado à parte."""
+    from atlas import locacoes as L
+
+    return _rental_template_screen(L.KIND_TROCA)
+
+
+def _rental_template_screen(kind: str):
+    from atlas import locacoes as L
     from atlas.models import RentalRequest
 
+    troca = kind == L.KIND_TROCA
+    endpoint = "settings.edit_troca_template" if troca else "settings.edit_locacao_template"
+    default_subject, default_body = L.DEFAULTS[kind]
     cred = _get_emc_credential()
     if request.method == "POST":
         if request.form.get("action") == "restore":
-            cred.locacao_subject_template = None
-            cred.locacao_body_template = None
+            setattr(cred, f"{kind}_subject_template", None)
+            setattr(cred, f"{kind}_body_template", None)
             message = "Modelo padrão restaurado."
         else:
             subject = " ".join(request.form.get("subject", "").split())
             body = request.form.get("body", "").strip()
             if not subject or not body:
                 flash("O assunto e o corpo do e-mail não podem ficar em branco.", "danger")
-                return redirect(url_for("settings.edit_locacao_template"))
+                return redirect(url_for(endpoint))
             # Igual ao padrão: guarda vazio, para acompanhar melhorias futuras do modelo padrão.
-            cred.locacao_subject_template = None if subject == L.DEFAULT_SUBJECT else subject[:500]
-            cred.locacao_body_template = None if body == L.DEFAULT_BODY.strip() else body
+            setattr(cred, f"{kind}_subject_template", None if subject == default_subject else subject[:500])
+            setattr(cred, f"{kind}_body_template", None if body == default_body.strip() else body)
             message = "Modelo do e-mail salvo."
             missing = [name for name, text in (("numero", subject), ("aviso_chamado", body))
                        if not re.search(r"\{\{\s*" + name + r"\s*\}\}", text)]
@@ -1096,30 +1114,37 @@ def edit_locacao_template():
                 message += (" Sem " + " e ".join("{{ " + m + " }}" for m in missing) + ", o ATLAS acrescenta sozinho o "
                             "código da locação (assunto) e o aviso do TICKET (começo do corpo): a EMC precisa dele no "
                             "comprovante de entrega.")
-        cred.locacao_template_updated_at = datetime.utcnow()
-        cred.locacao_template_updated_by = current_user.username
+        setattr(cred, f"{kind}_template_updated_at", datetime.utcnow())
+        setattr(cred, f"{kind}_template_updated_by", current_user.username)
         db.session.commit()
         flash(message, "success")
-        return redirect(url_for("settings.edit_locacao_template"))
+        return redirect(url_for(endpoint))
 
-    recent = (RentalRequest.query.filter(RentalRequest.deleted_at.is_(None))
-              .order_by(RentalRequest.id.desc()).limit(30).all())
+    recent = [r for r in (RentalRequest.query.filter(RentalRequest.deleted_at.is_(None))
+                          .order_by(RentalRequest.id.desc()).limit(100).all())
+              if L.is_troca(r) == troca][:30]
+    subject = getattr(cred, f"{kind}_subject_template")
+    body = getattr(cred, f"{kind}_body_template")
     return render_template(
         "email_modelo.html",
-        page_title="Modelo do e-mail de solicitação de locação",
-        page_subtitle="E-mail enviado à EMC quando a solicitação é aprovada (Configurações > Conexões > EMC), "
-                      "com cópia para o solicitante e o \"De Acordo\" anexo.",
+        page_title="Modelo do e-mail de solicitação de troca" if troca else "Modelo do e-mail de solicitação de locação",
+        page_subtitle=("E-mail enviado à EMC quando é aprovada uma solicitação em que todas as vagas são Troca "
+                       "(Configurações > Conexões > EMC), com cópia para o solicitante e o aprovador. Com alguma "
+                       "vaga de Aquisição, vale o modelo da locação." if troca else
+                       "E-mail enviado à EMC quando a solicitação é aprovada (Configurações > Conexões > EMC), "
+                       "com cópia para o solicitante e o \"De Acordo\" anexo. Solicitação só de Troca usa o modelo "
+                       "da troca."),
         back_url=url_for("settings.index") + "#emc-locacao",
-        preview_url=url_for("settings.preview_locacao_template"),
+        preview_url=url_for("settings.preview_locacao_template", tipo=kind),
         preview_options=[("", "Exemplo (dados fictícios)")]
         + [(str(r.id), f"{r.numero} — {r.filial}") for r in recent],
         preview_selected="",
-        updated_at=cred.locacao_template_updated_at,
-        updated_by=cred.locacao_template_updated_by,
-        subject=cred.locacao_subject_template or L.DEFAULT_SUBJECT,
-        body=cred.locacao_body_template or L.DEFAULT_BODY,
-        is_default=not cred.locacao_subject_template and not cred.locacao_body_template,
-        placeholders=L.PLACEHOLDERS,
+        updated_at=getattr(cred, f"{kind}_template_updated_at"),
+        updated_by=getattr(cred, f"{kind}_template_updated_by"),
+        subject=subject or default_subject,
+        body=body or default_body,
+        is_default=not subject and not body,
+        placeholders=L.PLACEHOLDERS_BY_KIND[kind],
         hint="O código da locação vai sempre no assunto e o aviso {{ aviso_chamado }} sempre no corpo (se faltarem, "
              "o ATLAS acrescenta): é o código que a EMC informa no TICKET do comprovante de entrega, que liga a entrega "
              "à solicitação.",
@@ -1129,11 +1154,13 @@ def edit_locacao_template():
 @bp.route("/emc/locacao/modelo/previa", methods=["POST"])
 @login_required
 def preview_locacao_template():
-    """Pré-visualização (sem salvar) com o exemplo fictício ou uma solicitação existente."""
+    """Pré-visualização (sem salvar) com o exemplo fictício ou uma solicitação existente.
+    `?tipo=troca` = modelo da Troca."""
     from atlas import locacoes as L
     from atlas.models import RentalRequest
     from atlas.notifications import _wrap
 
+    kind = L.KIND_TROCA if request.args.get("tipo") == L.KIND_TROCA else L.KIND_LOCACAO
     req = None
     request_id = request.form.get("filial", type=int)
     if request_id:
@@ -1141,9 +1168,9 @@ def preview_locacao_template():
         if req is not None and req.deleted_at is not None:
             req = None
     example = req is None
-    req = req or L.example_request()
-    subject = L.email_subject(req, request.form.get("subject") or " ")
-    html = _wrap(L.email_html(req, request.form.get("body") or " "))
+    req = req or L.example_request(kind)
+    subject = L.email_subject(req, request.form.get("subject") or " ", kind=kind)
+    html = _wrap(L.email_html(req, request.form.get("body") or " ", kind=kind))
     note = ("Exemplo com dados fictícios." if example
             else f"Dados da solicitação {req.numero} ({req.status_label}).")
     return jsonify(subject=subject, html=html, note=note)

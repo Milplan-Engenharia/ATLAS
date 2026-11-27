@@ -771,6 +771,63 @@ class PerfilDeAcordoTests(LocacaoTestCase):
         req2 = self.create(self.sede, [("notebook", 1)])
         self.assertIn("segue anexo", L.email_html(req2))
 
+    def test_email_da_troca_usa_modelo_proprio(self):
+        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca",
+                                "patrimonio": "150001", "perfil": "alto_desempenho",
+                                "justificativa": "Tela quebrada e máquina lenta."}}
+        req = L.create_request("M.450", self._data([("notebook", 1)], slots), None, self.sede, ["M.450"])
+        db.session.commit()
+        self.assertTrue(L.is_troca(req))
+        self.assertRegex(L.email_subject(req), r"^\[ATLAS LOC-\d{6}\] Solicitação de troca de equipamento — M\.450$")
+        html = L.email_html(req)
+        self.assertIn("<strong>troca</strong>", html)
+        self.assertIn("150001", html)
+        self.assertIn("Tela quebrada e máquina lenta.", html)
+        self.assertIn("Notebook 1", html)
+        self.assertIn("TICKET (chamado)", html)
+        # Modelo da troca editado à parte: o da locação não muda o e-mail da troca, e vice-versa.
+        cred = db.session.get(EmcCredential, 1) or EmcCredential(id=1)
+        cred.locacao_body_template = "<p>LOCACAO</p>"
+        cred.troca_body_template = "<p>TROCA {{ patrimonios_troca }}</p><p>{{ justificativas }}</p>"
+        db.session.add(cred)
+        db.session.commit()
+        html = L.email_html(req)
+        self.assertIn("TROCA 150001", html)
+        self.assertIn("Notebook 1 (150001): Tela quebrada e máquina lenta.", html)
+        self.assertNotIn("LOCACAO", html)
+        aquisicao = self.create(self.sede, [("notebook", 1)])
+        self.assertFalse(L.is_troca(aquisicao))
+        self.assertIn("LOCACAO", L.email_html(aquisicao))
+
+    def test_marcador_colaboradores(self):
+        req = self.create(self.sede, [("notebook", 1), ("desktop", 1)])
+        html = L.email_html(req, "{{ colaboradores }}")
+        self.assertIn("Perfil do dispositivo", html)
+        self.assertIn("Notebook 1", html)
+        self.assertIn("Monitor do Desktop 1", html)
+        self.assertIn("Colaborador Teste notebook 1", html)
+        self.assertIn("Padrão", html)
+        self.assertIn("{{ colaboradores }}", L.DEFAULT_BODY)
+
+    def test_tela_do_modelo_da_troca(self):
+        admin = _user("admin1", admin=True)
+        client = app.test_client()
+        self.login(client, admin)
+        self.assertEqual(client.get("/configuracoes/emc/troca/modelo").status_code, 200)
+        exemplo = client.post("/configuracoes/emc/locacao/modelo/previa?tipo=troca",
+                              data={"subject": L.DEFAULT_TROCA_SUBJECT, "body": L.DEFAULT_TROCA_BODY}).get_json()
+        self.assertIn("Solicitação de troca", exemplo["subject"])
+        self.assertIn("100001", exemplo["html"])
+        self.assertIn("modelagem 3D", exemplo["html"])
+        client.post("/configuracoes/emc/troca/modelo", data={"subject": "Troca {{ numero }}", "body": "<p>Corpo</p>"})
+        cred = db.session.get(EmcCredential, 1)
+        db.session.refresh(cred)
+        self.assertEqual(cred.troca_subject_template, "Troca {{ numero }}")
+        self.assertIsNone(cred.locacao_subject_template)
+        client.post("/configuracoes/emc/troca/modelo", data={"action": "restore"})
+        db.session.refresh(cred)
+        self.assertIsNone(cred.troca_subject_template)
+
     def test_tela_do_formulario(self):
         client = app.test_client()
         self.login(client, self.sede)

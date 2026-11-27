@@ -1149,9 +1149,15 @@ que só avança). Número sequencial `LOC-000123` (`rental_requests.id`).
   "Modelo do e-mail" (mesma tela do modelo das inconformidades, `templates/email_modelo.html`):
   marcadores `{{ numero }}`, `{{ filial }}`, `{{ contrato }}`, `{{ solicitante }}`,
   `{{ solicitante_email }}`, `{{ data }}`, `{{ total }}`, `{{ aviso_chamado }}`, `{{ dados }}`, `{{ itens }}`,
-  `{{ vagas }}` e `{{ observacao }}` (tabelas em `templates/email/locacao_emc_blocos.html`),
+  `{{ colaboradores }}` (vaga, matrícula e nome do colaborador e perfil do dispositivo), `{{ vagas }}` e
+  `{{ observacao }}` (tabelas em `templates/email/locacao_emc_blocos.html`),
   pré-visualização ao vivo com um exemplo fictício ou uma solicitação existente, "Restaurar
-  padrão"; vazio no banco = padrão de `locacoes.DEFAULT_SUBJECT/DEFAULT_BODY`. "Ver e-mail para
+  padrão"; vazio no banco = padrão de `locacoes.DEFAULT_SUBJECT/DEFAULT_BODY`. **Troca tem modelo
+  próprio**: solicitação em que todas as vagas são Troca (`locacoes.is_troca`; monitores gerados não
+  contam) usa "Modelo do e-mail de troca" (`/configuracoes/emc/troca/modelo`, colunas
+  `emc_credential.troca_*`, padrão `DEFAULT_TROCA_SUBJECT/BODY`), que diz que é troca e traz
+  `{{ trocas }}` (vaga, patrimônio a substituir, colaborador, perfil e justificativa do solicitante),
+  `{{ patrimonios_troca }}` e `{{ justificativas }}`; com alguma vaga de Aquisição vale o da locação. "Ver e-mail para
   a EMC" no pop-up mostra o e-mail daquela solicitação sem enviar. Falhou ou falta configuração: fica "Aprovada — envio à EMC pendente" e a
   sede reenvia pelo pop-up. **Modo de teste: nada é enviado** (o fluxo segue, com evento
   avisando).

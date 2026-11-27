@@ -91,6 +91,11 @@ _COLUMNS = [
     ("emc_credential", "locacao_body_template", "TEXT"),
     ("emc_credential", "locacao_template_updated_at", "DATETIME"),
     ("emc_credential", "locacao_template_updated_by", "VARCHAR(80)"),
+    # Modelo do e-mail da Troca (solicitação só com vagas de Troca), editado à parte.
+    ("emc_credential", "troca_subject_template", "VARCHAR(500)"),
+    ("emc_credential", "troca_body_template", "TEXT"),
+    ("emc_credential", "troca_template_updated_at", "DATETIME"),
+    ("emc_credential", "troca_template_updated_by", "VARCHAR(80)"),
     ("emc_remessa_itens", "chamado", "VARCHAR(60)"),
     ("rental_slots", "perfil", "VARCHAR(20)"),
     # Acompanhamentos > EMC: orçamento de locação por obra (Configurações > EMC).

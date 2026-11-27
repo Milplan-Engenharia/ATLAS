@@ -269,6 +269,11 @@ class EmcCredential(db.Model):
     locacao_body_template = db.Column(db.Text, nullable=True)
     locacao_template_updated_at = db.Column(db.DateTime, nullable=True)
     locacao_template_updated_by = db.Column(db.String(80), nullable=True)
+    # Modelo do e-mail da Troca (solicitação em que todas as vagas são Troca), editado à parte.
+    troca_subject_template = db.Column(db.String(500), nullable=True)
+    troca_body_template = db.Column(db.Text, nullable=True)
+    troca_template_updated_at = db.Column(db.DateTime, nullable=True)
+    troca_template_updated_by = db.Column(db.String(80), nullable=True)
 
     locacao_account = db.relationship("EmailAccount")
 

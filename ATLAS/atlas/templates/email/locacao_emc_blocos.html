@@ -1,5 +1,5 @@
 {# Blocos do e-mail da solicitação de locação para a EMC: viram os marcadores {{ dados }},
-   {{ itens }} e {{ vagas }} do modelo editável (atlas/locacoes.py::email_values). Sem links do
+   {{ itens }}, {{ colaboradores }}, {{ vagas }} e {{ trocas }} dos modelos editáveis (atlas/locacoes.py::email_values). Sem links do
    ATLAS: quem recebe é o fornecedor. #}
 {% set th = 'border:1px solid #d0d0d0;text-align:left;background:#f2f2f2;' %}
 {% set td = 'border:1px solid #d0d0d0;' %}
@@ -40,6 +40,39 @@
         <td style="{{ td }}">{{ s.motivo_label }}</td>
         <td style="{{ td }}">{{ s.patrimonio_substituir or '—' }}</td>
         <td style="{{ td }}">{{ s.justificativa or '—' }}</td>
+    </tr>
+    {% endfor %}
+</table>
+{%- endmacro %}
+
+{# {{ colaboradores }}: vaga, matrícula e nome do colaborador e perfil do dispositivo (rows = locacoes.vaga_rows). #}
+{% macro colaboradores(rows) -%}
+<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin-bottom:12px;">
+    <tr><th style="{{ th }}">Vaga</th><th style="{{ th }}">Matrícula</th><th style="{{ th }}">Nome do colaborador</th>
+        <th style="{{ th }}">Perfil do dispositivo</th></tr>
+    {% for r in rows %}
+    <tr>
+        <td style="{{ td }}">{{ r.vaga }}</td>
+        <td style="{{ td }}">{{ r.matricula or '—' }}</td>
+        <td style="{{ td }}">{{ r.nome or '—' }}</td>
+        <td style="{{ td }}">{{ r.perfil or '—' }}</td>
+    </tr>
+    {% endfor %}
+</table>
+{%- endmacro %}
+
+{# {{ trocas }} (modelo da Troca): só as vagas com patrimônio a substituir. #}
+{% macro trocas(rows) -%}
+<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin-bottom:12px;">
+    <tr><th style="{{ th }}">Vaga</th><th style="{{ th }}">Patrimônio a substituir</th><th style="{{ th }}">Colaborador</th>
+        <th style="{{ th }}">Perfil do dispositivo</th><th style="{{ th }}">Justificativa do solicitante</th></tr>
+    {% for r in rows %}
+    <tr>
+        <td style="{{ td }}">{{ r.vaga }}</td>
+        <td style="{{ td }}"><strong>{{ r.patrimonio }}</strong></td>
+        <td style="{{ td }}">{{ r.colaborador or '—' }}</td>
+        <td style="{{ td }}">{{ r.perfil or '—' }}</td>
+        <td style="{{ td }}">{{ r.justificativa or '—' }}</td>
     </tr>
     {% endfor %}
 </table>

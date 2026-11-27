@@ -516,8 +516,12 @@ class SendOutcome:
     message: str
 
 
-# Modelo do e-mail para a EMC (Configurações > Conexões > EMC > "Modelo do e-mail"): assunto e
-# corpo com marcadores {{ nome }}, como o das inconformidades. Vazio no banco = este padrão.
+# Modelos do e-mail para a EMC (Configurações > Conexões > EMC): assunto e corpo com marcadores
+# {{ nome }}, como o das inconformidades. Dois modelos, editados à parte: o da locação e o da Troca
+# (solicitação em que todas as vagas são Troca, `is_troca`). Vazio no banco = o padrão abaixo.
+KIND_LOCACAO = "locacao"
+KIND_TROCA = "troca"
+
 DEFAULT_SUBJECT = "[ATLAS {{ numero }}] Solicitação de locação — {{ filial }}"
 DEFAULT_BODY = """<p>Prezados,</p>
 <p>Solicitamos a locação dos equipamentos abaixo para a filial <strong>{{ filial }}</strong>.</p>
@@ -525,11 +529,26 @@ DEFAULT_BODY = """<p>Prezados,</p>
 {{ dados }}
 <p style="margin-bottom:4px;"><strong>Itens</strong></p>
 {{ itens }}
+<p style="margin-bottom:4px;"><strong>Colaboradores</strong></p>
+{{ colaboradores }}
 <p style="margin-bottom:4px;"><strong>Vagas (colaborador de cada equipamento)</strong></p>
 {{ vagas }}
 {{ observacao }}
 {{ de_acordo }}
 <p>Atenciosamente,<br>TI — MILPLAN ENGENHARIA S.A.</p>"""
+
+DEFAULT_TROCA_SUBJECT = "[ATLAS {{ numero }}] Solicitação de troca de equipamento — {{ filial }}"
+DEFAULT_TROCA_BODY = """<p>Prezados,</p>
+<p>Solicitamos a <strong>troca</strong> dos equipamentos abaixo da filial <strong>{{ filial }}</strong>:
+os patrimônios indicados serão substituídos e devolvidos à EMC.</p>
+{{ aviso_chamado }}
+{{ dados }}
+<p style="margin-bottom:4px;"><strong>Equipamentos a trocar</strong></p>
+{{ trocas }}
+{{ observacao }}
+<p>Atenciosamente,<br>TI — MILPLAN ENGENHARIA S.A.</p>"""
+
+DEFAULTS = {KIND_LOCACAO: (DEFAULT_SUBJECT, DEFAULT_BODY), KIND_TROCA: (DEFAULT_TROCA_SUBJECT, DEFAULT_TROCA_BODY)}
 
 # Pedido à EMC para devolver o código no comprovante: é o que liga a entrega à solicitação. Se o
 # modelo personalizado tirar o aviso, `email_html` o põe de volta no começo do corpo.
@@ -540,7 +559,7 @@ AVISO_CHAMADO = (
     "equipamentos desta solicitação e cite-o nas notas de remessa e nos contatos sobre ela.</p>"
 )
 
-PLACEHOLDERS = {
+_COMMON_PLACEHOLDERS = {
     "numero": "Número da solicitação (LOC-000123) — vai sempre no assunto e no corpo",
     "aviso_chamado": "Destaque com o código e o pedido para a EMC informá-lo no TICKET do comprovante (obrigatório: volta sozinho se faltar)",
     "filial": "Obra/filial",
@@ -551,10 +570,54 @@ PLACEHOLDERS = {
     "total": "Quantidade de equipamentos (vagas)",
     "dados": "Tabela com solicitação, filial, contrato, solicitante e data",
     "itens": "Tabela com tipo e quantidade",
-    "vagas": "Tabela com as vagas: tipo, colaborador, motivo e patrimônio a substituir",
+    "colaboradores": "Tabela com vaga, matrícula e nome do colaborador e perfil do dispositivo",
+    "vagas": "Tabela com as vagas: tipo, colaborador, perfil, motivo, patrimônio a substituir e justificativa",
+}
+PLACEHOLDERS = {
+    **_COMMON_PLACEHOLDERS,
     "observacao": "Parágrafo \"Observação: ...\" (vazio quando não há observação)",
     "de_acordo": "Parágrafo \"O De Acordo do responsável segue anexo.\" (vazio quando não há anexo: só Troca)",
 }
+PLACEHOLDERS_TROCA = {
+    **_COMMON_PLACEHOLDERS,
+    "trocas": "Tabela da troca: vaga, patrimônio a substituir, colaborador, perfil e justificativa do solicitante",
+    "patrimonios_troca": "Patrimônios que serão trocados, separados por vírgula (ex.: 100000, 100001)",
+    "justificativas": "Justificativas do solicitante, uma por vaga (\"Notebook 1 (100000): ...\")",
+    "observacao": "Parágrafo \"Observação: ...\" (vazio quando não há observação)",
+}
+PLACEHOLDERS_BY_KIND = {KIND_LOCACAO: PLACEHOLDERS, KIND_TROCA: PLACEHOLDERS_TROCA}
+
+
+def is_troca(req) -> bool:
+    """Solicitação de Troca: todas as vagas pedidas (fora os monitores gerados dos desktops) são
+    Troca. Com alguma Aquisição, vai o modelo da locação (a tabela de vagas mostra o motivo)."""
+    primary = [s for s in req.slots if not s.parent_slot_id]
+    return bool(primary) and all(s.motivo == S.MOTIVO_TROCA for s in primary)
+
+
+def email_kind(req) -> str:
+    return KIND_TROCA if is_troca(req) else KIND_LOCACAO
+
+
+def vaga_rows(req) -> list:
+    """Linhas das tabelas {{ colaboradores }} e {{ trocas }}: vaga ("Notebook 1", "Monitor do
+    Desktop 1") + matrícula/nome, perfil, patrimônio a substituir e justificativa."""
+    from types import SimpleNamespace as NS
+
+    counters: dict[str, int] = {}
+    names: dict = {}
+    rows = []
+    for s in req.slots:
+        if s.parent_slot_id:
+            vaga = f"Monitor do {names.get(s.parent_slot_id, 'desktop')}"
+        else:
+            counters[s.tipo] = counters.get(s.tipo, 0) + 1
+            vaga = f"{TIPO_LABELS.get(s.tipo, s.tipo)} {counters[s.tipo]}"
+            names[getattr(s, "id", None)] = vaga
+        rows.append(NS(vaga=vaga, matricula=s.matricula or "", nome=s.nome or "", colaborador=s.colaborador,
+                       perfil=s.perfil_label or "", motivo=s.motivo_label, patrimonio=s.patrimonio_substituir or "",
+                       justificativa=s.justificativa or "", generated=bool(s.parent_slot_id)))
+    return rows
 
 
 def email_values(req) -> dict:
@@ -565,6 +628,10 @@ def email_values(req) -> dict:
     blocks = "email/locacao_emc_blocos.html"
     requested = to_brasilia(req.requested_at) if req.requested_at else None
     obs = (req.observacao or "").strip()
+    rows = vaga_rows(req)
+    trocas = [r for r in rows if r.patrimonio]
+    justificativas = [f"{escape(r.vaga)} ({escape(r.patrimonio)}): {escape(r.justificativa)}"
+                      for r in trocas if r.justificativa]
     return {
         "numero": req.numero,
         "aviso_chamado": Markup(AVISO_CHAMADO.format(numero=escape(req.numero))),
@@ -576,58 +643,76 @@ def email_values(req) -> dict:
         "total": len(req.slots),
         "dados": Markup(get_template_attribute(blocks, "dados")(req)),
         "itens": Markup(get_template_attribute(blocks, "itens")(req, TIPO_LABELS)),
+        "colaboradores": Markup(get_template_attribute(blocks, "colaboradores")(rows)),
         "vagas": Markup(get_template_attribute(blocks, "vagas")(req, TIPO_LABELS)),
+        "trocas": Markup(get_template_attribute(blocks, "trocas")(trocas)),
+        "patrimonios_troca": ", ".join(r.patrimonio for r in trocas) or "—",
+        "justificativas": Markup("<br>".join(justificativas) or "—"),
         "observacao": Markup(f"<p><strong>Observação:</strong> {escape(obs)}</p>") if obs else Markup(""),
         "de_acordo": (Markup('<p>O "De Acordo" do responsável segue anexo.</p>') if getattr(req, "de_acordo_file", None)
                       else Markup("")),
     }
 
 
-def _templates() -> tuple[str, str]:
+def _templates(kind: str = KIND_LOCACAO) -> tuple[str, str]:
     cred = db.session.get(EmcCredential, 1)
-    subject = (cred.locacao_subject_template if cred else None) or DEFAULT_SUBJECT
-    body = (cred.locacao_body_template if cred else None) or DEFAULT_BODY
+    default_subject, default_body = DEFAULTS[kind]
+    subject = (getattr(cred, f"{kind}_subject_template") if cred else None) or default_subject
+    body = (getattr(cred, f"{kind}_body_template") if cred else None) or default_body
     return subject, body
 
 
-def email_subject(req, template: str | None = None) -> str:
-    """Assunto; sempre com o código da locação (vai no começo se o modelo o tirou)."""
+def email_subject(req, template: str | None = None, kind: str | None = None) -> str:
+    """Assunto (modelo da Troca ou da locação, conforme a solicitação); sempre com o código da
+    locação (vai no começo se o modelo o tirou)."""
     from atlas.notifications import fill_placeholders
 
-    subject = " ".join(fill_placeholders(template or _templates()[0], email_values(req), html=False).split())
+    template = template or _templates(kind or email_kind(req))[0]
+    subject = " ".join(fill_placeholders(template, email_values(req), html=False).split())
     return subject if req.numero in subject else f"[ATLAS {req.numero}] {subject}".strip()
 
 
-def email_html(req, template: str | None = None) -> str:
+def email_html(req, template: str | None = None, kind: str | None = None) -> str:
     """Corpo do e-mail (sem o invólucro de fonte de notifications._wrap). Sempre com o aviso do
     código para o TICKET do comprovante: se o modelo não tiver {{ aviso_chamado }}, vai no começo."""
     from atlas.notifications import fill_placeholders
 
     values = email_values(req)
-    body = fill_placeholders(template or _templates()[1], values)
+    body = fill_placeholders(template or _templates(kind or email_kind(req))[1], values)
     aviso = str(values["aviso_chamado"])
     return body if aviso in body else aviso + body
 
 
-def example_request():
+def example_request(kind: str = KIND_LOCACAO):
     """Solicitação fictícia para a pré-visualização do modelo (não vai para o banco)."""
     from types import SimpleNamespace as NS
 
-    def slot(tipo, nome, motivo, pat=None, parent=None, perfil=None, justificativa=None):
-        return NS(tipo=tipo, colaborador=nome, motivo_label=RentalSlot.MOTIVO_LABELS[motivo],
+    def slot(id, tipo, matricula, nome, motivo, pat=None, parent=None, perfil=None, justificativa=None):
+        return NS(id=id, tipo=tipo, matricula=matricula, nome=nome, colaborador=f"{matricula} - {nome}",
+                  motivo=motivo, motivo_label=RentalSlot.MOTIVO_LABELS[motivo],
                   patrimonio_substituir=pat, parent_slot_id=parent, perfil=perfil, justificativa=justificativa,
                   perfil_label=RentalSlot.PERFIL_LABELS.get(perfil, ""))
 
+    if kind == KIND_TROCA:
+        lines = [NS(tipo="notebook", quantidade=2, origem=None)]
+        slots = [slot(1, "notebook", "000001", "Colaborador Exemplo", "troca", "100000", perfil="padrao",
+                      justificativa="Notebook com a tela quebrada."),
+                 slot(2, "notebook", "000002", "Outro Exemplo", "troca", "100001", perfil="alto_desempenho",
+                      justificativa="Máquina lenta para os softwares de modelagem 3D.")]
+        de_acordo = None
+    else:
+        lines = [NS(tipo="notebook", quantidade=1, origem=None), NS(tipo="desktop", quantidade=1, origem=None),
+                 NS(tipo="monitor", quantidade=1, origem="desktop")]
+        slots = [slot(1, "notebook", "000001", "Colaborador Exemplo", "troca", "100000", perfil="alto_desempenho",
+                      justificativa="Uso de softwares de modelagem 3D."),
+                 slot(2, "desktop", "000002", "Outro Exemplo", "aquisicao"),
+                 slot(3, "monitor", "000002", "Outro Exemplo", "aquisicao", parent=2)]
+        de_acordo = "exemplo.pdf"
     return NS(
         numero="LOC-000123", filial="Filial de exemplo", numero_contrato="00000",
         requested_by="fulano.teste", requested_by_name="Fulano de Teste", requested_by_email="fulano@exemplo.com.br",
-        requested_at=datetime.utcnow(), observacao="Exemplo de observação.", de_acordo_file="exemplo.pdf",
-        lines=[NS(tipo="notebook", quantidade=1, origem=None), NS(tipo="desktop", quantidade=1, origem=None),
-               NS(tipo="monitor", quantidade=1, origem="desktop")],
-        slots=[slot("notebook", "000001 - Colaborador Exemplo", "troca", "100000", perfil="alto_desempenho",
-                    justificativa="Uso de softwares de modelagem 3D."),
-               slot("desktop", "000002 - Outro Exemplo", "aquisicao"),
-               slot("monitor", "000002 - Outro Exemplo", "aquisicao", parent=1)],
+        requested_at=datetime.utcnow(), observacao="Exemplo de observação.", de_acordo_file=de_acordo,
+        lines=lines, slots=slots,
     )
 
 

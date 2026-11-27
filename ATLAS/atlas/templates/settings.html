@@ -325,17 +325,24 @@
             <div class="card-header">
                 <h3 class="card-title fw-semibold">Solicitações de locação (Dispositivos &gt; Solicitar Locação)</h3>
                 <div class="card-tools d-flex align-items-center gap-2">
-                    {% if emc_cred.locacao_subject_template or emc_cred.locacao_body_template %}<span class="badge text-bg-info">Modelo personalizado</span>{% endif %}
-                    <a href="{{ url_for('settings.edit_locacao_template') }}" class="btn btn-outline-primary btn-sm">
-                        <i class="bi bi-envelope-paper me-1"></i>Modelo do e-mail
+                    <a href="{{ url_for('settings.edit_locacao_template') }}" class="btn btn-outline-primary btn-sm"
+                       title="E-mail das solicitações com alguma vaga de Aquisição">
+                        <i class="bi bi-envelope-paper me-1"></i>Modelo do e-mail de locação
+                        {% if emc_cred.locacao_subject_template or emc_cred.locacao_body_template %}<span class="badge text-bg-info ms-1">personalizado</span>{% endif %}
+                    </a>
+                    <a href="{{ url_for('settings.edit_troca_template') }}" class="btn btn-outline-primary btn-sm"
+                       title="E-mail das solicitações em que todas as vagas são Troca">
+                        <i class="bi bi-arrow-repeat me-1"></i>Modelo do e-mail de troca
+                        {% if emc_cred.troca_subject_template or emc_cred.troca_body_template %}<span class="badge text-bg-info ms-1">personalizado</span>{% endif %}
                     </a>
                 </div>
             </div>
             <form method="post" action="{{ url_for('settings.save_emc_locacao') }}">
                 <div class="card-body">
                     <p class="small text-secondary">Depois de aprovada (ou aberta pela sede), a solicitação vai por e-mail para a EMC, com cópia
-                        para o solicitante e o "De Acordo" anexo. Assunto e corpo seguem o <a href="{{ url_for('settings.edit_locacao_template') }}">modelo do e-mail</a>
-                        (padrão: <code>[ATLAS LOC-000123] Solicitação de locação — filial</code>).</p>
+                        para o solicitante e o "De Acordo" anexo. Assunto e corpo seguem o <a href="{{ url_for('settings.edit_locacao_template') }}">modelo do e-mail de locação</a>
+                        (padrão: <code>[ATLAS LOC-000123] Solicitação de locação — filial</code>); solicitação em que todas as vagas são Troca usa o
+                        <a href="{{ url_for('settings.edit_troca_template') }}">modelo do e-mail de troca</a>, com os patrimônios trocados e a justificativa.</p>
                     <div class="row g-3">
                         <div class="col-md-7">
                             <label for="locacao_emails" class="form-label">E-mail para solicitações de locação</label>
