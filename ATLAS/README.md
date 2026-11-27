@@ -1092,10 +1092,13 @@ Status de cada dispositivo (só avança):
 1. **Entregue na logística - Obra** — ao registrar a solicitação.
 2. **Nota Emitida para Sede** — na view do Protheus "Movimentação de dispositivos" (Configurações >
    Conexões > Protheus, padrão `VIEW_BI_TI_MOV_LOCADO`): patrimônio no `C6_DESCRI`,
-   `ORIGEM` = código da obra (`M.450` -> `0450`), `DESTINO` = `0001`, `C6_DATFAT` a partir do
-   dia da solicitação.
+   `ORIGEM` = qualquer filial que não a sede (o código no Protheus nem sempre é o da filial da
+   EMC: `M.451` já veio com `ORIGEM` `0440`), `DESTINO` = `0001`, `C6_DATFAT` a partir do dia
+   da solicitação.
 3. **Nota Devolução EMC Emitida** — patrimônio no `C6_DESCRI`, `ORIGEM` = `0001`,
-   `A2_NOME` = `EMC TECNOLOGIA LTDA`, `C6_DATFAT` a partir da nota da etapa 2.
+   `A2_NOME` = `EMC TECNOLOGIA LTDA`, `C6_DATFAT` a partir da nota da etapa 2. Item que estava
+   na própria sede (sem nota obra -> sede) vai direto da etapa 1 para a 3, com a etapa 2
+   pulada; aí vale nota de até 30 dias antes da solicitação (`NOTA_EMC_ANTES_DIAS`).
 4. **Devolução Concluída** — o patrimônio não consta mais nos itens de contrato da API da EMC.
 
 No `C6_DESCRI` o patrimônio tem que aparecer como número inteiro; números de nota

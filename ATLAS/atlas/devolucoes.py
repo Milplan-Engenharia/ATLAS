@@ -4,10 +4,14 @@ Fluxo (status de cada item, só avança — ReturnRequest.STATUS_ORDER):
 1. Entregue na logística - Obra: a obra registra a solicitação no ATLAS.
 2. Nota Emitida para Sede: na view do Protheus (Configurações > Conexões > Protheus,
    "Movimentação de dispositivos", padrão VIEW_BI_TI_MOV_LOCADO) há uma linha com o patrimônio
-   no C6_DESCRI, ORIGEM = código da filial da obra (M.450 -> 0450), DESTINO = 0001 e
-   C6_DATFAT a partir do dia da solicitação.
+   no C6_DESCRI, ORIGEM = qualquer filial que não a sede (o código da filial no Protheus nem
+   sempre é o da filial da EMC: M.451 já veio com ORIGEM 0440), DESTINO = 0001 e C6_DATFAT a
+   partir do dia da solicitação.
 3. Nota Devolução EMC Emitida: linha com o patrimônio no C6_DESCRI, ORIGEM = 0001,
-   A2_NOME = EMC TECNOLOGIA LTDA e C6_DATFAT a partir da nota da etapa 2.
+   A2_NOME = EMC TECNOLOGIA LTDA e C6_DATFAT a partir da nota da etapa 2. Item que estava na
+   própria sede (sem nota obra -> sede) vai direto da etapa 1 para a 3 (etapa 2 pulada); nesse
+   caso vale nota de até NOTA_EMC_ANTES_DIAS dias antes da solicitação (devolução registrada
+   no ATLAS depois de a nota já ter saído).
 4. Devolução Concluída: o patrimônio não consta mais nos itens de contrato da API da EMC.
 
 O status é por dispositivo (item): devoluções parciais são comuns, então cada item anda
@@ -31,7 +35,7 @@ import logging
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from atlas import device_type
 from atlas.emc_lookup import normalize_serial_key
@@ -57,6 +61,9 @@ PROTHEUS_FEATURE = "devolucao"
 SEDE_CODIGO = "0001"
 EMC_FORNECEDOR = "EMC TECNOLOGIA LTDA"
 SYSTEM_USER = "ATLAS (conferência automática)"
+# Item ainda na etapa 1 que já tem nota de devolução à EMC: aceita nota até estes dias antes da
+# solicitação (a sede às vezes registra no ATLAS a devolução de um item dela depois da nota).
+NOTA_EMC_ANTES_DIAS = 30
 
 DOC_TITLE = "MAPA DE MOVIMENTAÇÃO DE EQUIPAMENTO"
 DOC_CODE = "CÓDIGO DO DOCUMENTO: LOG.FP-25 REV.01"
@@ -312,7 +319,7 @@ def _advance_item(req: ReturnRequest, item: ReturnRequestItem, movements, emc_pa
     requested_day = to_brasilia(req.requested_at).date()
     if _rank(item.status) < _rank(ReturnRequest.STATUS_NF_SEDE) and movements is not None:
         for m in movements:
-            if (m.data >= requested_day and m.origem == req.filial_codigo and m.destino == SEDE_CODIGO
+            if (m.data >= requested_day and m.origem != SEDE_CODIGO and m.destino == SEDE_CODIGO
                     and descri_has_patrimonio(m.descri, item.patrimonio)):
                 item.status, item.nf_sede_data, item.nf_sede_numero = ReturnRequest.STATUS_NF_SEDE, m.data, m.nota
                 req.events.append(ReturnRequestEvent(
@@ -320,14 +327,18 @@ def _advance_item(req: ReturnRequest, item: ReturnRequestItem, movements, emc_pa
                     note=f"Patrimônio {item.patrimonio}: nota {m.nota or 's/n'} de {m.data:%d/%m/%Y} ({m.origem} → {m.destino})."))
                 changed = True
                 break
-    if item.status == ReturnRequest.STATUS_NF_SEDE and movements is not None:
+    if _rank(item.status) < _rank(ReturnRequest.STATUS_NF_EMC) and movements is not None:
+        # Depois da nota para a sede; sem ela (item da própria sede), direto da etapa 1.
+        skipped = item.status == ReturnRequest.STATUS_ENTREGUE
+        since = item.nf_sede_data if not skipped else requested_day - timedelta(days=NOTA_EMC_ANTES_DIAS)
         for m in movements:
-            if (m.data >= item.nf_sede_data and m.origem == SEDE_CODIGO and m.fornecedor == EMC_FORNECEDOR
+            if (m.data >= since and m.origem == SEDE_CODIGO and m.fornecedor == EMC_FORNECEDOR
                     and descri_has_patrimonio(m.descri, item.patrimonio)):
                 item.status, item.nf_emc_data, item.nf_emc_numero = ReturnRequest.STATUS_NF_EMC, m.data, m.nota
                 req.events.append(ReturnRequestEvent(
                     item_id=item.id, status=item.status, at=now, performed_by=SYSTEM_USER,
-                    note=f"Patrimônio {item.patrimonio}: nota de devolução {m.nota or 's/n'} de {m.data:%d/%m/%Y} para a EMC."))
+                    note=f"Patrimônio {item.patrimonio}: nota de devolução {m.nota or 's/n'} de {m.data:%d/%m/%Y} para a EMC"
+                         + (" (sem nota da obra para a sede: etapa 2 pulada)." if skipped else ".")))
                 changed = True
                 break
     if (item.status != ReturnRequest.STATUS_CONCLUIDA and emc_patrimonios is not None
@@ -354,7 +365,7 @@ def check_status(requests: list[ReturnRequest] | None = None) -> CheckResult:
     if not requests:
         return result
     movements = emc_patrimonios = None
-    since = min(to_brasilia(r.requested_at).date() for r in requests)
+    since = min(to_brasilia(r.requested_at).date() for r in requests) - timedelta(days=NOTA_EMC_ANTES_DIAS)
     try:
         movements = read_movements(since)
     except DevolucaoError as exc:
