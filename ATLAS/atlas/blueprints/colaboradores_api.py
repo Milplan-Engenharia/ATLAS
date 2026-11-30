@@ -2,7 +2,8 @@
 
 O widget confere se um colaborador está registrado e ativo na empresa, pelo nome ou pelo CPF,
 direto na view de colaboradores do Protheus (colaboradores.search_people): filial, nome, CPF,
-cargo, admissão e, para os desligados, a demissão.
+cargo, admissão e a situação (ativo, férias, afastado). Por pessoa vêm só os registros ativos
+(DEMISSA em branco); se todos estiverem desligados, o de demissão mais recente.
 
 Login igual ao do Widget de Licenças (usuário e senha do ATLAS ou conta Microsoft pelo navegador,
 atlas/widget_login.py) e mesma tabela de sessões (M365ApiToken, app = "colaboradores"): o token
@@ -148,6 +149,7 @@ def consulta():
                 "admissao": _iso(p["admissao"]),
                 "demissao": _iso(p["demissao"]),
                 "desligado": p["desligado"],
+                "situacao": p["situacao"],
             }
             for p in people
         ],

@@ -560,15 +560,24 @@ namespace WidgetColaboradores
         {
             Thread.Sleep(300);
             var r = new Resultado { Busca = texto, Tipo = "nome" };
-            r.Colaboradores.Add(new Colaborador { Nome = "JOAO TESTE DA SILVA", Cpf = "111.222.333-44", Filial = "M.450", Matricula = "000101",
-                Cargo = "ENCARREGADO DE OBRAS", Admissao = new DateTime(2024, 1, 10) });
-            r.Colaboradores.Add(new Colaborador { Nome = "JOAO TESTE DA SILVA", Cpf = "111.222.333-44", Filial = "M.451", Matricula = "000077",
-                Cargo = "AUXILIAR ADMINISTRATIVO", Admissao = new DateTime(2020, 3, 1), Demissao = new DateTime(2024, 1, 9), Desligado = true });
             if (texto.IndexOf("maria", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                r.Colaboradores.Clear();
                 r.Colaboradores.Add(new Colaborador { Nome = "MARIA FICTICIA SOUZA", Cpf = "999.888.777-66", Filial = "M.002", Matricula = "000555",
-                    Cargo = "ANALISTA DE RH", Admissao = new DateTime(2019, 5, 5), Demissao = new DateTime(2025, 6, 30), Desligado = true });
+                    Cargo = "ANALISTA DE RH", Admissao = new DateTime(2019, 5, 5), Demissao = new DateTime(2025, 6, 30), Desligado = true,
+                    Situacao = Colaborador.Desligado_ });
+            else if (texto.IndexOf("ana", StringComparison.OrdinalIgnoreCase) >= 0)
+                r.Colaboradores.Add(new Colaborador { Nome = "ANA EXEMPLO LIMA", Cpf = "555.444.333-22", Filial = "M.448", Matricula = "000812",
+                    Cargo = "TECNICA DE SEGURANCA", Admissao = new DateTime(2023, 8, 1), Situacao = Colaborador.Ferias });
+            else
+            {
+                r.Colaboradores.Add(new Colaborador { Nome = "JOAO TESTE DA SILVA", Cpf = "111.222.333-44", Filial = "M.450", Matricula = "000101",
+                    Cargo = "ENCARREGADO DE OBRAS", Admissao = new DateTime(2024, 1, 10) });
+                r.Colaboradores.Add(new Colaborador { Nome = "JOAO FICTICIO DA SILVA", Cpf = "222.333.444-55", Filial = "M.451", Matricula = "000077",
+                    Cargo = "AUXILIAR ADMINISTRATIVO", Admissao = new DateTime(2020, 3, 1), Situacao = Colaborador.Afastado });
+                r.Colaboradores.Add(new Colaborador { Nome = "JOAO EXEMPLO DA SILVA", Cpf = "333.444.555-66", Filial = "M.002", Matricula = "000310",
+                    Cargo = "COMPRADOR", Admissao = new DateTime(2021, 7, 12), Situacao = Colaborador.Ferias });
+                r.Colaboradores.Add(new Colaborador { Nome = "JOAO MODELO DA SILVA", Cpf = "444.555.666-77", Filial = "M.450", Matricula = "000021",
+                    Cargo = "PEDREIRO", Admissao = new DateTime(2018, 2, 5), Demissao = new DateTime(2022, 9, 30), Desligado = true,
+                    Situacao = Colaborador.Desligado_ });
             }
             return r;
         }
@@ -711,6 +720,43 @@ namespace WidgetColaboradores
                 "está registrado e ativo na empresa.", fonteLinha, Rectangle.Inflate(r, -S(16), 0), CorSecundario, Quebra);
         }
 
+        // Cores e selo de cada situação: verde = ativo, azul = férias, amarelo = afastado, vermelho = desligado.
+        class Tema
+        {
+            public Color Forte, Fundo, Borda, Selo, TextoSelo;
+            public string Rotulo;
+            public float Espessura = 1f;
+        }
+
+        static readonly Color CorFerias = Color.FromArgb(0, 103, 192);
+        static readonly Color CorFeriasFundo = Color.FromArgb(232, 242, 252);
+        static readonly Color CorAfastado = Color.FromArgb(150, 100, 0);
+        static readonly Color CorAfastadoBorda = Color.FromArgb(232, 180, 0);
+        static readonly Color CorAfastadoFundo = Color.FromArgb(255, 249, 224);
+
+        static Tema TemaDe(string situacao)
+        {
+            switch (situacao)
+            {
+                case Colaborador.Ferias:
+                    return new Tema { Forte = CorFerias, Fundo = CorFeriasFundo, Borda = CorFerias, Selo = CorFerias, TextoSelo = Color.White, Rotulo = "FÉRIAS", Espessura = 2f };
+                case Colaborador.Afastado:
+                    return new Tema { Forte = CorAfastado, Fundo = CorAfastadoFundo, Borda = CorAfastadoBorda, Selo = CorAfastadoBorda, TextoSelo = CorTitulo, Rotulo = "AFASTADO", Espessura = 2f };
+                case Colaborador.Desligado_:
+                    return new Tema { Forte = CorNegativo, Fundo = CorNegativoFundo, Borda = CorNegativoBorda, Selo = CorNegativo, TextoSelo = Color.White, Rotulo = "DESLIGADO" };
+                default:
+                    return new Tema { Forte = CorSucesso, Fundo = Color.White, Borda = CorBorda, Selo = CorSucesso, TextoSelo = Color.White, Rotulo = "ATIVO" };
+            }
+        }
+
+        // Situação da pessoa para o destaque do topo: ativo vence férias, que vence afastado.
+        static string SituacaoDaPessoa(List<Colaborador> itens)
+        {
+            foreach (string s in new[] { Colaborador.Ativo, Colaborador.Ferias, Colaborador.Afastado })
+                if (itens.Exists(c => c.Situacao == s)) return s;
+            return Colaborador.Desligado_;
+        }
+
         int DesenharResultados(Graphics g, int x0, int y, int larg)
         {
             var itens = Itens;
@@ -719,42 +765,61 @@ namespace WidgetColaboradores
             // Situação da pessoa em destaque (todos os registros com o mesmo CPF).
             if (UmaPessoa)
             {
-                bool ativo = false;
+                string sit = SituacaoDaPessoa(itens);
                 DateTime? ultimaDemissao = null;
                 foreach (var c in itens)
-                {
-                    if (!c.Desligado) ativo = true;
-                    else if (c.Demissao.HasValue && (!ultimaDemissao.HasValue || c.Demissao > ultimaDemissao)) ultimaDemissao = c.Demissao;
-                }
+                    if (c.Demissao.HasValue && (!ultimaDemissao.HasValue || c.Demissao > ultimaDemissao)) ultimaDemissao = c.Demissao;
                 var rb = new Rectangle(x0, y, larg, S(AlturaBanner));
+                Color fundo, borda, cor;
+                string glifo, titulo, sub;
+                switch (sit)
+                {
+                    case Colaborador.Ferias:
+                        fundo = CorFeriasFundo; borda = CorFerias; cor = CorFerias; glifo = GOk;
+                        titulo = "COLABORADOR ATIVO · EM FÉRIAS"; sub = "Registrado e ativo na empresa, em período de férias";
+                        break;
+                    case Colaborador.Afastado:
+                        fundo = CorAfastadoFundo; borda = CorAfastadoBorda; cor = CorAfastado; glifo = GAviso;
+                        titulo = "COLABORADOR ATIVO · AFASTADO"; sub = "Registrado na empresa, mas afastado das atividades";
+                        break;
+                    case Colaborador.Desligado_:
+                        fundo = CorNegativo; borda = CorNegativo; cor = Color.White; glifo = GAviso;
+                        titulo = "COLABORADOR DESLIGADO";
+                        sub = "Não está ativo na empresa" + (ultimaDemissao.HasValue ? " · demissão em " + ultimaDemissao.Value.ToString("dd/MM/yyyy") : "");
+                        break;
+                    default:
+                        fundo = CorSucessoFundo; borda = CorSucessoBorda; cor = CorSucesso; glifo = GOk;
+                        titulo = "COLABORADOR ATIVO"; sub = "Registrado e ativo na empresa";
+                        break;
+                }
                 using (var caminho = Arredondado(rb, S(6)))
-                using (var br = new SolidBrush(ativo ? CorSucessoFundo : CorNegativo))
-                using (var p = new Pen(ativo ? CorSucessoBorda : CorNegativo))
+                using (var br = new SolidBrush(fundo))
+                using (var p = new Pen(borda, sit == Colaborador.Ferias || sit == Colaborador.Afastado ? 2f : 1f))
                 {
                     g.FillPath(br, caminho);
                     g.DrawPath(p, caminho);
                 }
-                Color cor = ativo ? CorSucesso : Color.White;
-                TextRenderer.DrawText(g, ativo ? GOk : GAviso, fonteIconeGrande, new Rectangle(rb.X + S(8), rb.Y, S(34), rb.Height), cor, Centro);
-                string titulo = ativo ? "COLABORADOR ATIVO" : "COLABORADOR DESLIGADO";
-                string sub = ativo ? "Registrado e ativo na empresa" + (itens.Exists(x => x.Desligado) ? " · com registro anterior desligado" : "")
-                                   : "Não está ativo na empresa" + (ultimaDemissao.HasValue ? " · demissão em " + ultimaDemissao.Value.ToString("dd/MM/yyyy") : "");
+                TextRenderer.DrawText(g, glifo, fonteIconeGrande, new Rectangle(rb.X + S(8), rb.Y, S(34), rb.Height), cor, Centro);
                 TextRenderer.DrawText(g, titulo, fonteBanner, new Rectangle(rb.X + S(46), rb.Y + S(5), rb.Width - S(54), rb.Height / 2 - S(2)), cor, Esquerda);
                 TextRenderer.DrawText(g, sub, fontePequena, new Rectangle(rb.X + S(46), rb.Y + rb.Height / 2, rb.Width - S(54), rb.Height / 2 - S(6)), cor, Esquerda);
                 y += rb.Height + S(8);
             }
 
             // Resumo
-            int ativos = 0;
-            foreach (var c in itens) if (!c.Desligado) ativos++;
-            int desligados = itens.Count - ativos;
+            var contagens = new List<string>();
+            var nomes = new[,] { { Colaborador.Ativo, "ativo", "ativos" }, { Colaborador.Ferias, "em férias", "em férias" },
+                                 { Colaborador.Afastado, "afastado", "afastados" }, { Colaborador.Desligado_, "desligado", "desligados" } };
+            for (int i = 0; i < nomes.GetLength(0); i++)
+            {
+                string s = nomes[i, 0];
+                int n = itens.FindAll(c => c.Situacao == s).Count;
+                if (n > 0) contagens.Add(n + " " + (n == 1 ? nomes[i, 1] : nomes[i, 2]));
+            }
+            bool soDesligados = !itens.Exists(c => !c.Desligado);
             string resumo = itens.Count == 1 ? "1 registro encontrado" : itens.Count + " registros encontrados";
             TextRenderer.DrawText(g, resumo, fonteCabecalho, new Rectangle(x0, y, larg, S(AlturaResumo)), CorTitulo, Esquerda);
-            string contagem = (ativos > 0 ? ativos + (ativos == 1 ? " ativo" : " ativos") : "") +
-                              (ativos > 0 && desligados > 0 ? " · " : "") +
-                              (desligados > 0 ? desligados + (desligados == 1 ? " desligado" : " desligados") : "");
-            TextRenderer.DrawText(g, contagem, fontePequena, new Rectangle(x0, y, larg, S(AlturaResumo)),
-                desligados > 0 && ativos == 0 ? CorNegativo : CorSecundario, Direita);
+            TextRenderer.DrawText(g, string.Join(" · ", contagens.ToArray()), fontePequena, new Rectangle(x0, y, larg, S(AlturaResumo)),
+                soDesligados ? CorNegativo : CorSecundario, Direita);
             y += S(AlturaResumo);
 
             // Cartões (rolagem com a roda do mouse quando passam de MaxCartoesVisiveis)
@@ -793,28 +858,29 @@ namespace WidgetColaboradores
 
         void DesenharCartao(Graphics g, Rectangle r, Colaborador c)
         {
+            var t = TemaDe(c.Situacao);
             bool desl = c.Desligado;
-            using (var caminho = Arredondado(r, S(6)))
-            using (var br = new SolidBrush(desl ? CorNegativoFundo : Color.White))
-            using (var p = new Pen(desl ? CorNegativoBorda : CorBorda))
+            var rBorda = t.Espessura > 1f ? Rectangle.Inflate(r, -1, -1) : r;
+            using (var caminho = Arredondado(rBorda, S(6)))
+            using (var br = new SolidBrush(t.Fundo))
+            using (var p = new Pen(t.Borda, t.Espessura * Math.Max(1f, escala)))
             {
                 g.FillPath(br, caminho);
                 g.DrawPath(p, caminho);
             }
-            // Barra lateral: verde = ativo, vermelha = desligado.
-            using (var br = new SolidBrush(desl ? CorNegativo : CorSucesso))
-                g.FillRectangle(br, r.X + S(1), r.Y + S(6), S(4), r.Height - S(12));
+            // Barra lateral na cor da situação.
+            using (var br = new SolidBrush(t.Selo))
+                g.FillRectangle(br, r.X + S(2), r.Y + S(6), S(4), r.Height - S(12));
 
             int xi = r.X + S(14), wi = r.Width - S(22), yi = r.Y + S(6);
 
             // Nome + situação
-            string selo = desl ? "DESLIGADO" : "ATIVO";
-            int wSelo = TextRenderer.MeasureText(g, selo, fontePequena).Width + S(16);
+            int wSelo = TextRenderer.MeasureText(g, t.Rotulo, fontePequena).Width + S(16);
             var rs = new Rectangle(r.Right - S(8) - wSelo, yi + S(2), wSelo, S(20));
             using (var caminho = Arredondado(rs, S(10)))
-            using (var br = new SolidBrush(desl ? CorNegativo : CorSucesso))
+            using (var br = new SolidBrush(t.Selo))
                 g.FillPath(br, caminho);
-            TextRenderer.DrawText(g, selo, fontePequena, rs, Color.White, Centro);
+            TextRenderer.DrawText(g, t.Rotulo, fontePequena, rs, t.TextoSelo, Centro);
             TextRenderer.DrawText(g, c.Nome, fonteLinhaNegrito, new Rectangle(xi, yi, wi - wSelo - S(8), S(24)), desl ? CorNegativo : CorTexto, Esquerda);
             yi += S(26);
 
@@ -946,7 +1012,7 @@ namespace WidgetColaboradores
 
         public static int GerarSnapshot(AppConfig config, string caminho)
         {
-            string[] buscas = { "joao silva", "maria", null };
+            string[] buscas = { "joao silva", "maria", "ana", null };
             string pasta = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(caminho));
             string nome = System.IO.Path.GetFileNameWithoutExtension(caminho);
             for (int i = 0; i < buscas.Length; i++)

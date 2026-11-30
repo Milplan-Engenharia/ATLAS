@@ -694,12 +694,15 @@ widget em `atlas/blueprints/m365_api.py` (`/api/m365/...`); configurações em
 Cliente Windows (código e instalador em `..\WidgetColaboradores\`, mesmo molde do Widget de Licenças)
 que confere se um colaborador está registrado e ativo, pelo **nome** (todas as palavras, sem
 diferenciar acentos, ao menos 3 letras) ou pelo **CPF completo**. Mostra filial, nome, CPF, cargo,
-admissão (e matrícula); desligado (`DEMISSA` preenchida) fica explícito, com a data de demissão.
+admissão (e matrícula). Por pessoa (CPF) só o registro ativo (`DEMISSA` em branco); com todos
+desligados, o de demissão mais recente (`colaboradores.pick_records`). Situação: ativo, férias ou
+afastado (coluna `SITUACAO`, só com `DEMISSA` em branco) e desligado, com a data de demissão.
 
 - **Dados** — direto na view de colaboradores do Protheus (funcionalidade `colaboradores`,
   `VIEW_BI_TI_SRA`, coluna `RA_CIC` = CPF), `colaboradores.search_people`: filtro no SQL Server
   (subconsulta; consulta personalizada que não aceita ser subconsulta é lida inteira e filtrada no
-  ATLAS). Até 50 registros, ativos primeiro; nada é guardado além do registro da consulta.
+  ATLAS). Busca por nome lê até 400 linhas, ativas primeiro (`ORDER BY`), e junta por CPF; até 50
+  registros no resultado; nada é guardado além do registro da consulta.
 - **API** — `atlas/blueprints/colaboradores_api.py` (`/api/colaboradores/...`): `login`, `login/opcoes`,
   `login/microsoft` (+ `/<pedido>/resultado`), `logout`, `sessao`, `consulta?q=`. Login e sessões
   reaproveitam os do Widget de Licenças (`m365_api.check_token`, `password_login`,

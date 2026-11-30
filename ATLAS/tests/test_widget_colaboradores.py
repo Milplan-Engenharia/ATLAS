@@ -48,12 +48,23 @@ from atlas.extensions import db  # noqa: E402
 from atlas.models import EmployeeLookupLog, M365ApiToken, User  # noqa: E402
 
 ROWS = [
+    # João: ativo na M.450 (a mesma linha repetida pela view) e desligado na M.451 -> só o ativo.
     {"EMPRESA": "01", "FILIAL": "0450", "MAT": "000101", "NOME": "JOAO TESTE DA SILVA", "RA_CIC": "11122233344",
-     "FUNCAO": "ENCARREGADO", "ADMISSA": "20240110", "DEMISSA": ""},
+     "FUNCAO": "ENCARREGADO", "ADMISSA": "20240110", "DEMISSA": "", "SITUACAO": "ATIVO"},
+    {"EMPRESA": "02", "FILIAL": "0450", "MAT": "000101", "NOME": "JOAO TESTE DA SILVA", "RA_CIC": "11122233344",
+     "FUNCAO": "ENCARREGADO", "ADMISSA": "20240110", "DEMISSA": "", "SITUACAO": "ATIVO"},
     {"EMPRESA": "01", "FILIAL": "0451", "MAT": "000077", "NOME": "JOAO TESTE DA SILVA", "RA_CIC": "11122233344",
-     "FUNCAO": "AUXILIAR", "ADMISSA": "20200301", "DEMISSA": "20240109"},
+     "FUNCAO": "AUXILIAR", "ADMISSA": "20200301", "DEMISSA": "20240109", "SITUACAO": "DEMITIDO"},
+    # Maria: só desligada, em dois registros -> o de demissão mais recente.
     {"EMPRESA": "01", "FILIAL": "0002", "MAT": "000555", "NOME": "MARIA FICTICIA", "RA_CIC": "99988877766",
-     "FUNCAO": "ANALISTA", "ADMISSA": "20190505", "DEMISSA": "20250630"},
+     "FUNCAO": "ANALISTA", "ADMISSA": "20190505", "DEMISSA": "20250630", "SITUACAO": "DEMITIDO"},
+    {"EMPRESA": "01", "FILIAL": "0450", "MAT": "000444", "NOME": "MARIA FICTICIA", "RA_CIC": "99988877766",
+     "FUNCAO": "AUXILIAR", "ADMISSA": "20150101", "DEMISSA": "20181231", "SITUACAO": "DEMITIDO"},
+    # Férias e afastado (DEMISSA em branco).
+    {"EMPRESA": "01", "FILIAL": "0448", "MAT": "000812", "NOME": "ANA EXEMPLO", "RA_CIC": "55544433322",
+     "FUNCAO": "TECNICA", "ADMISSA": "20230801", "DEMISSA": "", "SITUACAO": "FÉRIAS"},
+    {"EMPRESA": "01", "FILIAL": "0448", "MAT": "000813", "NOME": "ANA MODELO", "RA_CIC": "55544433311",
+     "FUNCAO": "SERVENTE", "ADMISSA": "20220801", "DEMISSA": "", "SITUACAO": "AFASTADO"},
 ]
 
 
@@ -110,18 +121,29 @@ class WidgetColaboradoresTestCase(unittest.TestCase):
             with self.assertRaises(C.ColaboradoresError):
                 C.parse_search(invalid)
 
-    def test_rank_ativos_primeiro_e_campos(self):
+    def test_so_o_registro_ativo(self):
         people, more = _fake_search("joao silva")
         self.assertFalse(more)
-        self.assertEqual([p["filial"] for p in people], ["M.450", "M.451"])
-        ativo, desligado = people
-        self.assertFalse(ativo["desligado"])
+        self.assertEqual(len(people), 1)  # repetido e desligado ficam de fora
+        ativo = people[0]
+        self.assertEqual(ativo["filial"], "M.450")
+        self.assertEqual(ativo["situacao"], "ativo")
         self.assertEqual(ativo["cpf"], "111.222.333-44")
         self.assertEqual(ativo["cargo"], "ENCARREGADO")
         self.assertEqual(ativo["admissao"], date(2024, 1, 10))
         self.assertIsNone(ativo["demissao"])
-        self.assertTrue(desligado["desligado"])
-        self.assertEqual(desligado["demissao"], date(2024, 1, 9))
+
+    def test_todos_desligados_vem_o_mais_recente(self):
+        people, _ = _fake_search("99988877766")
+        self.assertEqual(len(people), 1)
+        self.assertEqual(people[0]["situacao"], "desligado")
+        self.assertEqual(people[0]["demissao"], date(2025, 6, 30))
+        self.assertEqual(people[0]["filial"], "M.002")
+
+    def test_ferias_e_afastado(self):
+        people, _ = _fake_search("ana")
+        self.assertEqual({p["nome"]: p["situacao"] for p in people}, {"ANA EXEMPLO": "ferias", "ANA MODELO": "afastado"})
+        self.assertFalse(any(p["desligado"] for p in people))
 
     # --- API -------------------------------------------------------------------------------
 
@@ -137,13 +159,15 @@ class WidgetColaboradoresTestCase(unittest.TestCase):
         self.assertEqual(maria["admissao"], "2019-05-05")
         self.assertEqual(maria["filial"], "M.002")
 
+        self.assertEqual(maria["situacao"], "desligado")
+
         r = self.client.get("/api/colaboradores/consulta?q=Jo%C3%A3o", headers=headers).get_json()
-        self.assertEqual(len(r["colaboradores"]), 2)
-        self.assertFalse(r["colaboradores"][0]["desligado"])
+        self.assertEqual(len(r["colaboradores"]), 1)
+        self.assertEqual(r["colaboradores"][0]["situacao"], "ativo")
 
         logs = EmployeeLookupLog.query.order_by(EmployeeLookupLog.id).all()
         self.assertEqual([(l.username, l.kind, l.term, l.results) for l in logs],
-                         [("widget1", "cpf", "999.***.***-66", 1), ("widget1", "nome", "JOAO", 2)])
+                         [("widget1", "cpf", "999.***.***-66", 1), ("widget1", "nome", "JOAO", 1)])
 
     def test_busca_invalida(self):
         headers = self._token("widget1")

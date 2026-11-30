@@ -39,11 +39,14 @@ namespace WidgetColaboradores
         }
     }
 
-    // Um registro da view de colaboradores do Protheus (o mesmo CPF pode ter mais de um:
-    // transferência entre filiais gera matrícula nova e o registro antigo fica com demissão).
+    // Um registro da view de colaboradores do Protheus. Por pessoa (CPF), o ATLAS devolve só os
+    // registros ativos (DEMISSA em branco) ou, se todos estiverem desligados, o de demissão mais recente.
     class Colaborador
     {
-        public string Nome, Cpf, Filial, Matricula, Cargo;
+        // Situação: ativo, férias e afastado têm DEMISSA em branco (coluna SITUACAO da view).
+        public const string Ativo = "ativo", Ferias = "ferias", Afastado = "afastado", Desligado_ = "desligado";
+
+        public string Nome, Cpf, Filial, Matricula, Cargo, Situacao = Ativo;
         public DateTime? Admissao, Demissao;
         public bool Desligado;
 
@@ -58,6 +61,7 @@ namespace WidgetColaboradores
             c.Admissao = Json.Dia(o, "admissao");
             c.Demissao = Json.Dia(o, "demissao");
             c.Desligado = Json.Booleano(o, "desligado", c.Demissao.HasValue);
+            c.Situacao = Json.Texto(o, "situacao") ?? (c.Desligado ? Desligado_ : Ativo);
             return c;
         }
     }

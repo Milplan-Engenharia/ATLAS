@@ -5,12 +5,13 @@ colaborador está **registrado e ativo** na empresa.
 
 - Digite o **nome** (ao menos 3 letras; todas as palavras, em qualquer parte do nome, sem
   diferenciar acentos) ou o **CPF completo** (com ou sem pontuação) e tecle **Enter**.
-- Para cada registro encontrado: **filial**, **nome completo**, **CPF**, **cargo**, **admissão** e a matrícula.
-- **Desligado** fica explícito: cartão vermelho com o selo DESLIGADO e a **data de demissão**. Quando todos os
-  registros são da mesma pessoa (mesmo CPF), uma faixa no topo diz **COLABORADOR ATIVO** (verde) ou
-  **COLABORADOR DESLIGADO** (vermelho, com a última demissão).
-- Uma pessoa pode ter mais de um registro (transferência entre filiais gera matrícula nova e o registro antigo
-  fica com demissão): aparecem todos, os ativos primeiro.
+- Para cada registro: **filial**, **nome completo**, **CPF**, **cargo**, **admissão** e a matrícula.
+- **Um registro por pessoa (CPF):** só o registro **ativo** (`DEMISSA` em branco). Se todos os registros da pessoa
+  estiverem com `DEMISSA` preenchida, vem só o de **demissão mais recente**. (Mais de um só quando a pessoa tem
+  matrículas diferentes ativas ao mesmo tempo; linhas repetidas da view contam uma vez.)
+- Situação pela cor do cartão: **verde = ativo**, **azul = férias**, **amarelo = afastado** (os dois pela coluna
+  `SITUACAO` da view) e **vermelho = desligado**, com a **data de demissão**. Com uma pessoa só no resultado, uma
+  faixa no topo diz COLABORADOR ATIVO, ATIVO · EM FÉRIAS, ATIVO · AFASTADO ou DESLIGADO.
 - Até 50 registros por consulta; com mais que isso, o widget pede para refinar a busca.
 - **Esc** limpa a consulta (e, com a consulta vazia, oculta o widget). Os resultados nunca são gravados no disco.
 
@@ -18,8 +19,8 @@ colaborador está **registrado e ativo** na empresa.
 
 Do ATLAS (`/api/colaboradores`, `atlas/blueprints/colaboradores_api.py`), que consulta na hora a view de
 colaboradores do Protheus configurada em Configurações > Conexões > Protheus ("Cadastro de colaboradores",
-`VIEW_BI_TI_SRA`): colunas `FILIAL`, `MAT`, `NOME`, `RA_CIC` (CPF), `FUNCAO`, `ADMISSA` e `DEMISSA`.
-Desligado = `DEMISSA` preenchida. Cada consulta fica registrada no ATLAS (tabela `employee_lookup_log`: usuário,
+`VIEW_BI_TI_SRA`): colunas `FILIAL`, `MAT`, `NOME`, `RA_CIC` (CPF), `FUNCAO`, `ADMISSA`, `DEMISSA` e `SITUACAO`.
+Desligado = `DEMISSA` preenchida; com ela em branco, `SITUACAO` "FÉRIAS" ou "AFASTADO" muda a cor. Cada consulta fica registrada no ATLAS (tabela `employee_lookup_log`: usuário,
 nome pesquisado ou CPF mascarado e quantidade de resultados).
 
 ## Quem usa

@@ -221,6 +221,13 @@ def find_by_matricula(matricula: str) -> list[dict]:
 
 SEARCH_LIMIT = 50
 MIN_NAME_LETTERS = 3
+# Registros lidos do Protheus numa busca por nome (antes de juntar por pessoa): os ativos vêm
+# primeiro (ORDER BY), então o corte só atinge quem tem apenas registros desligados.
+FETCH_LIMIT = 400
+
+# Situação do colaborador no widget. Ativo = DEMISSA em branco; entre os ativos, a coluna
+# SITUACAO da view diz se está de férias ("FÉRIAS") ou afastado ("AFASTADO").
+SIT_ATIVO, SIT_FERIAS, SIT_AFASTADO, SIT_DESLIGADO = "ativo", "ferias", "afastado", "desligado"
 
 
 def _plain(text: str) -> str:
@@ -279,6 +286,15 @@ def person_from_row(raw: dict) -> dict | None:
         return None
     codigo = _clean(row.get("FILIAL"), 10)
     admissao, demissao = _date(row.get("ADMISSA")), _date(row.get("DEMISSA"))
+    situacao_view = _plain(row.get("SITUACAO")).strip()
+    if demissao is not None:
+        situacao = SIT_DESLIGADO
+    elif situacao_view.startswith("FERIAS"):
+        situacao = SIT_FERIAS
+    elif situacao_view.startswith("AFASTAD"):
+        situacao = SIT_AFASTADO
+    else:
+        situacao = SIT_ATIVO
     return {
         "nome": nome,
         "cpf": format_cpf(row.get("RA_CIC")) or None,
@@ -288,14 +304,18 @@ def person_from_row(raw: dict) -> dict | None:
         "admissao": admissao,
         "demissao": demissao,
         "desligado": demissao is not None,
+        "situacao": situacao,
+        "_chave": _cpf_digits(row.get("RA_CIC")).zfill(11) if _cpf_digits(row.get("RA_CIC")) else
+                  ("sem-cpf", _clean(row.get("EMPRESA"), 10), codigo, _clean(row.get("MAT"), 20)),
     }
 
 
 def search_people(text: str) -> tuple[list[dict], bool]:
     """Colaboradores da view (VIEW_BI_TI_SRA) pelo nome (todas as palavras, em qualquer parte)
-    ou pelo CPF completo. Devolve (registros, há_mais). Uma pessoa pode ter mais de um registro
-    (transferência entre filiais gera matrícula nova; o antigo fica com demissão): vêm todos,
-    os ativos primeiro.
+    ou pelo CPF completo. Devolve (registros, há_mais). Uma pessoa (CPF) pode ter mais de um
+    registro (transferência entre filiais gera matrícula nova; o antigo fica com demissão): vêm
+    só os registros ativos (DEMISSA em branco) e, se todos estiverem desligados, só o de demissão
+    mais recente (pick_records).
 
     Filtra no SQL Server (consulta da funcionalidade como subconsulta); se a consulta
     personalizada não puder ser subconsulta (ex.: tem ORDER BY), lê tudo e filtra aqui."""
@@ -317,10 +337,11 @@ def search_people(text: str) -> tuple[list[dict], bool]:
     else:
         where = " AND ".join(["q.NOME COLLATE Latin1_General_CI_AI LIKE %s"] * len(value))
         params = tuple(_like(w) for w in value)
+    active_first = "CASE WHEN NULLIF(LTRIM(RTRIM(CAST(q.DEMISSA AS varchar(30)))), '') IS NULL THEN 0 ELSE 1 END"
     try:
         cursor = conn.cursor()
         try:
-            cursor.execute(f"SELECT TOP {SEARCH_LIMIT * 2 + 1} * FROM ({base}) AS q WHERE {where}", params)
+            cursor.execute(f"SELECT TOP {FETCH_LIMIT} * FROM ({base}) AS q WHERE {where} ORDER BY {active_first}, q.NOME", params)
             columns = [col[0] or "" for col in cursor.description or []]
             raw_rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
         except Exception:  # noqa: BLE001 — consulta que não aceita ser subconsulta
@@ -344,9 +365,29 @@ def search_people(text: str) -> tuple[list[dict], bool]:
     return rank_people(raw_rows)
 
 
+def pick_records(records: list[dict]) -> list[dict]:
+    """Registros de UMA pessoa que o widget mostra: os ativos (DEMISSA em branco; mais de um só
+    quando são matrículas diferentes ativas ao mesmo tempo); sem nenhum ativo, só o desligado de
+    demissão mais recente."""
+    active, seen = [], set()
+    for r in records:
+        # A view pode repetir o mesmo registro (ex.: uma linha por empresa): conta uma vez só.
+        key = (r["filial"], r["matricula"], r["cargo"], r["admissao"], r["situacao"])
+        if not r["desligado"] and key not in seen:
+            seen.add(key)
+            active.append(r)
+    if active:
+        return active
+    return [max(records, key=lambda r: (r["demissao"], r["admissao"] or r["demissao"]))]
+
+
 def rank_people(raw_rows: list[dict]) -> tuple[list[dict], bool]:
-    people = [p for p in (person_from_row(r) for r in raw_rows) if p]
-    # Ativos primeiro; depois nome e, para a mesma pessoa, o registro mais recente.
+    by_person: dict = {}
+    for p in (person_from_row(r) for r in raw_rows):
+        if p:
+            by_person.setdefault(p.pop("_chave"), []).append(p)
+    people = [r for records in by_person.values() for r in pick_records(records)]
+    # Ativos primeiro; depois nome e, para a mesma pessoa, a admissão mais recente.
     people.sort(key=lambda p: (p["desligado"], p["nome"], -(p["admissao"].toordinal() if p["admissao"] else 0)))
     return people[:SEARCH_LIMIT], len(people) > SEARCH_LIMIT
 
