@@ -104,7 +104,7 @@
             {% for value, label in perfis.items() %}
             <div class="form-check">
                 <input class="form-check-input" type="radio" name="perfil" id="perfil_{{ value }}" value="{{ value }}"
-                       data-perfil-radio {{ 'checked' if perfil == value }} {{ 'disabled' if self_edit and value == 'obra' }}>
+                       data-perfil-radio {{ 'checked' if perfil == value }} {{ 'disabled' if self_edit and value != 'sede' }}>
                 <label class="form-check-label" for="perfil_{{ value }}">{{ label }}</label>
             </div>
             {% endfor %}
@@ -112,7 +112,10 @@
         <div class="form-text mb-2">
             <strong>Sede</strong>: acesso ao ATLAS conforme as permissões abaixo.
             <strong>Obra</strong>: só a seção Dispositivos (sem bloqueio/desbloqueio e sem nada administrativo),
-            com as máquinas e devoluções das obras marcadas. Administrador acessa tudo, qualquer que seja o perfil.
+            com as máquinas e devoluções das obras marcadas.
+            <strong>Widget</strong>: nenhuma tela do ATLAS pelo navegador, só os widgets da área de trabalho
+            (Consulta de Colaboradores e, com papel em Configurações &gt; Microsoft, o Widget de Licenças).
+            Administrador acessa tudo, qualquer que seja o perfil.
         </div>
 
         <div id="obras-box" class="border rounded p-3 mb-3 {{ '' if perfil == 'obra' else 'd-none' }}">
@@ -137,7 +140,7 @@
             {% endif %}
         </div>
 
-        <div id="permissoes-box" class="{{ 'd-none' if perfil == 'obra' }}">
+        <div id="permissoes-box" class="{{ 'd-none' if perfil != 'sede' }}">
         <h6 class="mt-2 mb-2">Permissões</h6>
         {% for perm, (label, description) in permissions.items() %}
         <div class="form-check form-switch mb-2">
@@ -188,12 +191,13 @@
 {% endblock %}
 {% block scripts %}
 <script>
-// Perfil Obra: mostra a escolha das obras e esconde as permissões de tela (sem efeito para o perfil).
+// Perfil Obra: mostra a escolha das obras. Obra e Widget: esconde as permissões de tela (sem efeito para esses perfis).
 document.querySelectorAll('[data-perfil-radio]').forEach((radio) => {
     radio.addEventListener('change', () => {
         const obra = document.getElementById('perfil_obra').checked;
+        const sede = document.getElementById('perfil_sede').checked;
         document.getElementById('obras-box').classList.toggle('d-none', !obra);
-        document.getElementById('permissoes-box').classList.toggle('d-none', obra);
+        document.getElementById('permissoes-box').classList.toggle('d-none', !sede);
     });
 });
 </script>

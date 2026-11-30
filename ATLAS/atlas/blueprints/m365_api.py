@@ -46,8 +46,9 @@ BLOCK_ALERTS_PREF = "widget.notificar_bloqueios"
 
 
 def approves_blocks(user: User) -> bool:
-    """Analista da sede: aprova as solicitações de bloqueio das obras (Dispositivos > Geral)."""
-    return bool(user.is_active and not user.is_obra)
+    """Analista da sede: aprova as solicitações de bloqueio das obras (Dispositivos > Geral).
+    Perfis Obra e Widget não."""
+    return bool(user.is_active and user.is_sede)
 
 
 def widget_allowed(user: User) -> bool:
@@ -78,28 +79,42 @@ def _user_payload(user: User) -> dict:
     }
 
 
+def _bearer() -> str:
+    header = request.headers.get("Authorization", "")
+    return header[7:].strip() if header.lower().startswith("bearer ") else ""
+
+
+def check_token(app: str, allowed, no_role_message: str):
+    """Valida o `Authorization: Bearer` de um widget. Devolve (usuário, None) ou (None, resposta
+    de erro). O token só vale no widget que o abriu (`app` = M365ApiToken.APP_*); `allowed(user)`
+    diz se o usuário pode usar aquele widget."""
+    token = _bearer()
+    row = M365ApiToken.query.filter_by(token_hash=_hash(token)).first() if token else None
+    now = datetime.utcnow()
+    if row is None or row.revoked_at is not None or (row.app or M365ApiToken.APP_LICENCAS) != app:
+        return None, _error("Sessão encerrada. Entre novamente com seu usuário do ATLAS.", 401, "login")
+    if row.last_used_at and now - row.last_used_at > timedelta(days=TOKEN_IDLE_DAYS):
+        return None, _error("Sessão expirada por falta de uso. Entre novamente.", 401, "login")
+    user = row.user
+    if not user.is_active:
+        return None, _error("Usuário desativado no ATLAS.", 401, "login")
+    if not allowed(user):
+        return None, _error(no_role_message, 403, "sem_papel")
+    if not row.last_used_at or now - row.last_used_at > timedelta(minutes=5):
+        row.last_used_at = now  # grava no máximo a cada 5 min (o widget consulta a cada 30 s)
+        db.session.commit()
+    return user, None
+
+
 def token_required(view):
     @wraps(view)
     def wrapper(*args, **kwargs):
-        header = request.headers.get("Authorization", "")
-        token = header[7:].strip() if header.lower().startswith("bearer ") else ""
-        row = M365ApiToken.query.filter_by(token_hash=_hash(token)).first() if token else None
-        now = datetime.utcnow()
-        if row is None or row.revoked_at is not None:
-            return _error("Sessão encerrada. Entre novamente com seu usuário do ATLAS.", 401, "login")
-        if row.last_used_at and now - row.last_used_at > timedelta(days=TOKEN_IDLE_DAYS):
-            return _error("Sessão expirada por falta de uso. Entre novamente.", 401, "login")
-        user = row.user
-        if not user.is_active:
-            return _error("Usuário desativado no ATLAS.", 401, "login")
-        requester, provisioner = m365.roles(user)
-        if not widget_allowed(user):
-            return _error("Seu usuário não está habilitado no Widget de Licenças (Configurações > Microsoft do ATLAS).", 403, "sem_papel")
-        if not row.last_used_at or now - row.last_used_at > timedelta(minutes=5):
-            row.last_used_at = now  # grava no máximo a cada 5 min (o widget consulta a cada 30 s)
-            db.session.commit()
+        user, error = check_token(M365ApiToken.APP_LICENCAS, widget_allowed,
+                                  "Seu usuário não está habilitado no Widget de Licenças (Configurações > Microsoft do ATLAS).")
+        if error is not None:
+            return error
         g.m365_user = user
-        g.m365_roles = (requester, provisioner)
+        g.m365_roles = m365.roles(user)
         return view(*args, **kwargs)
 
     return wrapper
@@ -110,16 +125,24 @@ NO_ROLE_MESSAGE = ("Seu usuário não está habilitado no Widget de Licenças. P
 MICROSOFT_ONLY_MESSAGE = "O ATLAS só aceita login com a conta Microsoft da organização."
 RETRY_HINT = 'Volte ao widget e clique em "Entrar com conta Microsoft" de novo.'
 
+# Cada widget: nome (página do fim do login Microsoft), quem pode usar e a mensagem para quem não
+# pode. O de Colaboradores é registrado por atlas/blueprints/colaboradores_api.py.
+WIDGETS = {M365ApiToken.APP_LICENCAS: ("Widget de Licenças", widget_allowed, NO_ROLE_MESSAGE)}
 
-def _issue_token(user: User, machine) -> dict:
+
+def issue_token(user: User, machine, app: str = M365ApiToken.APP_LICENCAS) -> str:
     token = secrets.token_urlsafe(32)
-    db.session.add(M365ApiToken(user_id=user.id, token_hash=_hash(token),
+    db.session.add(M365ApiToken(user_id=user.id, token_hash=_hash(token), app=app,
                                 machine=str(machine or "")[:120] or None, last_used_at=datetime.utcnow()))
     db.session.commit()
-    return {"ok": True, "token": token, "usuario": _user_payload(user)}
+    return token
 
 
-def _microsoft_unavailable() -> str | None:
+def _issue_token(user: User, machine) -> dict:
+    return {"ok": True, "token": issue_token(user, machine), "usuario": _user_payload(user)}
+
+
+def microsoft_unavailable() -> str | None:
     """Motivo pelo qual o login Microsoft do widget não está disponível (None = disponível)."""
     if not entra_login.is_configured():
         return "O login com conta Microsoft ainda não foi configurado no ATLAS."
@@ -128,53 +151,72 @@ def _microsoft_unavailable() -> str | None:
     return None
 
 
+def login_options_payload() -> dict:
+    reason = microsoft_unavailable()
+    return {"ok": True, "senha": entra_login.password_login_allowed(), "microsoft": reason is None,
+            "motivo_microsoft": reason}
+
+
 @bp.route("/login/opcoes")
 def login_options():
-    reason = _microsoft_unavailable()
-    return jsonify({"ok": True, "senha": entra_login.password_login_allowed(),
-                    "microsoft": reason is None, "motivo_microsoft": reason})
+    return jsonify(login_options_payload())
 
 
-@bp.route("/login", methods=["POST"])
-def login():
+def password_login(allowed, no_role_message: str):
+    """Login de widget com usuário e senha do ATLAS: (usuário, None) ou (None, resposta de erro)."""
     data = request.get_json(silent=True) or {}
     username = str(data.get("usuario") or "").strip()
     password = str(data.get("senha") or "")
     # "Exigir conta Microsoft" (Configurações > Login Microsoft) vale também para o widget.
     if not entra_login.password_login_allowed():
-        return _error(MICROSOFT_ONLY_MESSAGE, 403, "so_microsoft")
+        return None, _error(MICROSOFT_ONLY_MESSAGE, 403, "so_microsoft")
     # Mesmo limite da tela de login (atlas/login_throttle.py), contagem compartilhada.
     if login_throttle.blocked(username):
-        return _error(login_throttle.wait_message(), 429)
+        return None, _error(login_throttle.wait_message(), 429)
     user = User.query.filter(db.func.lower(User.username) == username.lower()).first() if username else None
     if user is None or not user.check_password(password):
         login_throttle.register_failure(username)
-        return _error("Usuário ou senha inválidos.", 401)
+        return None, _error("Usuário ou senha inválidos.", 401)
     if not user.is_active:
-        return _error("Usuário desativado. Procure um administrador do ATLAS.", 403)
+        return None, _error("Usuário desativado. Procure um administrador do ATLAS.", 403)
     login_throttle.clear(username)
-    if not widget_allowed(user):
-        return _error(NO_ROLE_MESSAGE, 403, "sem_papel")
-    return jsonify(_issue_token(user, data.get("maquina")))
+    if not allowed(user):
+        return None, _error(no_role_message, 403, "sem_papel")
+    return user, None
+
+
+@bp.route("/login", methods=["POST"])
+def login():
+    user, error = password_login(widget_allowed, NO_ROLE_MESSAGE)
+    if error is not None:
+        return error
+    return jsonify(_issue_token(user, (request.get_json(silent=True) or {}).get("maquina")))
 
 
 # --- Login com conta Microsoft pelo navegador (atlas/widget_login.py) ---------------------
 
 
-def _result_page(ok: bool, message: str | None = None, user: User | None = None, status: int = 200):
-    return render_template("widget_login_resultado.html", ok=ok, message=message, user=user), status
+def _result_page(ok: bool, message: str | None = None, user: User | None = None, status: int = 200,
+                 app: str | None = None):
+    name = WIDGETS.get(app or M365ApiToken.APP_LICENCAS, WIDGETS[M365ApiToken.APP_LICENCAS])[0]
+    return render_template("widget_login_resultado.html", ok=ok, message=message, user=user, widget_name=name), status
 
 
 @bp.route("/login/microsoft", methods=["POST"])
 def microsoft_start():
+    return start_microsoft_login(M365ApiToken.APP_LICENCAS)
+
+
+def start_microsoft_login(app: str):
+    """Início do login Microsoft de um widget: {pedido, url} para o widget abrir no navegador."""
     data = request.get_json(silent=True) or {}
     key_hash = str(data.get("chave_hash") or "").strip().lower()
     if len(key_hash) != 64 or any(c not in "0123456789abcdef" for c in key_hash):
         return _error("Pedido de login inválido.", 400)
-    reason = _microsoft_unavailable()
+    reason = microsoft_unavailable()
     if reason:
         return _error(reason, 409, "microsoft_indisponivel")
-    pid = widget_login.create(key_hash, str(data.get("maquina") or "")[:120] or None)
+    pid = widget_login.create(key_hash, str(data.get("maquina") or "")[:120] or None, app)
     if pid is None:
         return _error("Muitos logins em andamento no ATLAS. Tente de novo em alguns minutos.", 429)
     # Endereço público (ATLAS_BASE_URL): é o mesmo do retorno cadastrado no Entra ID, então o
@@ -186,55 +228,71 @@ def microsoft_start():
 
 @bp.route("/login/microsoft/<pid>")
 def microsoft_browser(pid):
-    """Aberto pelo widget no navegador: leva à tela de login da Microsoft."""
+    """Aberto pelo widget no navegador: leva à tela de login da Microsoft (qualquer widget)."""
     if not widget_login.waiting(pid):
         return _result_page(False, "Este link de login expirou ou já foi usado. " + RETRY_HINT, status=410)
+    app = widget_login.app_of(pid)
     try:
         url = entra_login.start_redirect(session)
     except entra_login.EntraLoginError as exc:
-        return _result_page(False, f"Não foi possível iniciar o login com a conta Microsoft: {exc}.", status=503)
+        return _result_page(False, f"Não foi possível iniciar o login com a conta Microsoft: {exc}.", status=503, app=app)
     session["ms_widget"] = pid
     return redirect(url)
 
 
 def microsoft_callback(pid: str, outcome=None, error: str | None = None):
-    """Retorno da Microsoft (atlas/auth.py) de um login iniciado pelo widget: grava o resultado
+    """Retorno da Microsoft (atlas/auth.py) de um login iniciado por um widget: grava o resultado
     para o widget buscar e mostra a página final. O navegador não fica logado no ATLAS."""
     user, message = None, error
     if outcome is not None:
         user, message = outcome.user, outcome.message
-    if user is not None and not widget_allowed(user):
-        user, message = None, NO_ROLE_MESSAGE
+    app = widget_login.app_of(pid) or M365ApiToken.APP_LICENCAS
+    _, allowed, no_role = WIDGETS.get(app, WIDGETS[M365ApiToken.APP_LICENCAS])
+    if user is not None and not allowed(user):
+        user, message = None, no_role
     if not widget_login.finish(pid, user.id if user else None, message):
-        return _result_page(False, f"Este login expirou (mais de {widget_login.PENDING_MINUTES} minutos). " + RETRY_HINT)
-    return _result_page(user is not None, message, user)
+        return _result_page(False, f"Este login expirou (mais de {widget_login.PENDING_MINUTES} minutos). " + RETRY_HINT, app=app)
+    return _result_page(user is not None, message, user, app=app)
+
+
+def take_microsoft_login(pid: str, app: str):
+    """Resultado do login Microsoft para o widget `app`: (usuário, máquina, None) quando concluído;
+    (None, None, resposta) quando ainda pendente ou com erro."""
+    data = request.get_json(silent=True) or {}
+    pending = widget_login.take(pid, str(data.get("chave") or ""), app)
+    if pending is None:
+        return None, None, _error("O login expirou. Clique em \"Entrar com conta Microsoft\" de novo.", 410, "expirado")
+    if pending.status == widget_login.STATUS_WAITING:
+        return None, None, jsonify({"ok": True, "pendente": True})
+    if pending.status == widget_login.STATUS_FAILED:
+        return None, None, _error(pending.message or "Login recusado.", 403, "recusado")
+    user = db.session.get(User, pending.user_id)
+    if user is None or not user.is_active:
+        return None, None, _error("Usuário desativado. Procure um administrador do ATLAS.", 403, "recusado")
+    return user, pending.machine, None
 
 
 @bp.route("/login/microsoft/<pid>/resultado", methods=["POST"])
 def microsoft_result(pid):
-    data = request.get_json(silent=True) or {}
-    pending = widget_login.take(pid, str(data.get("chave") or ""))
-    if pending is None:
-        return _error("O login expirou. Clique em \"Entrar com conta Microsoft\" de novo.", 410, "expirado")
-    if pending.status == widget_login.STATUS_WAITING:
-        return jsonify({"ok": True, "pendente": True})
-    if pending.status == widget_login.STATUS_FAILED:
-        return _error(pending.message or "Login recusado.", 403, "recusado")
-    user = db.session.get(User, pending.user_id)
-    if user is None or not user.is_active:
-        return _error("Usuário desativado. Procure um administrador do ATLAS.", 403, "recusado")
-    return jsonify(_issue_token(user, pending.machine))
+    user, machine, response = take_microsoft_login(pid, M365ApiToken.APP_LICENCAS)
+    if response is not None:
+        return response
+    return jsonify(_issue_token(user, machine))
 
 
-@bp.route("/logout", methods=["POST"])
-def logout():
-    header = request.headers.get("Authorization", "")
-    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+def revoke_token() -> None:
+    """Logout de um widget: encerra a sessão do token enviado."""
+    token = _bearer()
     row = M365ApiToken.query.filter_by(token_hash=_hash(token)).first() if token else None
     if row is not None and row.revoked_at is None:
         row.revoked_at = datetime.utcnow()
         row.revoked_by = row.user.username
         db.session.commit()
+
+
+@bp.route("/logout", methods=["POST"])
+def logout():
+    revoke_token()
     return jsonify({"ok": True})
 
 

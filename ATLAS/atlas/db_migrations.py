@@ -118,6 +118,8 @@ _COLUMNS = [
     ("easy_inventory_computers", "asset_name", "VARCHAR(255)"),
     ("easy_inventory_computers", "logon_name", "VARCHAR(255)"),
     ("devices", "absolute_username", "VARCHAR(255)"),
+    # Sessões de widget: qual widget abriu (Licenças ou Consulta de Colaboradores).
+    ("m365_api_tokens", "app", "VARCHAR(20) NOT NULL DEFAULT 'licencas'"),
 ]
 
 

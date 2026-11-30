@@ -11,6 +11,10 @@ from atlas.models import User
 
 bp = Blueprint("auth", __name__)
 
+# Perfil Widget (User.is_widget_only): entra só nos widgets da área de trabalho, nunca nas telas.
+WIDGET_ONLY_MESSAGE = ("Seu usuário tem acesso apenas aos widgets do ATLAS (ex.: Consulta de Colaboradores), "
+                       "não às telas pelo navegador. Use o widget instalado na sua máquina.")
+
 
 @login_manager.user_loader
 def load_user(user_id):
@@ -37,6 +41,11 @@ def enforce_fresh_session():
         # Usuário desativado no cadastro (atlas/blueprints/usuarios.py) perde a sessão aberta.
         logout_user()
         session.clear()
+    elif current_user.is_authenticated and current_user.is_widget_only:
+        # Perfil Widget (mudado no cadastro com a sessão aberta): só os widgets, nenhuma tela.
+        logout_user()
+        session.clear()
+        flash(WIDGET_ONLY_MESSAGE, "warning")
 
 
 @bp.before_app_request
@@ -132,6 +141,9 @@ def login():
             flash("Usuário ou senha inválidos.", "danger")
         elif not user.is_active:
             flash("Usuário desativado. Procure um administrador do ATLAS.", "danger")
+        elif user.is_widget_only:
+            login_throttle.clear(username)
+            flash(WIDGET_ONLY_MESSAGE, "warning")
         elif not mfa.is_enabled():
             login_throttle.clear(username)
             return _complete_login(user, request.args.get("next"))
@@ -199,9 +211,9 @@ def login_microsoft_callback():
         flash(f"Não foi possível entrar com a conta Microsoft: {exc}.", "danger")
         return redirect(url_for("auth.login"))
     outcome = entra_login.resolve_user(profile)
-    if outcome.user is None:
+    if outcome.user is None or outcome.user.is_widget_only:
         session.clear()
-        flash(outcome.message, outcome.category)
+        flash(WIDGET_ONLY_MESSAGE if outcome.user else outcome.message, "warning" if outcome.user else outcome.category)
         return redirect(url_for("auth.login"))
     return _complete_login(outcome.user, session.get("ms_next"))
 
@@ -217,9 +229,9 @@ def login_microsoft_device_status():
     if profile is None:
         return jsonify({"pending": True})
     outcome = entra_login.resolve_user(profile)
-    if outcome.user is None:
+    if outcome.user is None or outcome.user.is_widget_only:
         session.clear()
-        flash(outcome.message, outcome.category)
+        flash(WIDGET_ONLY_MESSAGE if outcome.user else outcome.message, "warning" if outcome.user else outcome.category)
         return jsonify({"redirect": url_for("auth.login")})
     next_url = session.get("ms_next")
     _establish_session(outcome.user)

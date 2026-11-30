@@ -1,4 +1,6 @@
-"""Login com conta Microsoft no Widget de Licenças (pelo navegador do usuário).
+"""Login com conta Microsoft nos widgets do ATLAS (pelo navegador do usuário): Widget de
+Licenças e Consulta de Colaboradores. Cada pedido guarda qual widget o abriu (`app`) e só
+pode ser buscado por ele.
 
 O widget não fala com a Microsoft: ele abre o navegador no ATLAS, que usa o mesmo fluxo de
 redirecionamento da tela de login (atlas/entra_login.py), e depois busca o resultado no ATLAS.
@@ -37,6 +39,7 @@ class Pending:
     status: str = STATUS_WAITING
     user_id: int | None = None
     message: str | None = None
+    app: str = "licencas"
 
 
 _pending: dict[str, Pending] = {}
@@ -56,7 +59,7 @@ def _prune(now: float) -> None:
         _pending.pop(pid, None)
 
 
-def create(key_hash: str, machine: str | None) -> str | None:
+def create(key_hash: str, machine: str | None, app: str = "licencas") -> str | None:
     """Novo pedido; None se houver pedidos demais em aberto (abuso)."""
     now = time.time()
     with _lock:
@@ -64,7 +67,7 @@ def create(key_hash: str, machine: str | None) -> str | None:
         if len(_pending) >= MAX_PENDING:
             return None
         pid = secrets.token_urlsafe(18)
-        _pending[pid] = Pending(key_hash=key_hash, machine=machine, created=now)
+        _pending[pid] = Pending(key_hash=key_hash, machine=machine, created=now, app=app)
         return pid
 
 
@@ -74,6 +77,13 @@ def waiting(pid: str) -> bool:
     with _lock:
         p = _pending.get(pid)
         return p is not None and not _expired(p, now) and p.status == STATUS_WAITING
+
+
+def app_of(pid: str) -> str | None:
+    """Widget que abriu o pedido (None se não existe mais)."""
+    with _lock:
+        p = _pending.get(pid)
+        return p.app if p is not None else None
 
 
 def finish(pid: str, user_id: int | None, message: str | None) -> bool:
@@ -88,13 +98,13 @@ def finish(pid: str, user_id: int | None, message: str | None) -> bool:
         return True
 
 
-def take(pid: str, key: str) -> Pending | None:
+def take(pid: str, key: str, app: str = "licencas") -> Pending | None:
     """Consulta do widget. Devolve o pedido se a chave confere (e o apaga quando já há resultado);
-    None se não existe, expirou ou a chave não confere."""
+    None se não existe, expirou, a chave não confere ou foi aberto por outro widget."""
     now = time.time()
     with _lock:
         p = _pending.get(pid)
-        if p is None or not hmac.compare_digest(p.key_hash, hash_key(key or "")):
+        if p is None or p.app != app or not hmac.compare_digest(p.key_hash, hash_key(key or "")):
             return None
         if _expired(p, now):
             _pending.pop(pid, None)

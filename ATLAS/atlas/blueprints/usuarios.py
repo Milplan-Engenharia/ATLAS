@@ -160,6 +160,8 @@ def _apply_form(user: User, is_new: bool) -> list[str]:
             errors.append("Usuário de obra não pode ser administrador (o administrador acessa tudo).")
         if not obras:
             errors.append("Marque ao menos uma obra para o usuário de obra.")
+    elif perfil == User.PERFIL_WIDGET and is_admin:
+        errors.append("Usuário de perfil Widget não pode ser administrador (o administrador acessa tudo).")
     if not first_name:
         errors.append("Informe o nome.")
     if not last_name:
@@ -215,8 +217,8 @@ def _apply_form(user: User, is_new: bool) -> list[str]:
     user.perfil = perfil
     obra = perfil == User.PERFIL_OBRA
     for perm in _permissions():  # oculta (Novidades desligadas) mantém o valor gravado
-        # Perfil Obra não tem permissões de tela (só a seção Dispositivos).
-        setattr(user, f"can_{perm}", not obra and form.get(f"perm_{perm}") == "on")
+        # Perfis Obra (só a seção Dispositivos) e Widget (nenhuma tela) não têm permissões de tela.
+        setattr(user, f"can_{perm}", perfil == User.PERFIL_SEDE and form.get(f"perm_{perm}") == "on")
     wanted = set(obras) if obra else set()
     for existing in list(user.obras):
         if existing.filial not in wanted:

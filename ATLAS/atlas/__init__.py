@@ -42,6 +42,7 @@ def create_app(config_class=Config):
         acompanhamento_emc,
         avisos,
         colaborador,
+        colaboradores_api,
         contratados,
         dashboard,
         desbloqueio,
@@ -78,6 +79,7 @@ def create_app(config_class=Config):
     app.register_blueprint(contratados.bp)
     app.register_blueprint(m365.bp)
     app.register_blueprint(m365_api.bp)
+    app.register_blueprint(colaboradores_api.bp)
     app.register_blueprint(faturamento.bp)
     app.register_blueprint(telefonia.bp)
     app.register_blueprint(registro.bp)

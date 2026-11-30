@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{# Fim do login Microsoft iniciado pelo Widget de Licenças (atlas/blueprints/m365_api.py). #}
-{% block title %}Widget de Licenças — login{% endblock %}
+{# Fim do login Microsoft iniciado por um widget (atlas/blueprints/m365_api.py). #}
+{% block title %}{{ widget_name }} — login{% endblock %}
 {% block anonymous %}
 <main class="login-box">
     <div class="text-center mb-2 header-logo">
@@ -8,7 +8,7 @@
         <img src="{{ url_for('static', filename='adminlte/img/milplan-logo-dark.png') }}" alt="Milplan Engenharia" class="logo-dark" style="height:64px">
     </div>
     <h1 class="login-logo mb-1"><b>ATLAS</b></h1>
-    <p class="text-center text-secondary small mb-3">Widget de Licenças</p>
+    <p class="text-center text-secondary small mb-3">{{ widget_name }}</p>
     <div class="card card-outline {{ 'card-success' if ok else 'card-danger' }}">
         <div class="card-body login-card-body text-center">
             {% if ok %}

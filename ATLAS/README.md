@@ -686,6 +686,27 @@ widget em `atlas/blueprints/m365_api.py` (`/api/m365/...`); configurações em
 - **Exibição no widget** — título, intervalo padrão, alerta padrão e, por licença, nome, exibir
   (sempre / só com saldo negativo / nunca) e alerta: substituem o antigo `config.json` do widget
   (que agora só tem `atlasUrl`). Licenças novas do tenant entram como "Só com saldo negativo".
+- **Token por widget** — `m365_api_tokens.app` diz qual widget abriu a sessão (`licencas` ou
+  `colaboradores`); o token de um não vale no outro. A lista de sessões mostra a coluna **Widget**.
+
+## Widget Consulta de Colaboradores
+
+Cliente Windows (código e instalador em `..\WidgetColaboradores\`, mesmo molde do Widget de Licenças)
+que confere se um colaborador está registrado e ativo, pelo **nome** (todas as palavras, sem
+diferenciar acentos, ao menos 3 letras) ou pelo **CPF completo**. Mostra filial, nome, CPF, cargo,
+admissão (e matrícula); desligado (`DEMISSA` preenchida) fica explícito, com a data de demissão.
+
+- **Dados** — direto na view de colaboradores do Protheus (funcionalidade `colaboradores`,
+  `VIEW_BI_TI_SRA`, coluna `RA_CIC` = CPF), `colaboradores.search_people`: filtro no SQL Server
+  (subconsulta; consulta personalizada que não aceita ser subconsulta é lida inteira e filtrada no
+  ATLAS). Até 50 registros, ativos primeiro; nada é guardado além do registro da consulta.
+- **API** — `atlas/blueprints/colaboradores_api.py` (`/api/colaboradores/...`): `login`, `login/opcoes`,
+  `login/microsoft` (+ `/<pedido>/resultado`), `logout`, `sessao`, `consulta?q=`. Login e sessões
+  reaproveitam os do Widget de Licenças (`m365_api.check_token`, `password_login`,
+  `start_microsoft_login`; `widget_login` guarda qual widget abriu o pedido).
+- **Quem entra** — usuários ativos de perfil **Sede** (e administradores) e de perfil **Widget**; Obra não.
+- **Auditoria** — cada consulta em `employee_lookup_log` (usuário, nome pesquisado ou CPF mascarado
+  `123.***.***-01`, quantidade de resultados ou erro).
 
 ## Microsoft > Faturamento (rateio da fatura da Lattine)
 
@@ -1001,9 +1022,9 @@ para os demais usuários.
 - Tela nova de faturamento: as duas linhas acima. Permissão nova: entrada em
   `User.PERMISSIONS`, coluna `can_<id>` no model e em `atlas/db_migrations.py`.
 
-### Perfil Sede x Obra
+### Perfil Sede x Obra x Widget
 
-O cadastro tem o **Perfil** (`users.perfil`): **Sede** (como sempre) ou **Obra**, com as
+O cadastro tem o **Perfil** (`users.perfil`): **Sede** (como sempre), **Widget** ou **Obra**, com as
 **obras** do usuário (`user_obras`; filiais do de-para de contratos da EMC, ex.: `M.450`; pode
 ter mais de uma). Administrador acessa tudo, qualquer que seja o perfil — o cadastro não deixa
 marcar Obra + Administrador. Regras em `atlas/obras.py`:
@@ -1016,6 +1037,12 @@ marcar Obra + Administrador. Regras em `atlas/obras.py`:
   lista `OBRA_ENDPOINTS`): rota fora da lista volta para Solicitar Devolução.
 - Lê as **Novidades** (`novidades.*` em `OBRA_ENDPOINTS`); a edição e a publicação ficam no
   blueprint `novidades_editor`, fora do alcance do perfil.
+
+Perfil **Widget** (`User.is_widget_only`): nenhuma tela do ATLAS pelo navegador, só os widgets da área
+de trabalho (Consulta de Colaboradores e, se tiver papel em Configurações > Microsoft, o Widget de
+Licenças). O login pela tela (senha ou conta Microsoft) é recusado com aviso, e uma sessão aberta cai
+na próxima requisição se o perfil mudar (`atlas/auth.py`). Sem permissões de tela e não pode ser
+administrador; não recebe o aviso de solicitações de bloqueio (só a sede, `User.is_sede`).
 
 ## Novidades (patch notes semanais)
 

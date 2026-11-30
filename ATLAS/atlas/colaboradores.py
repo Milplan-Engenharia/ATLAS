@@ -15,8 +15,12 @@ pelo prefixo do centro de custo (notifications.branch_for). A chave do registro 
 a filial do Protheus, para mudar a regra da obra não fazer ninguém parecer novo. Filial sem
 contato ou envio que falhou fica pendente e sai na próxima leitura. Do cadastro só são guardados os campos do e-mail: o CPF
 (RA_CIC) e o e-mail do colaborador, que a view também traz, não são lidos.
+
+Também atende a Consulta de Colaboradores (widget; search_people): por nome ou CPF, direto na
+view, sem guardar nada — o CPF só é lido nessa consulta.
 """
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -211,6 +215,140 @@ def find_by_matricula(matricula: str) -> list[dict]:
         })
     found.sort(key=lambda e: (e["demitido"], e["nome"]))
     return found
+
+
+# --- Consulta de Colaboradores (widget; atlas/blueprints/colaboradores_api.py) ------------
+
+SEARCH_LIMIT = 50
+MIN_NAME_LETTERS = 3
+
+
+def _plain(text: str) -> str:
+    """Maiúsculas sem acento (a view do Protheus guarda nomes sem acento)."""
+    text = unicodedata.normalize("NFKD", str(text or ""))
+    return "".join(c for c in text if not unicodedata.combining(c)).upper()
+
+
+def _cpf_digits(value) -> str:
+    return re.sub(r"\D", "", str(value or ""))
+
+
+def format_cpf(value) -> str:
+    digits = _cpf_digits(value)
+    if len(digits) < 11 and digits:
+        digits = digits.zfill(11)
+    if len(digits) != 11:
+        return str(value or "").strip()
+    return f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
+
+
+def parse_search(text: str) -> tuple[str, object]:
+    """("cpf", "12345678901") ou ("nome", ["JOSE", "SILVA"]). ColaboradoresError se não der
+    para buscar: CPF só completo (11 dígitos) e nome com ao menos MIN_NAME_LETTERS letras —
+    a consulta devolve CPF, então não serve para varrer o cadastro."""
+    text = (text or "").strip()[:120]
+    if not text:
+        raise ColaboradoresError("Informe o nome ou o CPF do colaborador.")
+    if re.fullmatch(r"[\d.\-\s/]+", text):
+        digits = _cpf_digits(text)
+        if len(digits) != 11:
+            raise ColaboradoresError("Informe o CPF completo (11 dígitos).")
+        return "cpf", digits
+    words = [w for w in re.split(r"\s+", _plain(text)) if w][:6]
+    letters = sum(1 for c in "".join(words) if c.isalpha())
+    if letters < MIN_NAME_LETTERS:
+        raise ColaboradoresError(f"Digite ao menos {MIN_NAME_LETTERS} letras do nome.")
+    return "nome", words
+
+
+def _matches(row: dict, kind: str, value) -> bool:
+    if kind == "cpf":
+        return _cpf_digits(row.get("RA_CIC")).zfill(11) == value
+    nome = _plain(row.get("NOME"))
+    return all(word in nome for word in value)
+
+
+def _like(word: str) -> str:
+    return "%" + "".join(f"[{c}]" if c in "%_[" else c for c in word) + "%"
+
+
+def person_from_row(raw: dict) -> dict | None:
+    row = {str(k or "").strip().upper(): v for k, v in raw.items()}
+    nome = _clean(row.get("NOME"), 200)
+    if not nome:
+        return None
+    codigo = _clean(row.get("FILIAL"), 10)
+    admissao, demissao = _date(row.get("ADMISSA")), _date(row.get("DEMISSA"))
+    return {
+        "nome": nome,
+        "cpf": format_cpf(row.get("RA_CIC")) or None,
+        "filial": (filial_fmt(codigo) or codigo) if codigo else None,
+        "matricula": _clean(row.get("MAT"), 20),
+        "cargo": _clean(row.get("FUNCAO"), 120),
+        "admissao": admissao,
+        "demissao": demissao,
+        "desligado": demissao is not None,
+    }
+
+
+def search_people(text: str) -> tuple[list[dict], bool]:
+    """Colaboradores da view (VIEW_BI_TI_SRA) pelo nome (todas as palavras, em qualquer parte)
+    ou pelo CPF completo. Devolve (registros, há_mais). Uma pessoa pode ter mais de um registro
+    (transferência entre filiais gera matrícula nova; o antigo fica com demissão): vêm todos,
+    os ativos primeiro.
+
+    Filtra no SQL Server (consulta da funcionalidade como subconsulta); se a consulta
+    personalizada não puder ser subconsulta (ex.: tem ORDER BY), lê tudo e filtra aqui."""
+    from atlas import protheus  # pymssql só é carregado quando o Protheus é usado
+
+    kind, value = parse_search(text)
+    view = protheus.get_views().get(FEATURE)
+    if view is None or not (view.view_name or view.custom_sql):
+        raise ColaboradoresError("A view de colaboradores não está configurada no ATLAS (Configurações > Conexões > Protheus).")
+    try:
+        base = protheus.build_query(view.view_name or "", view.custom_sql)
+        conn = protheus.connect()
+    except protheus.ProtheusError as exc:
+        raise ColaboradoresError(f"Protheus: {exc}") from exc
+    if kind == "cpf":
+        where = ("RIGHT('00000000000' + REPLACE(REPLACE(REPLACE(LTRIM(RTRIM(CAST(q.RA_CIC AS varchar(20)))), '.', ''), "
+                 "'-', ''), ' ', ''), 11) = %s")
+        params = (value,)
+    else:
+        where = " AND ".join(["q.NOME COLLATE Latin1_General_CI_AI LIKE %s"] * len(value))
+        params = tuple(_like(w) for w in value)
+    try:
+        cursor = conn.cursor()
+        try:
+            cursor.execute(f"SELECT TOP {SEARCH_LIMIT * 2 + 1} * FROM ({base}) AS q WHERE {where}", params)
+            columns = [col[0] or "" for col in cursor.description or []]
+            raw_rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        except Exception:  # noqa: BLE001 — consulta que não aceita ser subconsulta
+            conn.rollback()
+            cursor = conn.cursor()
+            cursor.execute(base)
+            columns = [col[0] or "" for col in cursor.description or []]
+            raw_rows = []
+            for row in cursor.fetchall():
+                record = dict(zip(columns, row))
+                upper = {str(k or "").strip().upper(): v for k, v in record.items()}
+                if _matches(upper, kind, value):
+                    raw_rows.append(record)
+    except Exception as exc:
+        raise ColaboradoresError(f"Protheus: erro na consulta: {protheus._db_message(exc)}") from exc
+    finally:
+        try:
+            conn.rollback()
+        finally:
+            conn.close()
+    return rank_people(raw_rows)
+
+
+def rank_people(raw_rows: list[dict]) -> tuple[list[dict], bool]:
+    people = [p for p in (person_from_row(r) for r in raw_rows) if p]
+    # Ativos primeiro; depois nome e, para a mesma pessoa, o registro mais recente.
+    people.sort(key=lambda p: (p["desligado"], p["nome"], -(p["admissao"].toordinal() if p["admissao"] else 0)))
+    return people[:SEARCH_LIMIT], len(people) > SEARCH_LIMIT
 
 
 def _mark_read() -> None:

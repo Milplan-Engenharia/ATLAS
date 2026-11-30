@@ -83,6 +83,7 @@
                         {% if u.is_admin %}<span class="badge text-bg-primary">Administrador</span>
                         {% elif u.is_obra %}<span class="badge text-bg-warning">Obra</span>
                             {% for filial in u.obra_filiais %}<span class="badge text-bg-light border">{{ filial }}</span>{% endfor %}
+                        {% elif u.is_widget_only %}<span class="badge text-bg-info" title="Só os widgets da área de trabalho, nenhuma tela do ATLAS">Widget</span>
                         {% else %}<span class="badge text-bg-secondary">Sede</span>{% endif %}
                         {% for perm, (label, _) in permissions.items() if u.granted(perm) and not u.is_admin %}
                             <span class="badge text-bg-light border">{{ label }}</span>

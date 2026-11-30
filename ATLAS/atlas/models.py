@@ -31,9 +31,11 @@ class User(UserMixin, db.Model):
     # Permissão "Editor": Novidades — gerar, revisar, editar e publicar os patch notes e ver
     # quem leu cada edição (atlas/blueprints/novidades.py).
     can_patch_notes = db.Column(db.Boolean, nullable=False, default=False)
-    # Perfil "sede" (acesso ao ATLAS como sempre) ou "obra": só a seção Dispositivos, sem
-    # bloqueio/desbloqueio e só com as máquinas das obras marcadas no cadastro (UserObra;
-    # regras em atlas/obras.py). Administrador sempre acessa tudo, qualquer que seja o perfil.
+    # Perfil "sede" (acesso ao ATLAS como sempre), "obra" (só a seção Dispositivos, sem
+    # bloqueio/desbloqueio e só com as máquinas das obras marcadas no cadastro — UserObra;
+    # regras em atlas/obras.py) ou "widget" (nenhuma tela do ATLAS: só os widgets da área de
+    # trabalho, ex.: Consulta de Colaboradores — atlas/blueprints/colaboradores_api.py).
+    # Administrador sempre acessa tudo, qualquer que seja o perfil.
     perfil = db.Column(db.String(10), nullable=False, default="sede")
     # Login com conta Microsoft (atlas/entra_login.py): id do objeto do usuário no Entra ID,
     # gravado no primeiro login. Antes disso, a conta é vinculada pelo e-mail do cadastro.
@@ -62,12 +64,24 @@ class User(UserMixin, db.Model):
 
     PERFIL_SEDE = "sede"
     PERFIL_OBRA = "obra"
-    PERFIL_LABELS = {PERFIL_SEDE: "Sede", PERFIL_OBRA: "Obra"}
+    PERFIL_WIDGET = "widget"
+    PERFIL_LABELS = {PERFIL_SEDE: "Sede", PERFIL_OBRA: "Obra", PERFIL_WIDGET: "Widget"}
 
     @property
     def is_obra(self) -> bool:
         """Usuário de obra (acesso restrito). Administrador nunca é tratado como obra."""
         return self.perfil == self.PERFIL_OBRA and not self.is_admin
+
+    @property
+    def is_widget_only(self) -> bool:
+        """Perfil Widget: não entra no ATLAS pelo navegador, só nos widgets da área de trabalho.
+        Administrador nunca é tratado como widget."""
+        return self.perfil == self.PERFIL_WIDGET and not self.is_admin
+
+    @property
+    def is_sede(self) -> bool:
+        """Analista da sede (perfil Sede ou administrador)."""
+        return self.is_admin or self.perfil == self.PERFIL_SEDE
 
     @property
     def obra_filiais(self) -> list[str]:
@@ -1716,7 +1730,8 @@ class M365Participant(db.Model):
 
 
 class M365ApiToken(db.Model):
-    """Sessão de um widget (login com usuário e senha do ATLAS). Só o hash do token fica no banco."""
+    """Sessão de um widget (login com usuário e senha do ATLAS ou conta Microsoft). Só o hash do
+    token fica no banco. `app` = qual widget abriu a sessão (APP_*); o token só vale nele."""
 
     __tablename__ = "m365_api_tokens"
 
@@ -1728,8 +1743,32 @@ class M365ApiToken(db.Model):
     last_used_at = db.Column(db.DateTime, nullable=True)
     revoked_at = db.Column(db.DateTime, nullable=True)
     revoked_by = db.Column(db.String(80), nullable=True)
+    app = db.Column(db.String(20), nullable=False, default="licencas")
 
     user = db.relationship("User")
+
+    APP_LICENCAS = "licencas"
+    APP_COLABORADORES = "colaboradores"
+    APP_LABELS = {APP_LICENCAS: "Licenças", APP_COLABORADORES: "Colaboradores"}
+
+    @property
+    def app_label(self) -> str:
+        return self.APP_LABELS.get(self.app or self.APP_LICENCAS, self.app)
+
+
+class EmployeeLookupLog(db.Model):
+    """Consultas feitas no widget Consulta de Colaboradores (atlas/blueprints/colaboradores_api.py):
+    quem buscou, por nome ou CPF (o CPF pesquisado fica mascarado) e quantos registros vieram."""
+
+    __tablename__ = "employee_lookup_log"
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    username = db.Column(db.String(80), nullable=False, index=True)
+    kind = db.Column(db.String(10), nullable=False)  # "nome" | "cpf"
+    term = db.Column(db.String(120), nullable=False)
+    results = db.Column(db.Integer, nullable=True)
+    error = db.Column(db.String(500), nullable=True)
 
 
 class M365LicenseRequest(db.Model):
