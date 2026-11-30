@@ -11,6 +11,9 @@ namespace WidgetColaboradores
         [DllImport("user32.dll")]
         static extern bool SetProcessDPIAware();
 
+        [DllImport("user32.dll")]
+        static extern bool AllowSetForegroundWindow(int processId);
+
         // Argumentos:
         //   --demo               usa dados de exemplo, sem login (para testes visuais)
         //   --snapshot <png>     gera uma imagem do widget com dados de exemplo e encerra
@@ -49,12 +52,21 @@ namespace WidgetColaboradores
             if (snapshot != null)
                 return WidgetForm.GerarSnapshot(config, snapshot);
 
-            // Uma única instância por usuário.
+            // Uma única instância por usuário. Rodar o .exe de novo mostra o widget que já está aberto.
+            string nome = demo ? "Local\\WidgetColaboradoresAtlasDemo" : "Local\\WidgetColaboradoresAtlas";
             bool primeira;
-            using (var mutex = new Mutex(true, demo ? "Local\\WidgetColaboradoresAtlasDemo" : "Local\\WidgetColaboradoresAtlas", out primeira))
+            using (var mutex = new Mutex(true, nome, out primeira))
+            using (var pedido = new EventWaitHandle(false, EventResetMode.AutoReset, nome + "Mostrar"))
             {
-                if (!primeira) return 0;
-                Application.Run(new WidgetForm(config, demo, true));
+                if (!primeira)
+                {
+                    AllowSetForegroundWindow(-1);   // ASFW_ANY: deixa a outra instância vir para a frente
+                    pedido.Set();
+                    return 0;
+                }
+                var form = new WidgetForm(config, demo, true);
+                form.EscutarPedidoParaMostrar(pedido);
+                Application.Run(form);
             }
             return 0;
         }

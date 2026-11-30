@@ -42,8 +42,8 @@ namespace WidgetColaboradores
 
         // Medidas em pixels a 96 DPI (multiplicadas pela escala do monitor).
         const int Largura = 430, Margem = 14, AlturaTitulo = 42, AlturaBusca = 48, AlturaFaixa = 3,
-                  AlturaVazio = 96, AlturaResumo = 28, AlturaBanner = 50, AlturaCartao = 92, EspacoCartao = 6,
-                  AlturaMais = 22, AlturaRodape = 30, MaxCartoesVisiveis = 4;
+                  AlturaVazio = 96, AlturaNaoEncontrado = 212, AlturaResumo = 28, AlturaBanner = 54, AlturaCartao = 64,
+                  AlturaLinhaDemissao = 24, EspacoCartao = 6, AlturaListaMaxima = 330, AlturaMais = 22, AlturaRodape = 30;
 
         const TextFormatFlags Centro = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                                        TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
@@ -66,12 +66,13 @@ namespace WidgetColaboradores
         readonly TextBox caixa;
         readonly ToolStripMenuItem itemMostrar, itemFixar, itemIniciar, itemConta;
         readonly Font fonteTitulo, fonteCabecalho, fonteLinha, fonteLinhaNegrito, fontePequena, fonteIcone, fonteIconeGrande,
-                      fonteBusca, fonteBanner;
+                      fonteBusca, fonteBanner, fonteCartao, fonteCartaoNegrito, fonteAviso, fonteAvisoTitulo;
         readonly float escala;
 
         Resultado resultado;
         string erro, dicaAtual, usuarioLogin, ultimoUsuario;
-        bool precisaLogin, consultando, encerrando, avisouOcultar, iniciarVisivel = true, primeiraExibicao = true;
+        string naoEncontrado;   // texto buscado que não achou ninguém (aviso grande)
+        bool precisaLogin, consultando, encerrando, avisouOcultar;
         int sequencia, rolagem;
         Point? posicaoSalva;
         Point posMouse = new Point(-1, -1);
@@ -101,12 +102,16 @@ namespace WidgetColaboradores
             fonteTitulo = new Font("Segoe UI Semibold", 11.5f);
             fonteCabecalho = new Font("Segoe UI", 9f, FontStyle.Bold);
             fonteLinha = new Font("Segoe UI", 9f);
-            fonteLinhaNegrito = new Font("Segoe UI", 9.75f, FontStyle.Bold);
+            fonteLinhaNegrito = new Font("Segoe UI", 10.5f, FontStyle.Bold);
             fontePequena = new Font("Segoe UI", 8.25f);
             fonteIcone = new Font("Segoe MDL2 Assets", 9.5f);
             fonteIconeGrande = new Font("Segoe MDL2 Assets", 15f);
             fonteBusca = new Font("Segoe UI", 10.5f);
-            fonteBanner = new Font("Segoe UI", 11f, FontStyle.Bold);
+            fonteBanner = new Font("Segoe UI", 11.5f, FontStyle.Bold);
+            fonteCartao = new Font("Segoe UI", 10f);
+            fonteCartaoNegrito = new Font("Segoe UI", 10f, FontStyle.Bold);
+            fonteAviso = new Font("Segoe UI", 10.5f);
+            fonteAvisoTitulo = new Font("Segoe UI", 15f, FontStyle.Bold);
 
             caixa = new TextBox { BorderStyle = BorderStyle.None, Font = fonteBusca, MaxLength = 120, BackColor = Color.White };
             caixa.KeyDown += AoTeclar;
@@ -169,18 +174,28 @@ namespace WidgetColaboradores
 
         protected override bool ShowWithoutActivation { get { return true; } }
 
-        protected override void SetVisibleCore(bool value)
+        // Ao abrir o programa o widget aparece na frente, pronto para digitar.
+        protected override void OnShown(EventArgs e)
         {
-            if (primeiraExibicao)
+            base.OnShown(e);
+            if (comTray) Mostrar();
+        }
+
+        // Rodar o .exe de novo com o widget já aberto (Program.cs avisa por este evento): mostra o
+        // widget em vez de não acontecer nada.
+        public void EscutarPedidoParaMostrar(EventWaitHandle pedido)
+        {
+            var t = new Thread(delegate ()
             {
-                primeiraExibicao = false;
-                if (!iniciarVisivel)
+                while (true)
                 {
-                    if (!IsHandleCreated) CreateHandle();
-                    value = false;
+                    pedido.WaitOne();
+                    try { BeginInvoke(new MethodInvoker(Mostrar)); }
+                    catch (InvalidOperationException) { return; }
                 }
-            }
-            base.SetVisibleCore(value);
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -221,6 +236,7 @@ namespace WidgetColaboradores
                 dica.Dispose();
                 fonteTitulo.Dispose(); fonteCabecalho.Dispose(); fonteLinha.Dispose(); fonteLinhaNegrito.Dispose();
                 fontePequena.Dispose(); fonteIcone.Dispose(); fonteIconeGrande.Dispose(); fonteBusca.Dispose(); fonteBanner.Dispose();
+                fonteCartao.Dispose(); fonteCartaoNegrito.Dispose(); fonteAviso.Dispose(); fonteAvisoTitulo.Dispose();
             }
             if (hIcone != IntPtr.Zero) { DestroyIcon(hIcone); hIcone = IntPtr.Zero; }
             base.Dispose(disposing);
@@ -244,19 +260,24 @@ namespace WidgetColaboradores
             }
         }
 
-        int AlturaListaCompleta { get { return Itens.Count * (S(AlturaCartao) + S(EspacoCartao)); } }
+        // Cartão: nome, filial e CPF; o desligado ganha mais uma linha com a demissão.
+        int AlturaDe(Colaborador c) { return S(AlturaCartao) + (c.Desligado ? S(AlturaLinhaDemissao) : 0); }
 
-        int AlturaListaVisivel
+        int AlturaListaCompleta
         {
             get
             {
-                int h = Math.Min(AlturaListaCompleta, MaxCartoesVisiveis * (S(AlturaCartao) + S(EspacoCartao)) - S(EspacoCartao) / 2);
-                return Math.Max(0, h);
+                int h = 0;
+                foreach (var c in Itens) h += AlturaDe(c) + S(EspacoCartao);
+                return h;
             }
         }
 
+        int AlturaListaVisivel { get { return Math.Max(0, Math.Min(AlturaListaCompleta, S(AlturaListaMaxima))); } }
+
         int AlturaCorpo()
         {
+            if (naoEncontrado != null && !consultando) return S(AlturaNaoEncontrado);
             if (Itens.Count == 0) return S(AlturaVazio);
             int h = S(8) + S(AlturaResumo);
             if (UmaPessoa) h += S(AlturaBanner) + S(8);
@@ -307,7 +328,9 @@ namespace WidgetColaboradores
         void Mostrar()
         {
             if (!Visible) Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
+            SetForegroundWindow(Handle);
             caixa.Focus();
             SalvarEstado();
         }
@@ -352,7 +375,6 @@ namespace WidgetColaboradores
         void LerEstado()
         {
             var e = Armazenamento.LerEstado();
-            iniciarVisivel = Json.Booleano(e, "visivel", true);
             TopMost = Json.Booleano(e, "sempreVisivel", true);
             if (e.ContainsKey("x") && e.ContainsKey("y"))
                 posicaoSalva = new Point(Json.Inteiro(e, "x", 0), Json.Inteiro(e, "y", 0));
@@ -456,7 +478,7 @@ namespace WidgetColaboradores
             else if (e.KeyCode == Keys.Escape)
             {
                 e.SuppressKeyPress = true;
-                if (caixa.Text.Length > 0 || resultado != null || erro != null) Limpar();
+                if (LimparVisivel) Limpar();
                 else Ocultar();
             }
         }
@@ -464,7 +486,7 @@ namespace WidgetColaboradores
         // Valida no widget o mesmo que o ATLAS (CPF completo ou 3 letras do nome) para responder na hora.
         static string ValidarBusca(string texto)
         {
-            if (texto.Length == 0) return "Digite o nome ou o CPF do colaborador.";
+            if (texto.Length == 0) return "Digite o nome ou o CPF da pessoa.";
             int digitos = 0, letras = 0;
             bool soNumeros = true;
             foreach (char c in texto)
@@ -473,8 +495,8 @@ namespace WidgetColaboradores
                 else if (char.IsLetter(c)) { letras++; soNumeros = false; }
                 else if (c != '.' && c != '-' && c != '/' && !char.IsWhiteSpace(c)) soNumeros = false;
             }
-            if (soNumeros) return digitos == 11 ? null : "Informe o CPF completo (11 dígitos).";
-            return letras >= 3 ? null : "Digite ao menos 3 letras do nome.";
+            if (soNumeros) return digitos == 11 ? null : "O CPF precisa ter 11 números. Você digitou " + digitos + ". Confira e digite de novo.";
+            return letras >= 3 ? null : "Digite pelo menos 3 letras do nome.";
         }
 
         void Buscar()
@@ -484,6 +506,7 @@ namespace WidgetColaboradores
             if (invalido != null)
             {
                 resultado = null;
+                naoEncontrado = null;
                 erro = invalido;
                 AjustarTamanho();
                 Invalidate();
@@ -502,6 +525,8 @@ namespace WidgetColaboradores
             int minha = ++sequencia;
             consultando = true;
             erro = null;
+            naoEncontrado = null;
+            AjustarTamanho();
             Invalidate();
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -521,8 +546,9 @@ namespace WidgetColaboradores
             rolagem = 0;
             if (r != null)
             {
-                resultado = r;
-                erro = r.Colaboradores.Count == 0 ? "Nenhum colaborador encontrado para \"" + texto + "\"." : null;
+                resultado = r.Colaboradores.Count > 0 ? r : null;
+                naoEncontrado = r.Colaboradores.Count == 0 ? texto : null;
+                erro = null;
             }
             else if (falha is LoginNecessarioException)
             {
@@ -548,6 +574,7 @@ namespace WidgetColaboradores
             caixa.Text = "";
             resultado = null;
             erro = null;
+            naoEncontrado = null;
             rolagem = 0;
             AjustarTamanho();
             Invalidate();
@@ -560,7 +587,8 @@ namespace WidgetColaboradores
         {
             Thread.Sleep(300);
             var r = new Resultado { Busca = texto, Tipo = "nome" };
-            if (texto.IndexOf("maria", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (texto.IndexOf("xyz", StringComparison.OrdinalIgnoreCase) >= 0) { }
+            else if (texto.IndexOf("maria", StringComparison.OrdinalIgnoreCase) >= 0)
                 r.Colaboradores.Add(new Colaborador { Nome = "MARIA FICTICIA SOUZA", Cpf = "999.888.777-66", Filial = "M.002", Matricula = "000555",
                     Cargo = "ANALISTA DE RH", Admissao = new DateTime(2019, 5, 5), Demissao = new DateTime(2025, 6, 30), Desligado = true,
                     Situacao = Colaborador.Desligado_ });
@@ -645,7 +673,7 @@ namespace WidgetColaboradores
             using (var br = new SolidBrush(Color.White))
                 g.FillPath(br, caminho);
             TextRenderer.DrawText(g, GBuscar, fonteIcone, new Rectangle(rCaixa.X + S(4), rCaixa.Y, S(24), rCaixa.Height), CorSecundario, Centro);
-            if (caixa.Text.Length > 0 || resultado != null || erro != null)
+            if (LimparVisivel)
                 DesenharBotao(g, rLimpar, GLimpar, CorSecundario);
             bool habilitado = !consultando;
             Color fundoBotao = !habilitado ? Color.FromArgb(70, 85, 120) : rBuscar.Contains(posMouse) ? Color.FromArgb(220, 50, 64) : CorFaixa;
@@ -658,7 +686,12 @@ namespace WidgetColaboradores
             y += S(AlturaFaixa);
 
             // Corpo
-            if (Itens.Count == 0) { DesenharVazio(g, new Rectangle(x0, y, larg, S(AlturaVazio))); y += S(AlturaVazio); }
+            if (naoEncontrado != null && !consultando)
+            {
+                DesenharNaoEncontrado(g, new Rectangle(x0, y, larg, S(AlturaNaoEncontrado)));
+                y += S(AlturaNaoEncontrado);
+            }
+            else if (Itens.Count == 0) { DesenharVazio(g, new Rectangle(x0, y, larg, S(AlturaVazio))); y += S(AlturaVazio); }
             else y = DesenharResultados(g, x0, y, larg);
 
             // Rodapé
@@ -686,7 +719,7 @@ namespace WidgetColaboradores
         {
             if (precisaLogin && erro == null)
             {
-                TextRenderer.DrawText(g, "Entre com seu usuário do ATLAS para consultar os colaboradores.", fonteLinha,
+                TextRenderer.DrawText(g, "Para começar, clique em Entrar e use o seu usuário do ATLAS.", fonteAviso,
                     new Rectangle(r.X + S(10), r.Y + S(6), r.Width - S(20), r.Height / 2 - S(6)), CorTexto, Quebra);
                 rEntrar = new Rectangle(r.X + (r.Width - S(120)) / 2, r.Y + r.Height / 2 + S(4), S(120), S(30));
                 Color fundo = rEntrar.Contains(posMouse) ? Color.FromArgb(40, 62, 115) : CorCabecalho;
@@ -698,7 +731,7 @@ namespace WidgetColaboradores
             }
             if (consultando)
             {
-                TextRenderer.DrawText(g, "Consultando…", fonteLinha, r, CorSecundario, Quebra);
+                TextRenderer.DrawText(g, "Procurando… aguarde um momento.", fonteAviso, r, CorSecundario, Quebra);
                 return;
             }
             if (erro != null)
@@ -712,12 +745,38 @@ namespace WidgetColaboradores
                     g.DrawPath(p, caminho);
                 }
                 TextRenderer.DrawText(g, GAviso, fonteIcone, new Rectangle(ra.X + S(8), ra.Y, S(22), ra.Height), CorAlerta, Centro);
-                TextRenderer.DrawText(g, erro, fonteLinha, new Rectangle(ra.X + S(36), ra.Y + S(4), ra.Width - S(44), ra.Height - S(8)), CorAlerta,
+                TextRenderer.DrawText(g, erro, fonteAviso, new Rectangle(ra.X + S(36), ra.Y + S(4), ra.Width - S(44), ra.Height - S(8)), CorAlerta,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
                 return;
             }
-            TextRenderer.DrawText(g, "Digite o nome (ao menos 3 letras) ou o CPF completo e tecle Enter para saber se o colaborador " +
-                "está registrado e ativo na empresa.", fonteLinha, Rectangle.Inflate(r, -S(16), 0), CorSecundario, Quebra);
+            TextRenderer.DrawText(g, "Digite o NOME ou o CPF da pessoa no campo acima e aperte ENTER (ou clique em Buscar).",
+                fonteAviso, Rectangle.Inflate(r, -S(16), 0), CorTexto, Quebra);
+        }
+
+        // Ninguém encontrado: aviso grande e direto, para não haver dúvida.
+        void DesenharNaoEncontrado(Graphics g, Rectangle r)
+        {
+            var ra = new Rectangle(r.X, r.Y + S(10), r.Width, r.Height - S(20));
+            using (var caminho = Arredondado(ra, S(8)))
+            using (var br = new SolidBrush(CorNegativoFundo))
+            using (var p = new Pen(CorNegativo, 2f * Math.Max(1f, escala)))
+            {
+                g.FillPath(br, caminho);
+                g.DrawPath(p, caminho);
+            }
+            int y = ra.Y + S(12);
+            TextRenderer.DrawText(g, GAviso, fonteIconeGrande, new Rectangle(ra.X, y, ra.Width, S(28)), CorNegativo, Centro);
+            y += S(30);
+            TextRenderer.DrawText(g, "NINGUÉM ENCONTRADO", fonteAvisoTitulo, new Rectangle(ra.X + S(8), y, ra.Width - S(16), S(30)), CorNegativo, Centro);
+            y += S(32);
+            TextRenderer.DrawText(g, "Não existe colaborador no cadastro da empresa com:", fonteCartao,
+                new Rectangle(ra.X + S(12), y, ra.Width - S(24), S(22)), CorTexto, Centro);
+            y += S(22);
+            TextRenderer.DrawText(g, "\"" + naoEncontrado + "\"", fonteBanner,
+                new Rectangle(ra.X + S(12), y, ra.Width - S(24), S(26)), CorTexto, Centro);
+            y += S(30);
+            TextRenderer.DrawText(g, "Confira se o nome ou o CPF foi digitado certo e tente de novo.", fonteCartao,
+                new Rectangle(ra.X + S(12), y, ra.Width - S(24), ra.Bottom - y - S(6)), CorTexto, Quebra);
         }
 
         // Cores e selo de cada situação: verde = ativo, azul = férias, amarelo = afastado, vermelho = desligado.
@@ -776,20 +835,20 @@ namespace WidgetColaboradores
                 {
                     case Colaborador.Ferias:
                         fundo = CorFeriasFundo; borda = CorFerias; cor = CorFerias; glifo = GOk;
-                        titulo = "COLABORADOR ATIVO · EM FÉRIAS"; sub = "Registrado e ativo na empresa, em período de férias";
+                        titulo = "COLABORADOR ATIVO · EM FÉRIAS"; sub = "Trabalha na empresa, mas está de férias agora";
                         break;
                     case Colaborador.Afastado:
                         fundo = CorAfastadoFundo; borda = CorAfastadoBorda; cor = CorAfastado; glifo = GAviso;
-                        titulo = "COLABORADOR ATIVO · AFASTADO"; sub = "Registrado na empresa, mas afastado das atividades";
+                        titulo = "COLABORADOR ATIVO · AFASTADO"; sub = "Trabalha na empresa, mas está afastado agora";
                         break;
                     case Colaborador.Desligado_:
                         fundo = CorNegativo; borda = CorNegativo; cor = Color.White; glifo = GAviso;
                         titulo = "COLABORADOR DESLIGADO";
-                        sub = "Não está ativo na empresa" + (ultimaDemissao.HasValue ? " · demissão em " + ultimaDemissao.Value.ToString("dd/MM/yyyy") : "");
+                        sub = "NÃO trabalha mais na empresa" + (ultimaDemissao.HasValue ? " · saiu em " + ultimaDemissao.Value.ToString("dd/MM/yyyy") : "");
                         break;
                     default:
                         fundo = CorSucessoFundo; borda = CorSucessoBorda; cor = CorSucesso; glifo = GOk;
-                        titulo = "COLABORADOR ATIVO"; sub = "Registrado e ativo na empresa";
+                        titulo = "COLABORADOR ATIVO"; sub = "Esta pessoa trabalha na empresa";
                         break;
                 }
                 using (var caminho = Arredondado(rb, S(6)))
@@ -801,7 +860,7 @@ namespace WidgetColaboradores
                 }
                 TextRenderer.DrawText(g, glifo, fonteIconeGrande, new Rectangle(rb.X + S(8), rb.Y, S(34), rb.Height), cor, Centro);
                 TextRenderer.DrawText(g, titulo, fonteBanner, new Rectangle(rb.X + S(46), rb.Y + S(5), rb.Width - S(54), rb.Height / 2 - S(2)), cor, Esquerda);
-                TextRenderer.DrawText(g, sub, fontePequena, new Rectangle(rb.X + S(46), rb.Y + rb.Height / 2, rb.Width - S(54), rb.Height / 2 - S(6)), cor, Esquerda);
+                TextRenderer.DrawText(g, sub, fonteLinha, new Rectangle(rb.X + S(46), rb.Y + rb.Height / 2, rb.Width - S(54), rb.Height / 2 - S(6)), cor, Esquerda);
                 y += rb.Height + S(8);
             }
 
@@ -831,9 +890,9 @@ namespace WidgetColaboradores
             int largCartao = larg - (rolavel ? S(8) : 0);
             foreach (var c in itens)
             {
-                var rc = new Rectangle(x0, yc, largCartao, S(AlturaCartao));
+                var rc = new Rectangle(x0, yc, largCartao, AlturaDe(c));
                 if (rc.Bottom >= rLista.Top && rc.Top <= rLista.Bottom) DesenharCartao(g, rc, c);
-                yc += S(AlturaCartao) + S(EspacoCartao);
+                yc += AlturaDe(c) + S(EspacoCartao);
             }
             g.Restore(estado);
             if (rolavel)
@@ -875,33 +934,31 @@ namespace WidgetColaboradores
             int xi = r.X + S(14), wi = r.Width - S(22), yi = r.Y + S(6);
 
             // Nome + situação
-            int wSelo = TextRenderer.MeasureText(g, t.Rotulo, fontePequena).Width + S(16);
-            var rs = new Rectangle(r.Right - S(8) - wSelo, yi + S(2), wSelo, S(20));
-            using (var caminho = Arredondado(rs, S(10)))
+            int wSelo = TextRenderer.MeasureText(g, t.Rotulo, fonteCabecalho).Width + S(18);
+            var rs = new Rectangle(r.Right - S(8) - wSelo, yi + S(1), wSelo, S(22));
+            using (var caminho = Arredondado(rs, S(11)))
             using (var br = new SolidBrush(t.Selo))
                 g.FillPath(br, caminho);
-            TextRenderer.DrawText(g, t.Rotulo, fontePequena, rs, t.TextoSelo, Centro);
+            TextRenderer.DrawText(g, t.Rotulo, fonteCabecalho, rs, t.TextoSelo, Centro);
             TextRenderer.DrawText(g, c.Nome, fonteLinhaNegrito, new Rectangle(xi, yi, wi - wSelo - S(8), S(24)), desl ? CorNegativo : CorTexto, Esquerda);
-            yi += S(26);
+            yi += S(28);
 
-            int meia = wi / 2;
-            int hl = S(19);
-            DesenharCampo(g, xi, yi, meia, "Filial", c.Filial + (string.IsNullOrEmpty(c.Matricula) ? "" : "  ·  mat. " + c.Matricula), CorTexto, false);
+            int meia = wi * 11 / 20;
+            DesenharCampo(g, xi, yi, meia, "Filial", c.Filial + (string.IsNullOrEmpty(c.Matricula) ? "" : " · mat. " + c.Matricula), CorTexto, false);
             DesenharCampo(g, xi + meia, yi, wi - meia, "CPF", c.Cpf, CorTexto, false);
-            yi += hl;
-            DesenharCampo(g, xi, yi, wi, "Cargo", c.Cargo, CorTexto, false);
-            yi += hl;
-            DesenharCampo(g, xi, yi, meia, "Admissão", c.Admissao.HasValue ? c.Admissao.Value.ToString("dd/MM/yyyy") : null, CorTexto, false);
             if (desl)
-                DesenharCampo(g, xi + meia, yi, wi - meia, "Demissão", c.Demissao.HasValue ? c.Demissao.Value.ToString("dd/MM/yyyy") : null, CorNegativo, true);
+            {
+                yi += S(AlturaLinhaDemissao);
+                DesenharCampo(g, xi, yi, wi, "Demissão", c.Demissao.HasValue ? c.Demissao.Value.ToString("dd/MM/yyyy") : null, CorNegativo, true);
+            }
         }
 
         void DesenharCampo(Graphics g, int x, int y, int w, string rotulo, string valor, Color cor, bool negrito)
         {
-            int wr = TextRenderer.MeasureText(g, rotulo, fontePequena).Width;
-            TextRenderer.DrawText(g, rotulo, fontePequena, new Rectangle(x, y, wr + S(2), S(19)), CorSecundario, Esquerda);
-            TextRenderer.DrawText(g, string.IsNullOrEmpty(valor) ? "—" : valor, negrito ? fonteCabecalho : fonteLinha,
-                new Rectangle(x + wr + S(2), y, w - wr - S(6), S(19)), cor, Esquerda);
+            int wr = TextRenderer.MeasureText(g, rotulo, fonteLinha).Width;
+            TextRenderer.DrawText(g, rotulo, fonteLinha, new Rectangle(x, y, wr + S(2), S(22)), CorSecundario, Esquerda);
+            TextRenderer.DrawText(g, string.IsNullOrEmpty(valor) ? "—" : valor, negrito ? fonteCartaoNegrito : fonteCartao,
+                new Rectangle(x + wr + S(2), y, w - wr - S(6), S(22)), cor, Esquerda);
         }
 
         void DesenharBotao(Graphics g, Rectangle r, string glifo, Color cor)
@@ -927,7 +984,7 @@ namespace WidgetColaboradores
 
         // ---------- Mouse ----------
 
-        bool LimparVisivel { get { return caixa.Text.Length > 0 || resultado != null || erro != null; } }
+        bool LimparVisivel { get { return caixa.Text.Length > 0 || resultado != null || erro != null || naoEncontrado != null; } }
 
         bool EmBotao(Point p)
         {
@@ -1012,7 +1069,7 @@ namespace WidgetColaboradores
 
         public static int GerarSnapshot(AppConfig config, string caminho)
         {
-            string[] buscas = { "joao silva", "maria", "ana", null };
+            string[] buscas = { "joao silva", "maria", "ana", "fulano xyz", null };
             string pasta = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(caminho));
             string nome = System.IO.Path.GetFileNameWithoutExtension(caminho);
             for (int i = 0; i < buscas.Length; i++)
@@ -1024,6 +1081,7 @@ namespace WidgetColaboradores
                     {
                         f.caixa.Text = buscas[i];
                         f.resultado = ResultadoDemo(buscas[i]);
+                        if (f.resultado.Colaboradores.Count == 0) { f.naoEncontrado = buscas[i]; f.resultado = null; }
                     }
                     f.AjustarTamanho();
                     using (var bmp = new Bitmap(f.Width, f.Height))
@@ -1037,6 +1095,7 @@ namespace WidgetColaboradores
         }
 
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr hIcon);

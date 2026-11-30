@@ -5,7 +5,10 @@ colaborador está **registrado e ativo** na empresa.
 
 - Digite o **nome** (ao menos 3 letras; todas as palavras, em qualquer parte do nome, sem
   diferenciar acentos) ou o **CPF completo** (com ou sem pontuação) e tecle **Enter**.
-- Para cada registro: **filial**, **nome completo**, **CPF**, **cargo**, **admissão** e a matrícula.
+- Para cada registro: **nome completo**, **filial** (com a matrícula) e **CPF**; para o desligado, também a
+  **data de demissão**. Textos curtos e letras maiores, pensados para quem usa pouco o computador.
+- **Ninguém encontrado** aparece num aviso vermelho grande ("NINGUÉM ENCONTRADO"), repetindo o que foi digitado
+  e pedindo para conferir e tentar de novo.
 - **Um registro por pessoa (CPF):** só o registro **ativo** (`DEMISSA` em branco). Se todos os registros da pessoa
   estiverem com `DEMISSA` preenchida, vem só o de **demissão mais recente**. (Mais de um só quando a pessoa tem
   matrículas diferentes ativas ao mesmo tempo; linhas repetidas da view contam uma vez.)
@@ -14,6 +17,9 @@ colaborador está **registrado e ativo** na empresa.
   faixa no topo diz COLABORADOR ATIVO, ATIVO · EM FÉRIAS, ATIVO · AFASTADO ou DESLIGADO.
 - Até 50 registros por consulta; com mais que isso, o widget pede para refinar a busca.
 - **Esc** limpa a consulta (e, com a consulta vazia, oculta o widget). Os resultados nunca são gravados no disco.
+- O widget **aparece na tela sempre que o programa é aberto** (atalho, `instalar.cmd` ou início do Windows), já
+  pronto para digitar. Se ele estiver escondido na bandeja, abrir o `WidgetColaboradores.exe` de novo traz o widget
+  de volta para a frente (não abre um segundo).
 
 ## De onde vêm os dados
 
