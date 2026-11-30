@@ -914,28 +914,32 @@ def export_xlsx(result: Result) -> bytes:
         put(total_row, c, None, fill=total_fill, brd=total_border)
     ws.row_dimensions[total_row].height = 18
 
-    # Rateio por centro de custo (colunas mescladas duas a duas: C-D, E-F, G-H, I-J)
+    # Rateio por centro de custo (colunas mescladas duas a duas: C-D, E-F, G-H, I-J, K-L)
     r = total_row + 3
-    for c, h in ((3, "Centro de custo"), (5, "Total"), (7, "Linhas"), (9, "Média por linha")):
+    for c, h in ((3, "Centro de custo"), (5, "Linhas"), (7, "Total"), (9, "Média por linha"), (11, "% do total")):
         put(r, c, h, head_font, fill=head_fill, align=center)
         merge(r, c, c + 1, fill=head_fill)
     ws.row_dimensions[r].height = 20
     rateio_first = r + 1
     rateio_last = rateio_first + len(result.centers) - 1
+    rateio_total = rateio_last + 1
+    percent = "0.00%"
     for i, share in enumerate(result.centers):
         r = rateio_first + i
         fill = band_fill if i % 2 else None
         members = sorted(set(share.members) | ({SEDE} if share.code == SEDE else set()))
         cells = ((3, share.label, None, None),
-                 (5, share.total, money, None),
-                 (7, "=" + "+".join(f'COUNTIF($C${first}:$C${last},"{m}")' for m in members), "0", None),
-                 (9, f"=IFERROR(E{r}/G{r},0)", money, None))
+                 (5, "=" + "+".join(f'COUNTIF($C${first}:$C${last},"{m}")' for m in members), "0", None),
+                 (7, share.total, money, None),
+                 (9, f"=IFERROR(G{r}/E{r},0)", money, None),
+                 (11, f"=IFERROR(G{r}/$G${rateio_total},0)", percent, None))
         for c, value, fmt, align in cells:
             put(r, c, value, font, fmt, fill, align)
             merge(r, c, c + 1, fill=fill)
-    r = rateio_last + 1
-    cells = ((3, "TOTAL", None, None), (5, f"=SUM(E{rateio_first}:E{rateio_last})", money, None),
-             (7, f"=SUM(G{rateio_first}:G{rateio_last})", "0", None), (9, None, None, None))
+    r = rateio_total
+    cells = ((3, "TOTAL", None, None), (5, f"=SUM(E{rateio_first}:E{rateio_last})", "0", None),
+             (7, f"=SUM(G{rateio_first}:G{rateio_last})", money, None), (9, None, None, None),
+             (11, f"=SUM(K{rateio_first}:K{rateio_last})", percent, None))
     for c, value, fmt, align in cells:
         put(r, c, value, bold, fmt, total_fill, align, total_border)
         merge(r, c, c + 1, fill=total_fill, brd=total_border)
@@ -1048,14 +1052,12 @@ def export_pdf(result: Result) -> bytes:
         ])
 
     # Rateio por centro de custo (o resumo, como a tabela do PDF da Microsoft)
-    rows = [["Centro de custo", "Linhas", "Custo das linhas", "Custos gerais", "Total", "Média por linha", "% do total"]]
+    rows = [["Centro de custo", "Linhas", "Total", "Média por linha", "% do total"]]
     for share in result.centers:
-        rows.append([share.label, share.lines, _brl(share.lines_total), _brl(share.general + share.rounding),
-                     _brl(share.total), _brl(share.average),
+        rows.append([share.label, share.lines, _brl(share.total), _brl(share.average),
                      f"{100 * share.total / result.total:.2f}%".replace(".", ",") if result.total else "-"])
-    rows.append(["Total", sum(c.lines for c in result.centers), _brl(sum(c.lines_total for c in result.centers)),
-                 _brl(result.general_total), _brl(sum(c.total for c in result.centers)), "", "100%"])
-    rateio = Table(rows, colWidths=[w * width for w in (0.18, 0.09, 0.16, 0.15, 0.16, 0.15, 0.11)],
+    rows.append(["Total", sum(c.lines for c in result.centers), _brl(sum(c.total for c in result.centers)), "", "100%"])
+    rateio = Table(rows, colWidths=[w * width * 0.8 for w in (0.26, 0.14, 0.22, 0.22, 0.16)],
                    repeatRows=1, hAlign="CENTER")
     rateio.setStyle(style([("FONT", (0, -1), (-1, -1), "Helvetica-Bold", 7), ("BACKGROUND", (0, -1), (-1, -1), light),
                            ("FONTSIZE", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 3),
