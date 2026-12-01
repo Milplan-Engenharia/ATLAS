@@ -893,6 +893,35 @@ class PerfilDeAcordoTests(LocacaoTestCase):
         db.session.refresh(cred)
         self.assertEqual(cred.troca_emails, "t@emc.com.br")
 
+    def test_assinatura_fixa_com_link_para_a_locacao(self):
+        troca, locacao = self._troca(), self.create(self.sede, [("notebook", 1)])
+        base = app.config["BASE_URL"].rstrip("/")
+        for req in (troca, locacao):
+            html = L.email_html(req)
+            self.assertTrue(html.endswith(f'<a href="{base}/locacao/?abrir={req.id}" style="color:#0d6efd;">'
+                                          "ATLAS — MILPLAN ENGENHARIA S.A.</a></td></tr></table>"))
+            self.assertEqual(html.count("Atenciosamente"), 1)
+            self.assertIn(f'<img src="{L.LOGO_PATH}"', html)  # prévia/sininho: arquivo do ATLAS
+            self.assertIn('<img src="cid:atlas-logo"', L.email_html(req, inline_logo=True))  # envio: embutida
+        # Modelo salvo com a assinatura antiga: ela sai, para não repetir a fixa.
+        cred = db.session.get(EmcCredential, 1) or EmcCredential(id=1)
+        cred.troca_body_template = "<p>Corpo</p>\n<p>Atenciosamente,<br>ATLAS — MILPLAN ENGENHARIA S.A.</p>\n"
+        db.session.add(cred)
+        db.session.commit()
+        html = L.email_html(troca)
+        self.assertEqual(html.count("Atenciosamente"), 1)
+        self.assertIn(f"abrir={troca.id}", html)
+        # Tela do modelo: o corpo aparece e é salvo sem a assinatura; a prévia do exemplo leva à lista.
+        admin = _user("admin1", admin=True)
+        client = app.test_client()
+        self.login(client, admin)
+        self.assertNotIn("Atenciosamente,&lt;br&gt;ATLAS", client.get("/configuracoes/emc/troca/modelo").get_data(as_text=True))
+        client.post("/configuracoes/emc/troca/modelo", data={"subject": "T {{ numero }}", "body": cred.troca_body_template})
+        db.session.refresh(cred)
+        self.assertEqual(cred.troca_body_template, "<p>Corpo</p>")
+        previa = client.post("/configuracoes/emc/locacao/modelo/previa", data={"subject": "x", "body": "y"}).get_json()
+        self.assertIn(f'href="{base}/locacao/"', previa["html"])
+
     def test_texto_do_aviso_editavel_por_modelo(self):
         troca, locacao = self._troca(), self.create(self.sede, [("notebook", 1)])
         self.assertIn("TICKET (chamado)", L.email_html(troca))  # padrão
@@ -1069,3 +1098,38 @@ def tearDownModule():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LogoEmbutidaTests(LocacaoTestCase):
+    """Logo da assinatura vai embutida (cid:) no SMTP e no Graph."""
+
+    def test_smtp_e_graph_levam_a_logo_inline(self):
+        from unittest import mock
+
+        from atlas import mailer
+        from atlas.models import EmailAccount
+
+        inline = [L.logo_inline()]
+        self.assertTrue(inline[0][2].startswith(b"\x89PNG"))
+        html = '<p>x</p><img src="cid:atlas-logo">'
+        smtp = EmailAccount(name="s", provider=EmailAccount.PROVIDER_SMTP, from_address="atlas@milplan.com.br",
+                            smtp_host="smtp.teste", smtp_security="none", active=True)
+        with mock.patch("atlas.mailer.smtplib.SMTP") as server:
+            mailer.send_mail(smtp, ["emc@teste.com.br"], "Assunto", html, attachments=[("a.pdf", b"%PDF", "application/pdf")],
+                             inline=inline)
+        message = server.return_value.send_message.call_args[0][0]
+        logo = next(p for p in message.walk() if p.get("Content-ID") == "<atlas-logo>")
+        self.assertEqual(logo.get_content_type(), "image/png")
+        self.assertEqual(logo.get_content_disposition(), "inline")
+        self.assertIn("a.pdf", [p.get_filename() for p in message.iter_attachments()])
+        graph = EmailAccount(name="g", provider=EmailAccount.PROVIDER_GRAPH, from_address="atlas@milplan.com.br",
+                             graph_use_sharepoint_app=False, graph_tenant_id="t", graph_client_id="c",
+                             graph_client_secret_encrypted="x", active=True)
+        response = mock.Mock(status_code=202)
+        with mock.patch("atlas.mailer.decrypt_secret", return_value="s"), \
+                mock.patch("atlas.mailer.SharePointClient") as client, \
+                mock.patch("atlas.mailer.requests.post", return_value=response) as post:
+            client.return_value.access_token.return_value = "tok"
+            mailer.send_mail(graph, ["emc@teste.com.br"], "Assunto", html, inline=inline)
+        attachment = post.call_args.kwargs["json"]["message"]["attachments"][0]
+        self.assertEqual((attachment["isInline"], attachment["contentId"]), (True, "atlas-logo"))

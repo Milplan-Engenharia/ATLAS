@@ -557,8 +557,7 @@ DEFAULT_BODY = """<p>Prezados,</p>
 <p style="margin-bottom:4px;"><strong>Vagas (colaborador de cada equipamento)</strong></p>
 {{ vagas }}
 {{ observacao }}
-{{ de_acordo }}
-<p>Atenciosamente,<br>TI — MILPLAN ENGENHARIA S.A.</p>"""
+{{ de_acordo }}"""
 
 DEFAULT_TROCA_SUBJECT = "[ATLAS {{ numero }}] Solicitação de troca de equipamento — {{ filial }}"
 DEFAULT_TROCA_BODY = """<p>Prezados,</p>
@@ -568,8 +567,7 @@ os patrimônios indicados serão substituídos e devolvidos à EMC.</p>
 {{ dados }}
 <p style="margin-bottom:4px;"><strong>Equipamentos a trocar</strong></p>
 {{ trocas }}
-{{ observacao }}
-<p>Atenciosamente,<br>TI — MILPLAN ENGENHARIA S.A.</p>"""
+{{ observacao }}"""
 
 DEFAULTS = {KIND_LOCACAO: (DEFAULT_SUBJECT, DEFAULT_BODY), KIND_TROCA: (DEFAULT_TROCA_SUBJECT, DEFAULT_TROCA_BODY)}
 
@@ -720,16 +718,65 @@ def email_subject(req, template: str | None = None, kind: str | None = None) -> 
     return subject if req.numero in subject else f"[ATLAS {req.numero}] {subject}".strip()
 
 
-def email_html(req, template: str | None = None, kind: str | None = None, aviso: str | None = None) -> str:
+def email_html(req, template: str | None = None, kind: str | None = None, aviso: str | None = None,
+               inline_logo: bool = False) -> str:
     """Corpo do e-mail (sem o invólucro de fonte de notifications._wrap). Sempre com o aviso do
-    código para o TICKET do comprovante: se o modelo não tiver {{ aviso_chamado }}, vai no começo."""
+    código para o TICKET do comprovante: se o modelo não tiver {{ aviso_chamado }}, vai no começo.
+    `inline_logo` = logo da assinatura embutida no e-mail (cid:, envio); senão o arquivo do ATLAS
+    (pré-visualização, sininho)."""
     from atlas.notifications import fill_placeholders
 
     kind = kind or email_kind(req)
     values = email_values(req, kind, aviso)
     body = fill_placeholders(template or _templates(kind)[1], values)
     aviso = str(values["aviso_chamado"])
-    return body if aviso in body else aviso + body
+    body = strip_assinatura(body if aviso in body else aviso + body)
+    return body + assinatura(req, f"cid:{LOGO_CID}" if inline_logo else LOGO_PATH)
+
+
+# Assinatura fixa no fim dos dois modelos (não editável): logo do ATLAS à esquerda e link para a
+# solicitação no ATLAS. Tabela (não flex/float) para o Outlook alinhar.
+ASSINATURA = (
+    '<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:8px;"><tr>'
+    '<td style="padding:0 10px 0 0;vertical-align:middle;"><a href="{url}">'
+    '<img src="{logo}" width="40" height="39" alt="ATLAS" style="display:block;border:0;"></a></td>'
+    '<td style="vertical-align:middle;">Atenciosamente,<br>'
+    '<a href="{url}" style="color:#0d6efd;">ATLAS — MILPLAN ENGENHARIA S.A.</a></td>'
+    "</tr></table>"
+)
+LOGO_CID = "atlas-logo"
+LOGO_PATH = "/static/adminlte/img/logo.png"
+# Assinatura antiga que ficou nos modelos salvos ("Atenciosamente, TI/ATLAS — MILPLAN ..."): sai,
+# para não repetir a fixa.
+_ASSINATURA_RE = re.compile(r"\s*<p>\s*Atenciosamente,?\s*(?:<br\s*/?>)?(?:(?!</p>).)*?MILPLAN ENGENHARIA S\.?A\.?"
+                            r"(?:(?!</p>).)*</p>\s*$", re.IGNORECASE | re.DOTALL)
+
+
+def strip_assinatura(body: str) -> str:
+    return _ASSINATURA_RE.sub("", body or "").rstrip()
+
+
+def request_url(req) -> str:
+    """Endereço da solicitação no ATLAS (ATLAS_BASE_URL); o exemplo fictício vai para a lista."""
+    from flask import current_app
+
+    base = current_app.config["BASE_URL"].rstrip("/")
+    request_id = getattr(req, "id", None)
+    return f"{base}/locacao/?abrir={request_id}" if isinstance(request_id, int) else f"{base}/locacao/"
+
+
+def assinatura(req, logo: str = LOGO_PATH) -> str:
+    from markupsafe import escape
+
+    return "\n" + ASSINATURA.format(url=escape(request_url(req)), logo=escape(logo))
+
+
+def logo_inline() -> tuple[str, str, bytes, str]:
+    """Logo da assinatura para mailer.send_mail(inline=...)."""
+    from flask import current_app
+
+    with open(os.path.join(current_app.static_folder, "adminlte", "img", "logo.png"), "rb") as fh:
+        return (LOGO_CID, "atlas.png", fh.read(), "image/png")
 
 
 def example_request(kind: str = KIND_LOCACAO):
@@ -832,8 +879,10 @@ def send_to_emc(req: RentalRequest, triggered_by: str) -> SendOutcome:
             with open(path, "rb") as fh:
                 attachments.append((req.de_acordo_name or os.path.basename(path), fh.read(),
                                     req.de_acordo_type or "application/octet-stream"))
-        result = _send_logged(EmailLog.KIND_LOCACAO, cred.locacao_account, to, subject, _wrap(email_html(req)),
-                              triggered_by, filial=req.filial, cc=cc, attachments=attachments, link=link)
+        result = _send_logged(EmailLog.KIND_LOCACAO, cred.locacao_account, to, subject,
+                              _wrap(email_html(req, inline_logo=True)), triggered_by, filial=req.filial, cc=cc,
+                              attachments=attachments, link=link, inline=[logo_inline()],
+                              inline_urls={LOGO_CID: LOGO_PATH})
         if result.status != "ok":
             error = result.message
         note = f"E-mail enviado para {', '.join(to)}" + (f", com cópia para {', '.join(cc)}" if cc else "") + "."

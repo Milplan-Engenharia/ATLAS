@@ -185,9 +185,12 @@ class SendResult:
 
 def _send_logged(kind: str, account: EmailAccount | None, to: list[str], subject: str, html: str,
                  triggered_by: str, filial: str | None = None, cc: list[str] | None = None,
-                 attachments: list[tuple[str, bytes, str]] | None = None, link: str | None = None) -> SendResult:
+                 attachments: list[tuple[str, bytes, str]] | None = None, link: str | None = None,
+                 inline: list[tuple[str, str, bytes, str]] | None = None,
+                 inline_urls: dict[str, str] | None = None) -> SendResult:
     """Envia, grava no email_log e põe no sininho de cada destinatário que é usuário do ATLAS
-    (atlas/avisos.py; `link` = tela do ATLAS que a notificação abre)."""
+    (atlas/avisos.py; `link` = tela do ATLAS que a notificação abre). `inline` = imagens embutidas
+    (mailer.send_mail); no sininho, cada `cid:<id>` vira o endereço de `inline_urls[id]`."""
     from atlas import avisos
 
     error = None
@@ -195,7 +198,7 @@ def _send_logged(kind: str, account: EmailAccount | None, to: list[str], subject
         error = "nenhuma conta de envio selecionada"
     else:
         try:
-            send_mail(account, to, subject, html, cc=cc, attachments=attachments)
+            send_mail(account, to, subject, html, cc=cc, attachments=attachments, inline=inline)
         except MailError as exc:
             error = str(exc)
         except Exception as exc:  # cifra corrompida etc. — não derruba a tarefa
@@ -215,7 +218,10 @@ def _send_logged(kind: str, account: EmailAccount | None, to: list[str], subject
     )
     try:
         with db.session.begin_nested():
-            avisos.record(kind, [*to, *(cc or [])], subject, html, link=link, email_status="erro" if error else "ok")
+            shown = html
+            for cid, url in (inline_urls or {}).items():
+                shown = shown.replace(f"cid:{cid}", url)
+            avisos.record(kind, [*to, *(cc or [])], subject, shown, link=link, email_status="erro" if error else "ok")
     except Exception:  # o sininho nunca impede o registro do envio
         log.exception("Erro ao gravar a notificação do sininho")
     db.session.commit()

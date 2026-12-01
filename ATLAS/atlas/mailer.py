@@ -59,25 +59,29 @@ def html_to_text(body: str) -> str:
 
 
 def send_mail(account: EmailAccount, to: list[str], subject: str, html: str,
-              cc: list[str] | None = None, attachments: list[tuple[str, bytes, str]] | None = None) -> None:
+              cc: list[str] | None = None, attachments: list[tuple[str, bytes, str]] | None = None,
+              inline: list[tuple[str, str, bytes, str]] | None = None) -> None:
     """Envia o e-mail (HTML + texto simples). Levanta MailError com a causa em português.
-    `cc` = cópia; `attachments` = [(nome do arquivo, conteúdo, content type)]."""
+    `cc` = cópia; `attachments` = [(nome do arquivo, conteúdo, content type)]; `inline` = imagens
+    embutidas no corpo [(content id, nome do arquivo, conteúdo, content type)], usadas no HTML como
+    `<img src="cid:<content id>">` (aparecem sem o Outlook bloquear imagens externas)."""
     if not to:
         raise MailError("nenhum destinatário informado")
     if not account.active:
         raise MailError(f"a conta \"{account.name}\" está desativada")
     cc = [a for a in (cc or []) if a.lower() not in {t.lower() for t in to}]
     attachments = attachments or []
+    inline = inline or []
     if account.provider == EmailAccount.PROVIDER_GRAPH:
-        _send_graph(account, to, subject, html, cc, attachments)
+        _send_graph(account, to, subject, html, cc, attachments, inline)
     else:
-        _send_smtp(account, to, subject, html, cc, attachments)
+        _send_smtp(account, to, subject, html, cc, attachments, inline)
 
 
 # --- SMTP ------------------------------------------------------------------------------
 
 
-def _send_smtp(account: EmailAccount, to: list[str], subject: str, html: str, cc=(), attachments=()) -> None:
+def _send_smtp(account: EmailAccount, to: list[str], subject: str, html: str, cc=(), attachments=(), inline=()) -> None:
     if not account.smtp_host:
         raise MailError("servidor SMTP não informado na conta")
     message = EmailMessage()
@@ -89,6 +93,12 @@ def _send_smtp(account: EmailAccount, to: list[str], subject: str, html: str, cc
     message["Message-ID"] = make_msgid(domain=account.from_address.rpartition("@")[2] or None)
     message.set_content(html_to_text(html))
     message.add_alternative(html, subtype="html")
+    if inline:
+        html_part = message.get_payload()[1]
+        for cid, name, content, content_type in inline:
+            maintype, _, subtype = (content_type or "application/octet-stream").partition("/")
+            html_part.add_related(content, maintype=maintype, subtype=subtype or "octet-stream", cid=f"<{cid}>",
+                                  disposition="inline", filename=name)
     for name, content, content_type in attachments:
         maintype, _, subtype = (content_type or "application/octet-stream").partition("/")
         message.add_attachment(content, maintype=maintype, subtype=subtype or "octet-stream", filename=name)
@@ -143,7 +153,7 @@ def _graph_credentials(account: EmailAccount) -> tuple[str, str, str]:
     return account.graph_tenant_id, account.graph_client_id, decrypt_secret(account.graph_client_secret_encrypted)
 
 
-def _send_graph(account: EmailAccount, to: list[str], subject: str, html: str, cc=(), attachments=()) -> None:
+def _send_graph(account: EmailAccount, to: list[str], subject: str, html: str, cc=(), attachments=(), inline=()) -> None:
     tenant_id, client_id, client_secret = _graph_credentials(account)
     try:
         token = SharePointClient(tenant_id, client_id, client_secret, timeout=GRAPH_TIMEOUT).access_token()
@@ -163,13 +173,17 @@ def _send_graph(account: EmailAccount, to: list[str], subject: str, html: str, c
     }
     if cc:
         payload["message"]["ccRecipients"] = [{"emailAddress": {"address": address}} for address in cc]
-    if attachments:
+    if attachments or inline:
         import base64
 
         payload["message"]["attachments"] = [
             {"@odata.type": "#microsoft.graph.fileAttachment", "name": name, "contentType": content_type,
              "contentBytes": base64.b64encode(content).decode("ascii")}
             for name, content, content_type in attachments
+        ] + [
+            {"@odata.type": "#microsoft.graph.fileAttachment", "name": name, "contentType": content_type,
+             "contentBytes": base64.b64encode(content).decode("ascii"), "isInline": True, "contentId": cid}
+            for cid, name, content, content_type in inline
         ]
     try:
         response = requests.post(

@@ -1104,7 +1104,7 @@ def _rental_template_screen(kind: str):
             message = "Modelo padrão restaurado."
         else:
             subject = " ".join(request.form.get("subject", "").split())
-            body = request.form.get("body", "").strip()
+            body = L.strip_assinatura(request.form.get("body", "").strip())  # a assinatura é fixa
             if not subject or not body:
                 flash("O assunto e o corpo do e-mail não podem ficar em branco.", "danger")
                 return redirect(url_for(endpoint))
@@ -1154,14 +1154,15 @@ def _rental_template_screen(kind: str):
         updated_at=getattr(cred, f"{kind}_template_updated_at"),
         updated_by=getattr(cred, f"{kind}_template_updated_by"),
         subject=subject or default_subject,
-        body=body or default_body,
+        body=L.strip_assinatura(body or default_body),
         is_default=not subject and not body and not aviso,
         placeholders=L.PLACEHOLDERS_BY_KIND[kind],
         aviso=aviso or L.AVISO_CHAMADO_PADRAO,
         aviso_placeholders=L.AVISO_PLACEHOLDERS,
         hint="O código da locação vai sempre no assunto e o aviso {{ aviso_chamado }} sempre no corpo (se faltarem, "
              "o ATLAS acrescenta): é o código que a EMC informa no TICKET do comprovante de entrega, que liga a entrega "
-             "à solicitação.",
+             "à solicitação. A assinatura \"Atenciosamente, ATLAS — MILPLAN ENGENHARIA S.A.\" é fixa no fim do e-mail, "
+             "com link para a solicitação no ATLAS (não precisa estar no corpo).",
     )
 
 
