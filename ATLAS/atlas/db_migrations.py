@@ -96,6 +96,10 @@ _COLUMNS = [
     ("emc_credential", "troca_body_template", "TEXT"),
     ("emc_credential", "troca_template_updated_at", "DATETIME"),
     ("emc_credential", "troca_template_updated_by", "VARCHAR(80)"),
+    # E-mail próprio da Troca na EMC e texto editável do {{ aviso_chamado }} de cada modelo.
+    ("emc_credential", "troca_emails", "TEXT"),
+    ("emc_credential", "locacao_aviso_template", "TEXT"),
+    ("emc_credential", "troca_aviso_template", "TEXT"),
     ("emc_remessa_itens", "chamado", "VARCHAR(60)"),
     ("rental_slots", "perfil", "VARCHAR(20)"),
     # Acompanhamentos > EMC: orçamento de locação por obra (Configurações > EMC).

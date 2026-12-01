@@ -1184,7 +1184,12 @@ que só avança). Número sequencial `LOC-000123` (`rental_requests.id`).
   `[ATLAS LOC-000123] Solicitação de locação — <filial>`; corpo com filial, contrato, itens,
   vagas e observação, e o destaque `{{ aviso_chamado }}` pedindo o código no TICKET do
   comprovante. **O código vai sempre**: se o modelo personalizado tirar `{{ numero }}` do assunto
-  ou `{{ aviso_chamado }}` do corpo, `email_subject`/`email_html` os acrescentam. Assunto e corpo são **editáveis** em Configurações > Conexões > EMC >
+  ou `{{ aviso_chamado }}` do corpo, `email_subject`/`email_html` os acrescentam. O **texto do aviso**
+  também é editável em cada modelo (campo próprio na tela do modelo, `locacao_aviso_template` /
+  `troca_aviso_template`; marcadores simples como `{{ numero }}` e `{{ filial }}`; vazio = padrão;
+  a caixa amarela é fixa). Solicitação **só de Troca** vai para o "E-mail para solicitações de
+  troca" (`troca_emails`; vazio = o de locação), com a mesma conta e a mesma cópia para o
+  solicitante e o aprovador (`locacoes.recipients`). Assunto e corpo são **editáveis** em Configurações > Conexões > EMC >
   "Modelo do e-mail" (mesma tela do modelo das inconformidades, `templates/email_modelo.html`):
   marcadores `{{ numero }}`, `{{ filial }}`, `{{ contrato }}`, `{{ solicitante }}`,
   `{{ solicitante_email }}`, `{{ data }}`, `{{ total }}`, `{{ aviso_chamado }}`, `{{ dados }}`, `{{ itens }}`,

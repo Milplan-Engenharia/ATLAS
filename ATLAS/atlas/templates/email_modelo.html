@@ -41,6 +41,23 @@
                         <li><code>{{ '{{ ' ~ name ~ ' }}' }}</code> — {{ description }}</li>
                     {% endfor %}
                 </ul>
+                {% if aviso is defined %}
+                <div class="mt-3 pt-3 border-top">
+                    <label for="aviso" class="form-label">Texto do aviso <code>{{ '{{ aviso_chamado }}' }}</code> (HTML)</label>
+                    <textarea class="form-control font-monospace" id="aviso" name="aviso" rows="4" spellcheck="false" data-preview
+                              style="font-size:.85rem;">{{ aviso }}</textarea>
+                    <div class="form-text">Vai dentro da caixa amarela de destaque. Mantenha <code>{{ '{{ numero }}' }}</code>: é o código que a
+                        EMC informa no TICKET do comprovante. Em branco, volta o texto padrão.</div>
+                    <div class="d-flex flex-wrap gap-1 mt-1">
+                        {% for name in aviso_placeholders %}
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-insert="{{ '{{ ' ~ name ~ ' }}' }}" data-target="aviso"
+                                    title="{{ placeholders.get(name, '') }}">
+                                <code class="text-body">{{ '{{ ' ~ name ~ ' }}' }}</code>
+                            </button>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
                 <p class="small text-secondary mt-2 mb-0">
                     Use tags HTML simples (&lt;p&gt;, &lt;strong&gt;, &lt;br&gt;, &lt;a href&gt;) — o Outlook ignora estilos em
                     &lt;style&gt;, então formatação vai no atributo style da própria tag.
@@ -95,6 +112,8 @@ document.addEventListener("DOMContentLoaded", function () {
         var data = new FormData();
         data.append("subject", document.getElementById("subject").value);
         data.append("body", body.value);
+        var aviso = document.getElementById("aviso");
+        if (aviso) data.append("aviso", aviso.value);
         data.append("filial", filial.value);
         fetch({{ preview_url|tojson }}, { method: "POST", body: data, credentials: "same-origin" })
             .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
@@ -114,9 +133,10 @@ document.addEventListener("DOMContentLoaded", function () {
     document.querySelectorAll("[data-insert]").forEach(function (btn) {
         btn.addEventListener("click", function () {
             var text = btn.dataset.insert;
-            var start = body.selectionStart, end = body.selectionEnd;
-            body.setRangeText(text, start, end, "end");
-            body.focus();
+            var field = document.getElementById(btn.dataset.target || "body");
+            var start = field.selectionStart, end = field.selectionEnd;
+            field.setRangeText(text, start, end, "end");
+            field.focus();
             schedule();
         });
     });

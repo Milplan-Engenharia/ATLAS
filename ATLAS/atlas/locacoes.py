@@ -144,6 +144,18 @@ class RequestInput:
     lines: list[tuple[str, int]] = field(default_factory=list)  # pedidas (sem os monitores gerados)
     slots: list[SlotInput] = field(default_factory=list)
     observacao: str = ""
+    # Modalidade da solicitação inteira: só Aquisição ou só Troca (None = vagas misturadas,
+    # recusado em validate).
+    modalidade: str | None = S.MOTIVO_AQUISICAO
+
+
+MODALIDADE_MISTA = ("Cada solicitação é de uma só modalidade: só Aquisição ou só Troca. Para pedir os dois, "
+                    "abra uma solicitação para cada.")
+
+
+def _modalidade(slots: list[SlotInput]) -> str | None:
+    motivos = {s.motivo for s in slots if not s.generated}
+    return motivos.pop() if len(motivos) == 1 else (S.MOTIVO_AQUISICAO if not motivos else None)
 
 
 def normalize_lines(raw: list[tuple[str, str | int]]) -> list[tuple[str, int]]:
@@ -185,8 +197,11 @@ def all_lines(lines: list[tuple[str, int]]) -> list[tuple[str, int, str]]:
 
 def read_form(form) -> RequestInput:
     """Formulário da tela (templates/locacao_form.html): linhas `linha_tipo`/`linha_qtd` e, por
-    vaga, `<chave>__matricula`, `__nome`, `__motivo`, `__patrimonio`, `__justificativa` e, no
-    notebook, `__perfil`."""
+    vaga, `<chave>__matricula`, `__nome`, `__patrimonio`, `__justificativa` e, no notebook,
+    `__perfil`. `modalidade` (aquisicao/troca) vale para todas as vagas; sem ela, o `__motivo` de
+    cada vaga (vagas misturadas viram modalidade None, recusada em validate)."""
+    modalidade = form.get("modalidade")
+    modalidade = modalidade if modalidade in S.MOTIVO_LABELS else None
     lines = normalize_lines(list(zip(form.getlist("linha_tipo"), form.getlist("linha_qtd"))))
     slots = expand_slots([(t, q) for t, q in lines if t in TIPOS])
     by_key = {s.key: s for s in slots}
@@ -197,18 +212,23 @@ def read_form(form) -> RequestInput:
             continue
         s.matricula = (form.get(f"{s.key}__matricula") or "").strip()[:20]
         s.nome = (form.get(f"{s.key}__nome") or "").strip()[:200]
-        motivo = form.get(f"{s.key}__motivo") or S.MOTIVO_AQUISICAO
+        motivo = modalidade or form.get(f"{s.key}__motivo") or S.MOTIVO_AQUISICAO
         s.motivo = motivo if motivo in S.MOTIVO_LABELS else S.MOTIVO_AQUISICAO
         s.patrimonio_substituir = (form.get(f"{s.key}__patrimonio") or "").strip() if s.motivo == S.MOTIVO_TROCA else ""
         s.justificativa = " ".join((form.get(f"{s.key}__justificativa") or "").split())[:500]
-        if s.tipo == device_type.RENTAL_NOTEBOOK:
+        # Perfil só na Aquisição: na Troca o equipamento substitui o atual (sem perfil a escolher).
+        if s.tipo == device_type.RENTAL_NOTEBOOK and s.motivo == S.MOTIVO_AQUISICAO:
             s.perfil = (form.get(f"{s.key}__perfil") or S.PERFIL_PADRAO).strip()
+    modalidade = modalidade or _modalidade(slots)
     for s in slots:  # monitor gerado herda colaborador do desktop
         if s.generated:
             parent = by_key[s.parent_key]
             s.matricula, s.nome = parent.matricula, parent.nome
+            if modalidade == S.MOTIVO_AQUISICAO:  # na Aquisição, nada é trocado
+                s.patrimonio_substituir = ""
             s.motivo = S.MOTIVO_TROCA if s.patrimonio_substituir else S.MOTIVO_AQUISICAO
-    return RequestInput(lines=lines, slots=slots, observacao=(form.get("observacao") or "").strip())
+    return RequestInput(lines=lines, slots=slots, observacao=(form.get("observacao") or "").strip(),
+                        modalidade=modalidade)
 
 
 def filial_contracts(filial: str) -> list[str]:
@@ -241,6 +261,8 @@ def validate(filial: str, data: RequestInput, user, allowed_filiais) -> list[str
         errors.append(f"No máximo {MAX_QTD_LINHA} unidades por tipo em uma solicitação.")
     if len(data.slots) > MAX_VAGAS:
         errors.append(f"No máximo {MAX_VAGAS} vagas (contando os monitores dos desktops) por solicitação.")
+    if data.modalidade is None or _modalidade(data.slots) is None:
+        errors.append(MODALIDADE_MISTA)
     if errors:
         return errors
 
@@ -284,7 +306,7 @@ def _has_file(file_storage) -> bool:
 
 
 DE_ACORDO_FALTA = ("Anexe o \"De Acordo\" do gerente ou responsável (e-mail .msg/.eml, imagem ou PDF): é obrigatório "
-                   "quando há vaga de Aquisição (só a Troca dispensa).")
+                   "na solicitação de Aquisição (a de Troca dispensa).")
 
 
 def de_acordo_dir() -> str:
@@ -504,7 +526,8 @@ def form_values(req: RentalRequest) -> dict:
         for child in req.slots:
             if child.parent_slot_id == slot.id:
                 values[f"{key}-monitor__patrimonio"] = child.patrimonio_substituir or ""
-    return {"lines": lines, "values": values, "observacao": req.observacao or ""}
+    return {"lines": lines, "values": values, "observacao": req.observacao or "",
+            "modalidade": S.MOTIVO_TROCA if is_troca(req) else S.MOTIVO_AQUISICAO}
 
 
 # --- envio à EMC -------------------------------------------------------------------------------
@@ -552,16 +575,20 @@ DEFAULTS = {KIND_LOCACAO: (DEFAULT_SUBJECT, DEFAULT_BODY), KIND_TROCA: (DEFAULT_
 
 # Pedido à EMC para devolver o código no comprovante: é o que liga a entrega à solicitação. Se o
 # modelo personalizado tirar o aviso, `email_html` o põe de volta no começo do corpo.
-AVISO_CHAMADO = (
-    '<p style="padding:8px 12px;border:1px solid #f0ad4e;background:#fff8e5;">'
-    "<strong>Código da locação: {numero}</strong><br>"
+# O texto do destaque é editável em cada modelo (cred.<kind>_aviso_template, HTML com marcadores
+# {{ nome }}); a caixa amarela em volta é fixa.
+AVISO_CHAMADO_PADRAO = (
+    "<strong>Código da locação: {{ numero }}</strong><br>"
     "Informe este código no campo <strong>TICKET (chamado)</strong> do comprovante de entrega de todos os "
-    "equipamentos desta solicitação e cite-o nas notas de remessa e nos contatos sobre ela.</p>"
+    "equipamentos desta solicitação e cite-o nas notas de remessa e nos contatos sobre ela."
 )
+AVISO_CHAMADO_CAIXA = '<p style="padding:8px 12px;border:1px solid #f0ad4e;background:#fff8e5;">{}</p>'
+# Marcadores aceitos no texto do aviso (os simples; as tabelas não cabem na caixa).
+AVISO_PLACEHOLDERS = ("numero", "filial", "contrato", "solicitante", "solicitante_email", "data", "total")
 
 _COMMON_PLACEHOLDERS = {
     "numero": "Número da solicitação (LOC-000123) — vai sempre no assunto e no corpo",
-    "aviso_chamado": "Destaque com o código e o pedido para a EMC informá-lo no TICKET do comprovante (obrigatório: volta sozinho se faltar)",
+    "aviso_chamado": "Destaque com o código e o pedido para a EMC informá-lo no TICKET do comprovante (texto editável abaixo; obrigatório: volta sozinho se faltar)",
     "filial": "Obra/filial",
     "contrato": "Contrato(s) EMC da filial",
     "solicitante": "Nome de quem pediu",
@@ -570,7 +597,7 @@ _COMMON_PLACEHOLDERS = {
     "total": "Quantidade de equipamentos (vagas)",
     "dados": "Tabela com solicitação, filial, contrato, solicitante e data",
     "itens": "Tabela com tipo e quantidade",
-    "colaboradores": "Tabela com vaga, matrícula e nome do colaborador e perfil do dispositivo",
+    "colaboradores": "Tabela com vaga, matrícula e nome do colaborador e perfil do dispositivo (só na Aquisição)",
     "vagas": "Tabela com as vagas: tipo, colaborador, perfil, motivo, patrimônio a substituir e justificativa",
 }
 PLACEHOLDERS = {
@@ -580,7 +607,7 @@ PLACEHOLDERS = {
 }
 PLACEHOLDERS_TROCA = {
     **_COMMON_PLACEHOLDERS,
-    "trocas": "Tabela da troca: vaga, patrimônio a substituir, colaborador, perfil e justificativa do solicitante",
+    "trocas": "Tabela da troca: vaga, patrimônio a substituir, colaborador e justificativa do solicitante",
     "patrimonios_troca": "Patrimônios que serão trocados, separados por vírgula (ex.: 100000, 100001)",
     "justificativas": "Justificativas do solicitante, uma por vaga (\"Notebook 1 (100000): ...\")",
     "observacao": "Parágrafo \"Observação: ...\" (vazio quando não há observação)",
@@ -620,8 +647,26 @@ def vaga_rows(req) -> list:
     return rows
 
 
-def email_values(req) -> dict:
-    """Valores dos marcadores para uma solicitação (ou o exemplo fictício de example_request)."""
+def aviso_template(kind: str) -> str:
+    """Texto do {{ aviso_chamado }} salvo para o modelo (vazio = padrão)."""
+    cred = db.session.get(EmcCredential, 1)
+    return (getattr(cred, f"{kind}_aviso_template") if cred else None) or AVISO_CHAMADO_PADRAO
+
+
+def render_aviso(values: dict, template: str):
+    """Caixa do aviso com o texto do modelo; texto vazio volta ao padrão."""
+    from markupsafe import Markup
+
+    from atlas.notifications import fill_placeholders
+
+    simple = {k: values[k] for k in AVISO_PLACEHOLDERS if k in values}
+    text = fill_placeholders((template or "").strip() or AVISO_CHAMADO_PADRAO, simple)
+    return Markup(AVISO_CHAMADO_CAIXA.format(text))
+
+
+def email_values(req, kind: str | None = None, aviso: str | None = None) -> dict:
+    """Valores dos marcadores para uma solicitação (ou o exemplo fictício de example_request).
+    `aviso` = texto do {{ aviso_chamado }} (pré-visualização); sem ele, o salvo no modelo do tipo."""
     from flask import get_template_attribute
     from markupsafe import Markup, escape
 
@@ -632,9 +677,8 @@ def email_values(req) -> dict:
     trocas = [r for r in rows if r.patrimonio]
     justificativas = [f"{escape(r.vaga)} ({escape(r.patrimonio)}): {escape(r.justificativa)}"
                       for r in trocas if r.justificativa]
-    return {
+    values = {
         "numero": req.numero,
-        "aviso_chamado": Markup(AVISO_CHAMADO.format(numero=escape(req.numero))),
         "filial": req.filial,
         "contrato": req.numero_contrato or "—",
         "solicitante": req.requested_by_name or req.requested_by,
@@ -652,6 +696,9 @@ def email_values(req) -> dict:
         "de_acordo": (Markup('<p>O "De Acordo" do responsável segue anexo.</p>') if getattr(req, "de_acordo_file", None)
                       else Markup("")),
     }
+    values["aviso_chamado"] = render_aviso(values, aviso if aviso is not None
+                                           else aviso_template(kind or email_kind(req)))
+    return values
 
 
 def _templates(kind: str = KIND_LOCACAO) -> tuple[str, str]:
@@ -667,18 +714,20 @@ def email_subject(req, template: str | None = None, kind: str | None = None) -> 
     locação (vai no começo se o modelo o tirou)."""
     from atlas.notifications import fill_placeholders
 
-    template = template or _templates(kind or email_kind(req))[0]
-    subject = " ".join(fill_placeholders(template, email_values(req), html=False).split())
+    kind = kind or email_kind(req)
+    template = template or _templates(kind)[0]
+    subject = " ".join(fill_placeholders(template, email_values(req, kind), html=False).split())
     return subject if req.numero in subject else f"[ATLAS {req.numero}] {subject}".strip()
 
 
-def email_html(req, template: str | None = None, kind: str | None = None) -> str:
+def email_html(req, template: str | None = None, kind: str | None = None, aviso: str | None = None) -> str:
     """Corpo do e-mail (sem o invólucro de fonte de notifications._wrap). Sempre com o aviso do
     código para o TICKET do comprovante: se o modelo não tiver {{ aviso_chamado }}, vai no começo."""
     from atlas.notifications import fill_placeholders
 
-    values = email_values(req)
-    body = fill_placeholders(template or _templates(kind or email_kind(req))[1], values)
+    kind = kind or email_kind(req)
+    values = email_values(req, kind, aviso)
+    body = fill_placeholders(template or _templates(kind)[1], values)
     aviso = str(values["aviso_chamado"])
     return body if aviso in body else aviso + body
 
@@ -695,15 +744,15 @@ def example_request(kind: str = KIND_LOCACAO):
 
     if kind == KIND_TROCA:
         lines = [NS(tipo="notebook", quantidade=2, origem=None)]
-        slots = [slot(1, "notebook", "000001", "Colaborador Exemplo", "troca", "100000", perfil="padrao",
+        slots = [slot(1, "notebook", "000001", "Colaborador Exemplo", "troca", "100000",
                       justificativa="Notebook com a tela quebrada."),
-                 slot(2, "notebook", "000002", "Outro Exemplo", "troca", "100001", perfil="alto_desempenho",
+                 slot(2, "notebook", "000002", "Outro Exemplo", "troca", "100001",
                       justificativa="Máquina lenta para os softwares de modelagem 3D.")]
         de_acordo = None
     else:
         lines = [NS(tipo="notebook", quantidade=1, origem=None), NS(tipo="desktop", quantidade=1, origem=None),
                  NS(tipo="monitor", quantidade=1, origem="desktop")]
-        slots = [slot(1, "notebook", "000001", "Colaborador Exemplo", "troca", "100000", perfil="alto_desempenho",
+        slots = [slot(1, "notebook", "000001", "Colaborador Exemplo", "aquisicao", perfil="alto_desempenho",
                       justificativa="Uso de softwares de modelagem 3D."),
                  slot(2, "desktop", "000002", "Outro Exemplo", "aquisicao"),
                  slot(3, "monitor", "000002", "Outro Exemplo", "aquisicao", parent=2)]
@@ -733,6 +782,18 @@ def email_cc(req: RentalRequest) -> list[str]:
     return cc
 
 
+def recipients(req, cred=None) -> list[str]:
+    """Para quem vai o e-mail na EMC: a Troca vai ao e-mail das trocas (responsável diferente do
+    das locações); sem ele preenchido, ao das locações."""
+    from atlas.mailer import split_addresses
+
+    cred = cred if cred is not None else db.session.get(EmcCredential, 1)
+    if cred is None:
+        return []
+    troca = split_addresses(cred.troca_emails or "") if is_troca(req) else []
+    return troca or split_addresses(cred.locacao_emails or "")
+
+
 def send_to_emc(req: RentalRequest, triggered_by: str) -> SendOutcome:
     """Manda o e-mail da solicitação aprovada à EMC (cópia para o solicitante e o aprovador,
     "De Acordo" anexo).
@@ -747,7 +808,8 @@ def send_to_emc(req: RentalRequest, triggered_by: str) -> SendOutcome:
         return SendOutcome(False, "A solicitação não está aprovada aguardando envio.")
     now = datetime.utcnow()
     cred = db.session.get(EmcCredential, 1)
-    to = split_addresses(cred.locacao_emails if cred else "")
+    to = recipients(req, cred)
+    kind_label = "troca" if is_troca(req) else "locação"
     subject = email_subject(req)
     error = None
     link = f"/locacao/?abrir={req.id}"
@@ -758,7 +820,7 @@ def send_to_emc(req: RentalRequest, triggered_by: str) -> SendOutcome:
 
         avisos.record(EmailLog.KIND_LOCACAO, cc, subject, _wrap(email_html(req)), link=link, email_status="teste")
     elif not to:
-        error = "informe o e-mail para solicitações de locação em Configurações > Conexões > EMC"
+        error = f"informe o e-mail para solicitações de {kind_label} em Configurações > Conexões > EMC"
     elif invalid_addresses(to):
         error = f"endereço inválido em Configurações > Conexões > EMC: {', '.join(invalid_addresses(to))}"
     elif cred.locacao_account is None:

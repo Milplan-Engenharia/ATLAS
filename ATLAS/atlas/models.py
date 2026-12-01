@@ -288,6 +288,13 @@ class EmcCredential(db.Model):
     troca_body_template = db.Column(db.Text, nullable=True)
     troca_template_updated_at = db.Column(db.DateTime, nullable=True)
     troca_template_updated_by = db.Column(db.String(80), nullable=True)
+    # Endereços da EMC que recebem só as solicitações de Troca (o responsável lá é outro); vazio =
+    # vai para locacao_emails. Mesma conta de envio e mesma cópia (solicitante e aprovador).
+    troca_emails = db.Column(db.Text, nullable=True)
+    # Texto do destaque {{ aviso_chamado }} de cada modelo (HTML, marcadores {{ nome }}); vazio =
+    # AVISO_CHAMADO_PADRAO de atlas/locacoes.py.
+    locacao_aviso_template = db.Column(db.Text, nullable=True)
+    troca_aviso_template = db.Column(db.Text, nullable=True)
 
     locacao_account = db.relationship("EmailAccount")
 

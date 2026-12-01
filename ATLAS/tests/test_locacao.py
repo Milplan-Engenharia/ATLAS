@@ -762,14 +762,44 @@ class PerfilDeAcordoTests(LocacaoTestCase):
         self.assertIsNone(req.de_acordo_file)
         self.assertNotIn("segue anexo", L.email_html(req))
         self.assertTrue(L.send_to_emc(req, "teste").ok)
-        mixed = _full([("notebook", 2)])
-        mixed["notebook-1"].update({"motivo": "troca", "patrimonio": "150001"})
-        with self.assertRaises(L.LocacaoError) as ctx:  # há vaga de Aquisição: obrigatório
-            L.create_request("M.450", self._data([("notebook", 2)], mixed), None, self.sede, ["M.450"])
-        self.assertIn("Aquisição", str(ctx.exception))
+        with self.assertRaises(L.LocacaoError) as ctx:  # Aquisição: obrigatório
+            L.create_request("M.450", self._data([("notebook", 1)], _full([("notebook", 1)])), None, self.sede, ["M.450"])
+        self.assertIn("De Acordo", str(ctx.exception))
         db.session.rollback()
         req2 = self.create(self.sede, [("notebook", 1)])
         self.assertIn("segue anexo", L.email_html(req2))
+
+    def test_uma_modalidade_por_solicitacao(self):
+        mixed = _full([("notebook", 2)])
+        mixed["notebook-1"].update({"motivo": "troca", "patrimonio": "150001"})
+        data = self._data([("notebook", 2)], mixed)
+        self.assertIsNone(data.modalidade)
+        self.assertIn(L.MODALIDADE_MISTA, L.validate("M.450", data, self.sede, ["M.450"]))
+        with self.assertRaises(L.LocacaoError) as ctx:
+            L.create_request("M.450", data, _pdf(), self.sede, ["M.450"])
+        self.assertIn("uma só modalidade", str(ctx.exception))
+        db.session.rollback()
+        # Campo `modalidade` do formulário vale para todas as vagas (o motivo de cada uma é ignorado).
+        form = _form([("notebook", 1), ("desktop", 1)], _full([("notebook", 1), ("desktop", 1)]))
+        form.setlist("modalidade", ["troca"])
+        form.setlist("notebook-1__patrimonio", ["150001"])
+        data = L.read_form(form)
+        self.assertEqual(data.modalidade, "troca")
+        self.assertEqual({s.motivo for s in data.slots if not s.generated}, {"troca"})
+        self.assertIn("Desktop 1: na Troca, informe o patrimônio a substituir.",
+                      L.validate("M.450", data, self.sede, ["M.450"]))
+        # Aquisição: patrimônio (inclusive do monitor do desktop) é descartado.
+        form.setlist("modalidade", ["aquisicao"])
+        form.setlist("desktop-1-monitor__patrimonio", ["150001"])
+        data = L.read_form(form)
+        self.assertEqual({(s.motivo, s.patrimonio_substituir) for s in data.slots}, {("aquisicao", "")})
+        self.assertEqual(L.validate("M.450", data, self.sede, ["M.450"]), [])
+        # Formulário mostra a escolha.
+        client = app.test_client()
+        self.login(client, self.sede)
+        page = client.get("/locacao/nova?filial=M.450").get_data(as_text=True)
+        self.assertIn('name="modalidade"', page)
+        self.assertNotIn("__motivo", page)
 
     def test_email_da_troca_usa_modelo_proprio(self):
         slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca",
@@ -778,6 +808,13 @@ class PerfilDeAcordoTests(LocacaoTestCase):
         req = L.create_request("M.450", self._data([("notebook", 1)], slots), None, self.sede, ["M.450"])
         db.session.commit()
         self.assertTrue(L.is_troca(req))
+        self.assertIsNone(req.slots[0].perfil)  # na Troca, o perfil enviado é ignorado
+        self.assertNotIn("Perfil do dispositivo", L.email_html(req, "{{ trocas }}"))
+        # Troca de notebook sem perfil nem justificativa: nada é exigido.
+        sem_perfil = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "patrimonio": "150001"}}
+        form = _form([("notebook", 1)], sem_perfil)
+        form.setlist("modalidade", ["troca"])
+        self.assertEqual(L.validate("M.450", L.read_form(form), self.sede, ["M.450"]), [])
         self.assertRegex(L.email_subject(req), r"^\[ATLAS LOC-\d{6}\] Solicitação de troca de equipamento — M\.450$")
         html = L.email_html(req)
         self.assertIn("<strong>troca</strong>", html)
@@ -828,13 +865,68 @@ class PerfilDeAcordoTests(LocacaoTestCase):
         db.session.refresh(cred)
         self.assertIsNone(cred.troca_subject_template)
 
+    def _troca(self):
+        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001"}}
+        req = L.create_request("M.450", self._data([("notebook", 1)], slots), None, self.sede, ["M.450"])
+        db.session.commit()
+        return req
+
+    def test_troca_vai_ao_email_das_trocas(self):
+        troca, locacao = self._troca(), self.create(self.sede, [("notebook", 1)])
+        cred = db.session.get(EmcCredential, 1) or EmcCredential(id=1)
+        cred.locacao_emails = "locacao@emc.com.br"
+        db.session.add(cred)
+        db.session.commit()
+        self.assertEqual(L.recipients(troca), ["locacao@emc.com.br"])  # sem e-mail de troca: vai ao de locação
+        cred.troca_emails = "trocas@emc.com.br; outro@emc.com.br"
+        self.assertEqual(L.recipients(troca), ["trocas@emc.com.br", "outro@emc.com.br"])
+        self.assertEqual(L.recipients(locacao), ["locacao@emc.com.br"])
+        # Tela: salva o e-mail de troca e recusa endereço inválido.
+        admin = _user("admin1", admin=True)
+        client = app.test_client()
+        self.login(client, admin)
+        self.assertIn('name="troca_emails"', client.get("/configuracoes/").get_data(as_text=True))
+        client.post("/configuracoes/emc/locacao", data={"locacao_emails": "locacao@emc.com.br", "troca_emails": "nada"})
+        db.session.refresh(cred)
+        self.assertEqual(cred.troca_emails, "trocas@emc.com.br; outro@emc.com.br")
+        client.post("/configuracoes/emc/locacao", data={"locacao_emails": "locacao@emc.com.br", "troca_emails": "t@emc.com.br"})
+        db.session.refresh(cred)
+        self.assertEqual(cred.troca_emails, "t@emc.com.br")
+
+    def test_texto_do_aviso_editavel_por_modelo(self):
+        troca, locacao = self._troca(), self.create(self.sede, [("notebook", 1)])
+        self.assertIn("TICKET (chamado)", L.email_html(troca))  # padrão
+        admin = _user("admin1", admin=True)
+        client = app.test_client()
+        self.login(client, admin)
+        self.assertIn('name="aviso"', client.get("/configuracoes/emc/troca/modelo").get_data(as_text=True))
+        previa = client.post("/configuracoes/emc/locacao/modelo/previa?tipo=troca",
+                             data={"subject": "x", "body": "{{ aviso_chamado }}", "aviso": "Use o código {{ numero }} <b>{{ filial }}</b>"}
+                             ).get_json()
+        self.assertIn("Use o código LOC-000123 <b>Filial de exemplo</b>", previa["html"])
+        client.post("/configuracoes/emc/troca/modelo",
+                    data={"subject": L.DEFAULT_TROCA_SUBJECT, "body": L.DEFAULT_TROCA_BODY, "aviso": "Código {{ numero }} no chamado."})
+        cred = db.session.get(EmcCredential, 1)
+        db.session.refresh(cred)
+        self.assertEqual(cred.troca_aviso_template, "Código {{ numero }} no chamado.")
+        self.assertIsNone(cred.locacao_aviso_template)
+        html = L.email_html(troca)
+        self.assertIn(f"Código {troca.numero} no chamado.", html)
+        self.assertEqual(html.count(f"Código {troca.numero} no chamado."), 1)
+        self.assertIn("TICKET (chamado)", L.email_html(locacao))  # o da locação segue o padrão
+        # Modelo sem {{ aviso_chamado }}: o aviso personalizado volta sozinho no começo.
+        self.assertTrue(L.email_html(troca, "<p>Corpo</p>").startswith('<p style="padding'))
+        client.post("/configuracoes/emc/troca/modelo", data={"action": "restore"})
+        db.session.refresh(cred)
+        self.assertIsNone(cred.troca_aviso_template)
+
     def test_tela_do_formulario(self):
         client = app.test_client()
         self.login(client, self.sede)
         page = client.get("/locacao/nova?filial=M.450").get_data(as_text=True)
         self.assertIn("Alto Desempenho", page)
         self.assertIn("Justificativa", page)
-        self.assertIn("só Troca dispensa", page)
+        self.assertIn("a Troca dispensa", page)
 
 
 class TelaTests(LocacaoTestCase):

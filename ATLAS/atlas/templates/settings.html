@@ -360,6 +360,13 @@
                             </select>
                             <div class="form-text">Contas de Configurações &gt; E-mail.</div>
                         </div>
+                        <div class="col-md-7">
+                            <label for="troca_emails" class="form-label">E-mail para solicitações de troca</label>
+                            <input type="text" class="form-control" id="troca_emails" name="troca_emails" value="{{ emc_cred.troca_emails or '' }}"
+                                   placeholder="trocas@fornecedor.com.br">
+                            <div class="form-text">Solicitação em que todas as vagas são Troca vai para cá (modelo do e-mail de troca, com cópia para o
+                                solicitante e o aprovador). Em branco, vai para o e-mail de locação. Mais de um endereço: separe por ";".</div>
+                        </div>
                     </div>
                 </div>
                 <div class="card-footer"><button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar</button></div>

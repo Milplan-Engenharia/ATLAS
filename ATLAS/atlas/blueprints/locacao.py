@@ -123,14 +123,15 @@ def _form_context(filial: str, req: RentalRequest | None = None, data: L.Request
         lines = data.lines
         values = values or {}
         observacao = data.observacao
+        modalidade = data.modalidade or request.form.get("modalidade") or ""
     elif req is not None:
         fv = L.form_values(req)
-        lines, values, observacao = fv["lines"], fv["values"], fv["observacao"]
+        lines, values, observacao, modalidade = fv["lines"], fv["values"], fv["observacao"], fv["modalidade"]
     else:
-        lines, values, observacao = [], {}, ""
+        lines, values, observacao, modalidade = [], {}, "", RentalSlot.MOTIVO_AQUISICAO
     patrimonios = sorted(L.contract_patrimonios(filial).values(), key=lambda i: i.imobilizado) if filial else []
     return dict(
-        filiais=_filiais(), filial=filial, req=req, lines=lines, values=values, observacao=observacao,
+        filiais=_filiais(), filial=filial, req=req, lines=lines, values=values, observacao=observacao, modalidade=modalidade,
         tipos=L.TIPOS, tipo_labels=L.TIPO_LABELS, motivos=RentalSlot.MOTIVO_LABELS,
         perfis=RentalSlot.PERFIL_LABELS, perfis_justificativa=list(RentalSlot.PERFIS_COM_JUSTIFICATIVA),
         patrimonios=patrimonios, accept=L.DE_ACORDO_ACCEPT, max_mb=L.DE_ACORDO_MAX_BYTES // (1024 * 1024),

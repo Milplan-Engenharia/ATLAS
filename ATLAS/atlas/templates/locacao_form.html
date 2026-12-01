@@ -47,6 +47,19 @@
     <div class="card mb-3">
         <div class="card-header"><h3 class="card-title fw-semibold">1. Itens — {{ filial }}</h3></div>
         <div class="card-body">
+            <div class="mb-3">
+                <div class="form-label mb-1">Modalidade <span class="text-danger">*</span></div>
+                <div class="btn-group" role="group" aria-label="Modalidade da solicitação">
+                    <input type="radio" class="btn-check" name="modalidade" id="modalidade-aquisicao" value="aquisicao" required
+                           {{ 'checked' if modalidade == 'aquisicao' }} data-modalidade>
+                    <label class="btn btn-outline-primary btn-sm" for="modalidade-aquisicao"><i class="bi bi-plus-circle me-1"></i>Aquisição (equipamento novo)</label>
+                    <input type="radio" class="btn-check" name="modalidade" id="modalidade-troca" value="troca"
+                           {{ 'checked' if modalidade == 'troca' }} data-modalidade>
+                    <label class="btn btn-outline-primary btn-sm" for="modalidade-troca"><i class="bi bi-arrow-repeat me-1"></i>Troca (substituir patrimônio)</label>
+                </div>
+                <div class="form-text">Cada solicitação é de uma só modalidade e vale para todas as vagas. Para pedir equipamentos novos
+                    e trocas, abra uma solicitação para cada.</div>
+            </div>
             <p class="small text-secondary mb-2">Uma linha por tipo. Cada <strong>desktop</strong> já leva um <strong>monitor</strong>
                 (gerado automaticamente); peça monitores à parte só se forem avulsos.</p>
             <div id="linhas" class="d-flex flex-column gap-2 mb-2"></div>
@@ -61,7 +74,7 @@
             <table class="table table-sm align-middle mb-0 table-atlas" data-no-sort>
                 <thead class="table-light">
                     <tr><th class="ps-3">Vaga</th><th style="min-width:110px">Matrícula</th><th style="min-width:200px">Nome</th>
-                        <th style="min-width:150px">Perfil</th><th>Motivo</th><th style="min-width:180px">Patrimônio a substituir</th>
+                        <th style="min-width:150px" data-col-perfil>Perfil</th><th style="min-width:180px" data-col-pat>Patrimônio a substituir</th>
                         <th style="min-width:220px">Justificativa</th></tr>
                 </thead>
                 <tbody id="vagas"></tbody>
@@ -72,7 +85,8 @@
             Ao digitar a matrícula, o nome vem do cadastro de colaboradores (Protheus).
             Matrícula e nome não são obrigatórios; se alguma vaga ficar sem eles, explique na Observação.
             Na <strong>Troca</strong>, o patrimônio a substituir é obrigatório e precisa ser um item de contrato da EMC desta filial.
-            No <strong>notebook</strong>, escolha o perfil; <strong>Intermediário</strong> e <strong>Alto Desempenho</strong> exigem a justificativa.
+            Na <strong>Aquisição</strong> de notebook, escolha o perfil; <strong>Intermediário</strong> e <strong>Alto Desempenho</strong> exigem a justificativa
+            (na Troca não há perfil).
         </div>
     </div>
     <datalist id="patrimonios-filial">
@@ -87,7 +101,7 @@
                     <label for="de_acordo" class="form-label">"De Acordo" do gerente ou responsável <span class="text-danger" data-de-acordo-required>*</span></label>
                     <input type="file" class="form-control" id="de_acordo" name="de_acordo" accept="{{ accept }}" data-has-current="{{ '1' if req and req.de_acordo_file else '' }}">
                     <div class="form-text">E-mail (.msg ou .eml), imagem ou PDF, até {{ max_mb }} MB.
-                        <span data-de-acordo-hint>Obrigatório quando há vaga de Aquisição; só Troca dispensa.</span>
+                        <span data-de-acordo-hint>Obrigatório na Aquisição; a Troca dispensa.</span>
                         {% if req and req.de_acordo_file %}Em branco, mantém o anexo atual ({{ req.de_acordo_name }}).{% endif %}
                         {% if reposted %}<span class="text-warning">Anexe o arquivo de novo antes de enviar.</span>{% endif %}</div>
                 </div>
@@ -111,7 +125,6 @@
 <script>
 (() => {
     const TIPOS = {{ tipo_labels|tojson }};
-    const MOTIVOS = {{ motivos|tojson }};
     const PERFIS = {{ perfis|tojson }};
     const PERFIS_JUSTIFICATIVA = {{ perfis_justificativa|tojson }};
     const deAcordo = document.getElementById('de_acordo');
@@ -157,8 +170,16 @@
         return `<input type="text" class="form-control form-control-sm" name="${name}" value="${esc(values[name] || '')}" ${attrs}>`;
     }
 
+    function modalidade() {
+        const checked = document.querySelector('[data-modalidade]:checked');
+        return checked ? checked.value : '';
+    }
+
     function render() {
         snapshot();
+        const troca = modalidade() === 'troca';
+        document.querySelector('[data-col-pat]').classList.toggle('d-none', !troca);
+        document.querySelector('[data-col-perfil]').classList.toggle('d-none', troca);
         const totals = currentLines();
         const rows = [];
         const parts = [];
@@ -167,9 +188,8 @@
             parts.push(`${qtd} ${TIPOS[tipo].toLowerCase()}`);
             for (let n = 1; n <= qtd; n++) {
                 const key = `${tipo}-${n}`;
-                const motivo = values[`${key}__motivo`] || 'aquisicao';
                 const perfil = values[`${key}__perfil`] || 'padrao';
-                const precisaJust = tipo === 'notebook' && PERFIS_JUSTIFICATIVA.includes(perfil);
+                const precisaJust = !troca && tipo === 'notebook' && PERFIS_JUSTIFICATIVA.includes(perfil);
                 const perfilCell = tipo === 'notebook'
                     ? `<select class="form-select form-select-sm" name="${key}__perfil" data-perfil aria-label="Perfil do notebook">
                         ${Object.entries(PERFIS).map(([k, v]) => `<option value="${k}" ${k === perfil ? 'selected' : ''}>${v}</option>`).join('')}
@@ -179,19 +199,16 @@
                     <td class="ps-3 fw-semibold text-nowrap">${TIPOS[tipo]} ${n}</td>
                     <td>${field(`${key}__matricula`, 'maxlength="20" aria-label="Matrícula" inputmode="numeric" autocomplete="off" data-matricula-lookup')}</td>
                     <td>${field(`${key}__nome`, 'maxlength="200" aria-label="Nome" autocomplete="off" data-matricula-nome')}</td>
-                    <td>${perfilCell}</td>
-                    <td><select class="form-select form-select-sm" name="${key}__motivo" data-motivo aria-label="Motivo">
-                        ${Object.entries(MOTIVOS).map(([k, v]) => `<option value="${k}" ${k === motivo ? 'selected' : ''}>${v}</option>`).join('')}
-                    </select></td>
-                    <td>${field(`${key}__patrimonio`, `list="patrimonios-filial" maxlength="50" aria-label="Patrimônio a substituir" data-pat ${motivo === 'troca' ? 'required' : 'disabled placeholder="só na Troca"'}`)}</td>
+                    ${troca ? '' : `<td>${perfilCell}</td>`}
+                    ${troca ? `<td>${field(`${key}__patrimonio`, 'list="patrimonios-filial" maxlength="50" aria-label="Patrimônio a substituir" required')}</td>` : ''}
                     <td>${field(`${key}__justificativa`, `maxlength="500" aria-label="Justificativa" data-justificativa ${precisaJust ? 'required placeholder="obrigatória neste perfil"' : 'placeholder="opcional"'}`)}</td>
                 </tr>`);
                 if (tipo === 'desktop') {
                     monitores++;
                     rows.push(`<tr class="bg-body-tertiary" data-parent="${key}">
                         <td class="ps-4 small text-nowrap"><i class="bi bi-arrow-return-right me-1"></i>Monitor do desktop ${n}</td>
-                        <td colspan="4" class="small text-secondary">Mesmo colaborador do desktop ${n} (gerado automaticamente).</td>
-                        <td>${field(`${key}-monitor__patrimonio`, 'list="patrimonios-filial" maxlength="50" placeholder="opcional: trocar o monitor" aria-label="Monitor a substituir"')}</td>
+                        <td colspan="${troca ? 2 : 3}" class="small text-secondary">Mesmo colaborador do desktop ${n} (gerado automaticamente).</td>
+                        ${troca ? `<td>${field(`${key}-monitor__patrimonio`, 'list="patrimonios-filial" maxlength="50" placeholder="opcional: trocar o monitor" aria-label="Monitor a substituir"')}</td>` : ''}
                         <td></td>
                     </tr>`);
                 }
@@ -205,9 +222,9 @@
         checkDeAcordo();
     }
 
-    // "De Acordo" obrigatório quando há vaga de Aquisição (só Troca dispensa); na correção, o anexo atual vale.
+    // "De Acordo" obrigatório na Aquisição (a Troca dispensa); na correção, o anexo atual vale.
     function checkDeAcordo() {
-        const aquisicao = [...vagas.querySelectorAll('[data-motivo]')].some((sel) => sel.value === 'aquisicao');
+        const aquisicao = modalidade() !== 'troca';
         const required = aquisicao && !deAcordo.dataset.hasCurrent;
         deAcordo.required = required;
         deAcordoMark.classList.toggle('d-none', !aquisicao);
@@ -234,16 +251,9 @@
             const required = PERFIS_JUSTIFICATIVA.includes(e.target.value);
             just.required = required;
             just.placeholder = required ? 'obrigatória neste perfil' : 'opcional';
-            return;
         }
-        if (!e.target.matches('[data-motivo]')) return;
-        checkDeAcordo();
-        const pat = e.target.closest('tr').querySelector('[data-pat]');
-        const troca = e.target.value === 'troca';
-        pat.disabled = !troca; pat.required = troca;
-        pat.placeholder = troca ? '' : 'só na Troca';
-        if (!troca) pat.value = '';
     });
+    document.querySelectorAll('[data-modalidade]').forEach((radio) => radio.addEventListener('change', render));
 
     (initialLines.length ? initialLines : [['notebook', 1]]).forEach(([t, q]) => addLine(t, q));
     render();

@@ -1046,7 +1046,8 @@ def save_emc_locacao():
     cred = _get_emc_credential()
     target = redirect(url_for("settings.index") + "#emc-locacao")
     addresses = split_addresses(request.form.get("locacao_emails", ""))
-    bad = invalid_addresses(addresses)
+    troca_addresses = split_addresses(request.form.get("troca_emails", ""))
+    bad = invalid_addresses(addresses) + invalid_addresses(troca_addresses)
     if bad:
         flash(f"Endereço inválido: {', '.join(bad)}.", "danger")
         return target
@@ -1055,12 +1056,14 @@ def save_emc_locacao():
         flash("Conta de envio inválida.", "danger")
         return target
     cred.locacao_emails = "; ".join(addresses) or None
+    cred.troca_emails = "; ".join(troca_addresses) or None
     cred.locacao_account_id = account_id or None
     cred.updated_at = datetime.utcnow()
     cred.updated_by = current_user.username
     db.session.commit()
     if addresses and account_id:
-        flash("E-mail das solicitações de locação salvo.", "success")
+        flash("E-mails das solicitações de locação e de troca salvos." if troca_addresses else
+              "E-mail das solicitações salvo (sem e-mail de troca, as trocas também vão para o de locação).", "success")
     else:
         flash("Salvo, mas as solicitações de locação só vão para a EMC com o endereço e a conta de envio preenchidos.",
               "warning")
@@ -1097,6 +1100,7 @@ def _rental_template_screen(kind: str):
         if request.form.get("action") == "restore":
             setattr(cred, f"{kind}_subject_template", None)
             setattr(cred, f"{kind}_body_template", None)
+            setattr(cred, f"{kind}_aviso_template", None)
             message = "Modelo padrão restaurado."
         else:
             subject = " ".join(request.form.get("subject", "").split())
@@ -1107,7 +1111,13 @@ def _rental_template_screen(kind: str):
             # Igual ao padrão: guarda vazio, para acompanhar melhorias futuras do modelo padrão.
             setattr(cred, f"{kind}_subject_template", None if subject == default_subject else subject[:500])
             setattr(cred, f"{kind}_body_template", None if body == default_body.strip() else body)
+            # Texto do {{ aviso_chamado }}: vazio ou igual ao padrão = padrão.
+            aviso = request.form.get("aviso", "").strip()
+            setattr(cred, f"{kind}_aviso_template", None if aviso in ("", L.AVISO_CHAMADO_PADRAO) else aviso)
             message = "Modelo do e-mail salvo."
+            if aviso and not re.search(r"\{\{\s*numero\s*\}\}", aviso):
+                message += (" Atenção: o texto do aviso está sem {{ numero }} — a EMC precisa ver o código da "
+                            "locação para informá-lo no TICKET do comprovante.")
             missing = [name for name, text in (("numero", subject), ("aviso_chamado", body))
                        if not re.search(r"\{\{\s*" + name + r"\s*\}\}", text)]
             if missing:
@@ -1125,12 +1135,14 @@ def _rental_template_screen(kind: str):
               if L.is_troca(r) == troca][:30]
     subject = getattr(cred, f"{kind}_subject_template")
     body = getattr(cred, f"{kind}_body_template")
+    aviso = getattr(cred, f"{kind}_aviso_template")
     return render_template(
         "email_modelo.html",
         page_title="Modelo do e-mail de solicitação de troca" if troca else "Modelo do e-mail de solicitação de locação",
-        page_subtitle=("E-mail enviado à EMC quando é aprovada uma solicitação em que todas as vagas são Troca "
-                       "(Configurações > Conexões > EMC), com cópia para o solicitante e o aprovador. Com alguma "
-                       "vaga de Aquisição, vale o modelo da locação." if troca else
+        page_subtitle=("E-mail enviado ao e-mail de solicitações de troca da EMC (Configurações > Conexões > EMC; "
+                       "vazio = o de locação) quando é aprovada uma solicitação em que todas as vagas são Troca, "
+                       "com cópia para o solicitante e o aprovador. Com alguma vaga de Aquisição, vale o modelo da "
+                       "locação." if troca else
                        "E-mail enviado à EMC quando a solicitação é aprovada (Configurações > Conexões > EMC), "
                        "com cópia para o solicitante e o \"De Acordo\" anexo. Solicitação só de Troca usa o modelo "
                        "da troca."),
@@ -1143,8 +1155,10 @@ def _rental_template_screen(kind: str):
         updated_by=getattr(cred, f"{kind}_template_updated_by"),
         subject=subject or default_subject,
         body=body or default_body,
-        is_default=not subject and not body,
+        is_default=not subject and not body and not aviso,
         placeholders=L.PLACEHOLDERS_BY_KIND[kind],
+        aviso=aviso or L.AVISO_CHAMADO_PADRAO,
+        aviso_placeholders=L.AVISO_PLACEHOLDERS,
         hint="O código da locação vai sempre no assunto e o aviso {{ aviso_chamado }} sempre no corpo (se faltarem, "
              "o ATLAS acrescenta): é o código que a EMC informa no TICKET do comprovante de entrega, que liga a entrega "
              "à solicitação.",
@@ -1170,7 +1184,7 @@ def preview_locacao_template():
     example = req is None
     req = req or L.example_request(kind)
     subject = L.email_subject(req, request.form.get("subject") or " ", kind=kind)
-    html = _wrap(L.email_html(req, request.form.get("body") or " ", kind=kind))
+    html = _wrap(L.email_html(req, request.form.get("body") or " ", kind=kind, aviso=request.form.get("aviso")))
     note = ("Exemplo com dados fictícios." if example
             else f"Dados da solicitação {req.numero} ({req.status_label}).")
     return jsonify(subject=subject, html=html, note=note)

@@ -65,13 +65,12 @@
 {% macro trocas(rows) -%}
 <table cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px;margin-bottom:12px;">
     <tr><th style="{{ th }}">Vaga</th><th style="{{ th }}">Patrimônio a substituir</th><th style="{{ th }}">Colaborador</th>
-        <th style="{{ th }}">Perfil do dispositivo</th><th style="{{ th }}">Justificativa do solicitante</th></tr>
+        <th style="{{ th }}">Justificativa do solicitante</th></tr>
     {% for r in rows %}
     <tr>
         <td style="{{ td }}">{{ r.vaga }}</td>
         <td style="{{ td }}"><strong>{{ r.patrimonio }}</strong></td>
         <td style="{{ td }}">{{ r.colaborador or '—' }}</td>
-        <td style="{{ td }}">{{ r.perfil or '—' }}</td>
         <td style="{{ td }}">{{ r.justificativa or '—' }}</td>
     </tr>
     {% endfor %}
