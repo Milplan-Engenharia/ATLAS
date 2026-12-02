@@ -2,17 +2,44 @@
    Só para a sede (envio_enabled). Incluído no fim de modulo5.html. #}
 
 {# ---------------- Registros de envio ---------------- #}
-<div class="card card-outline card-success mt-3 {{ '' if envio_novo else 'collapsed-card' }}" id="envio-registros">
+{% set rf_qs = {'rf_pat': rf.pat, 'rf_de': rf.de, 'rf_ate': rf.ate} %}
+<div class="card card-outline card-success mt-3 {{ '' if envio_novo or rf.ativo else 'collapsed-card' }}" id="envio-registros">
     <div class="card-header">
         <h3 class="card-title fw-semibold"><i class="bi bi-truck me-1"></i>Registros de envio de notebooks
-            <span class="badge text-bg-light ms-1">{{ envios|length }}</span></h3>
+            <span class="badge text-bg-light ms-1" title="{{ 'Registros que batem com os filtros' if rf.ativo else 'Registros mostrados / total' }}">{{ envios|length }}{% if not rf.ativo and envio_total > envios|length %} de {{ envio_total }}{% endif %}</span></h3>
         <div class="card-tools">
+            <a class="btn btn-export btn-sm me-1" href="{{ url_for('modulo5.envio_registros_csv', **rf_qs) }}"
+               title="Exportar a lista em CSV (uma linha por notebook, com os filtros aplicados)">
+                <i class="bi bi-filetype-csv me-1"></i>Exportar CSV</a>
             <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Expandir/recolher">
                 <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
                 <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
             </button>
         </div>
     </div>
+    <form method="get" action="{{ url_for('modulo5.index') }}#envio-registros"
+          class="card-body border-bottom py-2 d-flex flex-wrap gap-2 gap-lg-3 align-items-end atlas-filterbar">
+        {% for name, value in rf_hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+        <i class="bi bi-funnel-fill text-primary fs-5 me-1 align-self-center" aria-hidden="true"></i>
+        <div class="fb-field">
+            <label for="rf_pat">Patrimônio</label>
+            <input type="search" class="form-control form-control-sm {{ 'fb-active' if rf.pat }}" name="rf_pat" id="rf_pat"
+                   value="{{ rf.pat }}" placeholder="ex.: 139175" inputmode="numeric" maxlength="50" style="width: 150px;">
+        </div>
+        <div class="fb-field">
+            <label for="rf_de">Data de envio — início</label>
+            <input type="date" class="form-control form-control-sm {{ 'fb-active' if rf.de }}" name="rf_de" id="rf_de" value="{{ rf.de }}">
+        </div>
+        <div class="fb-field">
+            <label for="rf_ate">Fim</label>
+            <input type="date" class="form-control form-control-sm {{ 'fb-active' if rf.ate }}" name="rf_ate" id="rf_ate" value="{{ rf.ate }}">
+        </div>
+        <div class="ms-auto d-flex align-items-center gap-2">
+            <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-search me-1"></i>Filtrar</button>
+            <a href="{{ url_for('modulo5.index', **rf_hidden) }}#envio-registros" class="btn btn-outline-primary btn-sm">
+                <i class="bi bi-eraser me-1"></i>Limpar filtros</a>
+        </div>
+    </form>
     <div class="card-body p-0">
         {% if envios %}
         <div class="table-responsive">
@@ -56,14 +83,26 @@
                                     data-codigo="{{ ev.codigo }}/{{ ev.ano }} — {{ ev.filial }}" title="Cancelar este envio">
                                 <i class="bi bi-x-circle"></i></button>
                             {% endif %}
+                            {% if current_user.is_admin %}
+                            <button type="button" class="btn btn-outline-danger btn-sm py-0" data-envio-excluir
+                                    data-url="{{ url_for('modulo5.envio_excluir', envio_id=ev.id) }}"
+                                    data-codigo="{{ ev.codigo }}/{{ ev.ano }} — {{ ev.filial }}" title="Excluir este registro (administrador)">
+                                <i class="bi bi-trash"></i></button>
+                            {% endif %}
                         </td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% elif rf.ativo %}
+            <p class="small text-secondary px-3 py-3 mb-0">Nenhum registro de envio com esses filtros.</p>
         {% else %}
             <p class="small text-secondary px-3 py-3 mb-0">Nenhum envio registrado ainda. Use o botão "Novo registro".</p>
+        {% endif %}
+        {% if not rf.ativo and envio_total > envios|length %}
+        <p class="small text-secondary px-3 py-2 mb-0 border-top">Mostrando os {{ envios|length }} registros mais recentes.
+            Use os filtros para ver os outros; o CSV sai com todos os que baterem com os filtros.</p>
         {% endif %}
         <p class="small text-secondary px-3 py-2 mb-0 border-top">
             Os mapas em PDF são salvos em <code class="text-break">{{ mapas_dir }}</code>, numa pasta por ano. A numeração MAP
@@ -93,6 +132,33 @@
         </form>
     </div>
 </div>
+
+{% if current_user.is_admin %}
+{# ---------------- Excluir registro (só administrador) ---------------- #}
+<div class="modal fade" id="envio-excluir-modal" tabindex="-1" aria-labelledby="envio-excluir-title" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="post" class="modal-content" id="envio-excluir-form">
+            <div class="modal-header">
+                <h5 class="modal-title" id="envio-excluir-title">Excluir registro <span data-codigo></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-danger small py-2">Exclusão definitiva, sem como desfazer. Para um envio que não
+                    aconteceu, prefira <strong>Cancelar</strong>, que mantém o registro e o número.</div>
+                <p class="small text-secondary">O registro e os itens saem do banco, os notebooks saem do calendário e voltam para
+                    os pendentes de envio, e o PDF que o ATLAS salvou na pasta dos mapas é apagado. Se este for o último mapa
+                    do ano, o número volta a ficar livre. A exclusão fica na trilha de auditoria com o motivo.</p>
+                <label for="envio-excluir-motivo" class="form-label small mb-1">Motivo da exclusão</label>
+                <textarea class="form-control form-control-sm" id="envio-excluir-motivo" name="motivo" rows="3" maxlength="500" required></textarea>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Voltar</button>
+                <button type="submit" class="btn btn-danger btn-sm"><i class="bi bi-trash me-1"></i>Excluir registro</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
 
 {# ---------------- Novo registro ---------------- #}
 <div class="modal fade" id="envio-modal" tabindex="-1" aria-labelledby="envio-modal-title" aria-hidden="true"
@@ -413,6 +479,16 @@ window.addEventListener("DOMContentLoaded", function () {
             document.getElementById("envio-cancelar-form").action = b.dataset.url;
             cancelModal.querySelector("[data-codigo]").textContent = b.dataset.codigo;
             bootstrap.Modal.getOrCreateInstance(cancelModal).show();
+        });
+    });
+
+    var excluirModal = document.getElementById("envio-excluir-modal");
+    document.querySelectorAll("[data-envio-excluir]").forEach(function (b) {
+        b.addEventListener("click", function () {
+            document.getElementById("envio-excluir-form").action = b.dataset.url;
+            excluirModal.querySelector("[data-codigo]").textContent = b.dataset.codigo;
+            document.getElementById("envio-excluir-motivo").value = "";
+            bootstrap.Modal.getOrCreateInstance(excluirModal).show();
         });
     });
 

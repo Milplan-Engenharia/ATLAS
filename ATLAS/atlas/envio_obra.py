@@ -514,3 +514,78 @@ def check_alerts(now_local: datetime | None = None) -> str | None:
 def envios_recentes(limit: int = 50) -> list[EnvioObra]:
     return EnvioObra.query.order_by(EnvioObra.created_at.desc(), EnvioObra.id.desc()).limit(limit).all()
 
+
+LISTA_LIMITE = 50  # registros mostrados sem filtro (com filtro, todos os que baterem)
+
+
+def filtrar_envios(patrimonio: str = "", de: date | None = None, ate: date | None = None,
+                   limit: int | None = LISTA_LIMITE) -> list[EnvioObra]:
+    """Registros de envio pela data de envio (início/fim, inclusive) e por patrimônio (parte do número,
+    sem zeros à esquerda), mais recentes primeiro."""
+    query = EnvioObra.query
+    if de:
+        query = query.filter(EnvioObra.data_envio >= de)
+    if ate:
+        query = query.filter(EnvioObra.data_envio <= ate)
+    key = normalize_patrimonio(patrimonio or "")
+    if key:
+        ids = db.session.query(EnvioObraItem.envio_id).filter(
+            db.func.ltrim(EnvioObraItem.patrimonio, "0").like(f"%{key}%"))
+        query = query.filter(EnvioObra.id.in_(ids))
+    query = query.order_by(EnvioObra.created_at.desc(), EnvioObra.id.desc())
+    return query.limit(limit).all() if limit else query.all()
+
+
+def excluir(envio: EnvioObra, motivo: str, user, pasta: str) -> str | None:
+    """Exclui o registro de envio (só administrador): o envio, os itens e os despachos do calendário
+    saem do banco, os notebooks voltam a pendentes e o PDF que o ATLAS salvou na pasta é apagado. O
+    evento de exclusão guarda o que foi apagado. Devolve um aviso se o PDF não pôde ser apagado.
+    Faz commit."""
+    if not getattr(user, "is_admin", False):
+        raise EnvioError("Só administradores excluem registros de envio.")
+    motivo = " ".join((motivo or "").split())
+    if not motivo:
+        raise EnvioError("Informe o motivo da exclusão.")
+    aviso = None
+    if envio.arquivo:
+        base = os.path.abspath(pasta)
+        path = os.path.abspath(os.path.join(pasta, envio.arquivo))
+        dentro = os.path.commonpath([path, base]) == base
+        if not os.path.isdir(pasta):
+            aviso = f"pasta dos mapas inacessível; apague {envio.arquivo} à mão"
+        elif dentro and path.lower().endswith(".pdf") and os.path.isfile(path):
+            try:
+                os.remove(path)
+            except OSError as exc:
+                aviso = f"o PDF da pasta não foi apagado ({exc}); apague {envio.arquivo} à mão"
+    itens = ", ".join(f"{i.patrimonio} [{i.rm}]" for i in envio.items)
+    detalhe = (f"{envio.codigo}/{envio.ano} {envio.filial} - {envio.destinatario}, registrado por {envio.created_by} "
+               f"em {envio.data_envio:%d/%m/%Y}, situação {envio.status}; itens: {itens}; motivo: {motivo}")
+    DispatchItem.query.filter_by(origem=DispatchItem.ORIGEM_REGISTRO, envio_id=envio.id).delete(synchronize_session=False)
+    _event(EnvioObraEvento.ACAO_EXCLUSAO, user.username, envio.id, None, detalhe)
+    db.session.delete(envio)
+    db.session.commit()
+    return aviso
+
+
+CSV_COLUNAS = ["Mapa", "Data_Envio", "Obra", "Destinatario", "Remetente", "Situacao", "Patrimonio",
+               "Numero_Serie", "Numero_Contrato", "Filial_Contrato", "Descricao", "RM", "Outro_Dispositivo",
+               "Justificativa", "Arquivo", "Registrado_Em", "Cancelado_Em", "Cancelado_Por", "Motivo_Cancelamento"]
+
+
+def _brt(dt: datetime | None) -> str:
+    return to_brasilia(dt).strftime("%d/%m/%Y %H:%M") if dt else ""
+
+
+def csv_linhas(envios: list[EnvioObra]) -> list[list]:
+    """Uma linha por notebook de cada registro (exportação CSV da lista de registros)."""
+    rows = []
+    for ev in envios:
+        for i in ev.items:
+            rows.append([f"{ev.codigo}/{ev.ano}", ev.data_envio.strftime("%d/%m/%Y"), ev.filial, ev.destinatario,
+                         ev.remetente, "Cancelado" if ev.cancelado else "Registrado", i.patrimonio,
+                         i.numero_serie or "", i.numero_contrato or "", i.filial_contrato or "", i.descricao, i.rm,
+                         "Sim" if i.outro else "Não", i.justificativa or "", ev.arquivo or "", _brt(ev.created_at),
+                         _brt(ev.cancelado_em), ev.cancelado_por or "", ev.cancelamento_motivo or ""])
+    return rows
+

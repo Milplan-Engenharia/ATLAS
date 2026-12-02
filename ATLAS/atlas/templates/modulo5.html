@@ -48,7 +48,7 @@
     <div class="small text-secondary">
         <i class="bi bi-laptop me-1"></i>Notebooks na sede pendentes de envio: {{ envio_pendentes_total }}
         {% if envio_alerta_total %}<span class="text-warning-emphasis fw-semibold"> — {{ envio_alerta_total }} há {{ envio_alerta_dias }} dias ou mais</span>{% endif %}
-        {% if envios %} · último registro: {{ envios[0].codigo }}/{{ envios[0].ano }} em {{ envios[0].created_at|brt }}{% endif %}
+        {% if envio_ultimo %} · último registro: {{ envio_ultimo.codigo }}/{{ envio_ultimo.ano }} em {{ envio_ultimo.created_at|brt }}{% endif %}
     </div>
     {% endif %}
     <div class="small text-secondary">

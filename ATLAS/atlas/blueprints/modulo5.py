@@ -560,10 +560,33 @@ def _envio_context() -> dict:
         "envio_alerta_total": sum(1 for p in lista if p.alerta),
         "envio_sem_filial": [p for p in lista if not p.filial],
         "envio_alerta_dias": E.ALERTA_DIAS,
-        "envios": E.envios_recentes(),
+        **_registros_context(),
         "envio_novo": db.session.get(EnvioObra, envio_id) if envio_id else None,
         "envio_abrir": request.args.get("novo") == "1",
         "mapas_dir": current_app.config["MAPAS_DIR"],
+    }
+
+
+def _registros_filtros(args) -> tuple[str, date | None, date | None]:
+    """Filtros da lista "Registros de envio": patrimônio e data de envio (início/fim)."""
+    pat = (args.get("rf_pat") or "").strip()[:50]
+    de, ate = _parse_date(args.get("rf_de")), _parse_date(args.get("rf_ate"))
+    if de and ate and de > ate:
+        de, ate = ate, de
+    return pat, de, ate
+
+
+def _registros_context() -> dict:
+    pat, de, ate = _registros_filtros(request.args)
+    ativo = bool(pat or de or ate)
+    envios = E.filtrar_envios(pat, de, ate, limit=None if ativo else E.LISTA_LIMITE)
+    return {
+        "envios": envios,
+        "envio_ultimo": next(iter(E.envios_recentes(1)), None),
+        "envio_total": EnvioObra.query.count(),
+        "rf": {"pat": pat, "de": de.isoformat() if de else "", "ate": ate.isoformat() if ate else "", "ativo": ativo},
+        # parâmetros da tela que o formulário dos filtros preserva (dia, mês, busca...)
+        "rf_hidden": {k: v for k, v in request.args.items() if not k.startswith("rf_") and k not in ("envio", "novo")},
     }
 
 
@@ -672,6 +695,45 @@ def envio_cancelar(envio_id: int):
           + ("" if envio.arquivo_erro is None else f" O PDF da pasta não foi atualizado ({envio.arquivo_erro})."),
           "success" if envio.arquivo_erro is None else "warning")
     return redirect(url_for("modulo5.index"))
+
+
+@bp.route("/envio/<int:envio_id>/excluir", methods=["POST"])
+@login_required
+def envio_excluir(envio_id: int):
+    """Exclui o registro de envio (só administrador; a sede cancela)."""
+    if not current_user.is_admin:
+        abort(403)
+    envio = _envio_or_404(envio_id)
+    codigo = f"{envio.codigo}/{envio.ano}"
+    try:
+        aviso = E.excluir(envio, request.form.get("motivo", ""), current_user, current_app.config["MAPAS_DIR"])
+    except E.EnvioError as exc:
+        db.session.rollback()
+        flash(f"Envio à Obra: {exc}", "danger")
+        return redirect(url_for("modulo5.index") + "#envio-registros")
+    if aviso:
+        flash(f"Envio {codigo} excluído, mas {aviso}.", "warning")
+    else:
+        flash(f"Envio {codigo} excluído: os notebooks saíram do calendário e voltaram para os pendentes de envio.",
+              "success")
+    return redirect(url_for("modulo5.index") + "#envio-registros")
+
+
+@bp.route("/envio/registros.csv")
+@login_required
+def envio_registros_csv():
+    """Lista de registros de envio em CSV (uma linha por notebook), com os mesmos filtros da tela."""
+    _require_sede()
+    pat, de, ate = _registros_filtros(request.args)
+    buffer = io.StringIO()
+    buffer.write("\ufeff")
+    writer = csv.writer(buffer, delimiter=";")
+    writer.writerow(E.CSV_COLUNAS)
+    writer.writerows(E.csv_linhas(E.filtrar_envios(pat, de, ate, limit=None)))
+    sufixo = "_".join(p for p in (de.isoformat() if de else "", ate.isoformat() if ate else "") if p)
+    nome = f"atlas_registros_envio_notebooks{'_' + sufixo if sufixo else ''}.csv"
+    return Response(buffer.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename={nome}"})
 
 
 @bp.route("/envio/<int:envio_id>/salvar", methods=["POST"])

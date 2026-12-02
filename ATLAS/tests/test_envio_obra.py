@@ -59,6 +59,7 @@ from atlas.models import (  # noqa: E402
     EmcReceiptItem,
     EnvioObra,
     EnvioObraEvento,
+    EnvioObraItem,
     RentalRequest,
     User,
     UserNotification,
@@ -285,6 +286,42 @@ class EnvioObraTestCase(unittest.TestCase):
         novo = self._registrar([E.Entrada("150001", "X", a.id)])
         self.assertEqual(novo.numero, envio.numero + 1)
 
+    def test_excluir_so_administrador(self):
+        a = _chegada("150001")
+        envio = self._registrar([E.Entrada("150001", "X", a.id)])
+        path = os.path.join(MAPAS, envio.arquivo)
+        numero, envio_id = envio.numero, envio.id
+        with self.assertRaises(E.EnvioError):
+            E.excluir(envio, "teste", self.sede, MAPAS)  # sede cancela, não exclui
+        admin = _user("admin1", admin=True)
+        with self.assertRaises(E.EnvioError):
+            E.excluir(envio, " ", admin, MAPAS)
+        self.assertIsNone(E.excluir(envio, "Registro de teste", admin, MAPAS))
+        self.assertIsNone(db.session.get(EnvioObra, envio_id))
+        self.assertEqual(EnvioObraItem.query.count(), 0)
+        self.assertEqual(DispatchItem.query.filter_by(envio_id=envio_id).count(), 0)
+        self.assertFalse(os.path.exists(path))  # PDF apagado da pasta
+        self.assertEqual(len(E.pendentes()), 1)  # voltou para os pendentes
+        evento = EnvioObraEvento.query.filter_by(acao=EnvioObraEvento.ACAO_EXCLUSAO).one()
+        self.assertIn("150001", evento.detalhe)
+        self.assertIn("Registro de teste", evento.detalhe)
+        novo = self._registrar([E.Entrada("150001", "X", a.id)])
+        self.assertEqual(novo.numero, numero)  # era o último do ano: número livre de novo
+
+    def test_filtrar_envios_e_csv(self):
+        a = _chegada("150001")
+        b = _chegada("150002")
+        primeiro = self._registrar([E.Entrada("150001", "RM1", a.id)], now_local=datetime(TODAY.year, 3, 2, 10, 0))
+        segundo = self._registrar([E.Entrada("150002", "RM2", b.id)], now_local=datetime(TODAY.year, 3, 9, 10, 0))
+        self.assertEqual([e.id for e in E.filtrar_envios("0150002")], [segundo.id])
+        self.assertEqual([e.id for e in E.filtrar_envios("1500")], [segundo.id, primeiro.id])
+        self.assertEqual([e.id for e in E.filtrar_envios(de=date(TODAY.year, 3, 3))], [segundo.id])
+        self.assertEqual([e.id for e in E.filtrar_envios(ate=date(TODAY.year, 3, 2))], [primeiro.id])
+        self.assertEqual(E.filtrar_envios("999"), [])
+        linhas = E.csv_linhas(E.filtrar_envios())
+        self.assertEqual(len(linhas[0]), len(E.CSV_COLUNAS))
+        self.assertEqual([l[6] for l in linhas], ["150002", "150001"])
+
     def test_pdf_nao_salvo_fica_registrado_para_salvar_de_novo(self):
         a = _chegada("150001")
         bloqueio = os.path.join(MAPAS, str(TODAY.year + 2))
@@ -382,6 +419,26 @@ class EnvioObraTestCase(unittest.TestCase):
 
         dispensa = client.post("/modulo5/envio/dispensar", data={"receipt_item_id": a.id, "motivo": ""}).get_json()
         self.assertFalse(dispensa["ok"])
+
+        # Lista de registros: filtros e CSV; excluir só para administrador.
+        html = client.get("/modulo5/?rf_pat=150001").get_data(as_text=True)
+        self.assertIn(f"{envio.codigo}/{envio.ano}", html)
+        self.assertNotIn('id="envio-excluir-modal"', html)
+        html = client.get("/modulo5/?rf_pat=987654").get_data(as_text=True)
+        self.assertIn("Nenhum registro de envio com esses filtros", html)
+        csv_resp = client.get("/modulo5/envio/registros.csv?rf_pat=150001")
+        self.assertEqual(csv_resp.mimetype, "text/csv")
+        texto = csv_resp.data.decode("utf-8-sig")
+        self.assertTrue(texto.startswith("Mapa;Data_Envio;Obra"))
+        self.assertIn("150001", texto)
+        self.assertEqual(client.post(f"/modulo5/envio/{envio.id}/excluir", data={"motivo": "x"}).status_code, 403)
+        admin = _user("admin1", admin=True)
+        client = app.test_client()
+        self.login(client, admin)
+        self.assertIn('id="envio-excluir-modal"', client.get("/modulo5/").get_data(as_text=True))
+        resp = client.post(f"/modulo5/envio/{envio.id}/excluir", data={"motivo": "teste"})
+        self.assertEqual(resp.status_code, 302)
+        self.assertIsNone(db.session.get(EnvioObra, envio.id))
 
     def test_rotas_so_para_a_sede(self):
         widget = _user("widget1", perfil="widget")

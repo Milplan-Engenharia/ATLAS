@@ -407,8 +407,18 @@ comprovantes de entrega da EMC (e-mail) para os desktops.
   número). O PDF é salvo em `Config.MAPAS_DIR\<ano>\MAPnnnn - <ano> - Notebook - M447.pdf` (pasta
   do ano criada na virada); sem a pasta, o registro é bloqueado; falha ao gravar mantém o registro
   e oferece **Salvar na pasta**. Exportação PDF/XLSX no card do envio e em **Registros de envio**.
-- **Cancelar** (motivo obrigatório) — o número não é reaproveitado, o PDF da pasta é regravado com
-  a marca CANCELADO e os notebooks voltam a pendentes. Eventos em `envio_obra_eventos`.
+- **Cancelar** (sede, motivo obrigatório) — o número não é reaproveitado, o PDF da pasta é regravado
+  com a marca CANCELADO e os notebooks voltam a pendentes. Eventos em `envio_obra_eventos`.
+- **Excluir** (só administrador, motivo obrigatório, `envio_obra.excluir`) — apaga o registro, os itens
+  e os despachos do calendário, os notebooks voltam a pendentes e o PDF que o ATLAS salvou na pasta é
+  apagado (se for o último mapa do ano, o número fica livre). O evento `exclusao` guarda o que foi
+  apagado. Se o PDF não puder ser apagado (pasta inacessível, arquivo travado), o aviso pede para
+  apagá-lo à mão.
+- **Lista "Registros de envio"** — filtros por patrimônio (parte do número, sem zeros à esquerda) e
+  data de envio (início e fim, `rf_pat`/`rf_de`/`rf_ate`); sem filtro mostra os 50 mais recentes.
+  **Exportar CSV** (`/modulo5/envio/registros.csv`, UTF-8 com BOM, `;`) sai com os filtros aplicados,
+  uma linha por notebook (mapa, data, obra, destinatário, remetente, situação, patrimônio, série,
+  contrato, descrição, RM, outro dispositivo/justificativa, arquivo, cancelamento).
 - **Alerta de 7 dias** — `envio_obra.check_alerts`, chamado pela tarefa "ATLAS - E-mails" a partir
   das 08:00: notebooks na sede há 7 dias ou mais geram um aviso agrupado no sininho dos usuários
   da sede (uma vez por item, `emc_receipt_items.alerta_em`), com link que abre o Novo registro.

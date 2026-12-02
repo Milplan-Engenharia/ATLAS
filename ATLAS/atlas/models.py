@@ -1033,6 +1033,7 @@ class EnvioObraEvento(db.Model):
     ACAO_DISPENSA = "dispensa"
     ACAO_OUTRO = "outro_dispositivo"
     ACAO_ARQUIVO = "arquivo"  # PDF salvo de novo na pasta
+    ACAO_EXCLUSAO = "exclusao"  # registro excluído por um administrador (detalhe guarda o que foi apagado)
 
     id = db.Column(db.Integer, primary_key=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
