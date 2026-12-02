@@ -66,7 +66,7 @@ O instalador: copia o código para `C:\ATLAS`; cria o venv e instala as dependê
 registra o serviço `ATLAS` no NSSM (início automático, reinício em caso de queda, log rotativo
 em `logs\servico.log`); concede "Fazer logon como serviço" à conta; restringe as permissões
 de `C:\ATLAS`; cria a regra de firewall e as tarefas "ATLAS - Backup" (diário, 02:00, em
-`C:\ATLAS\backups`, 30 cópias), "ATLAS - Despachos notebooks" (mapas do Envio à Obra), "ATLAS - Absolute",
+`C:\ATLAS\backups`, 30 cópias), "ATLAS - Despachos notebooks" (EMC + CSV do Power BI), "ATLAS - Absolute",
 "ATLAS - EMC", "ATLAS - Softwares", "ATLAS - Comprovantes" e "ATLAS - Solicitacoes" (conferem se está
 na hora de atualizar cada fonte — a cada 5 min, e a do formulário de desbloqueio a cada 1 min; a
 periodicidade de cada uma é configurada no ATLAS, em Configurações > Conexões; padrão: inventário
@@ -291,8 +291,11 @@ http://localhost:8080, fazer login e navegar pela tela Início e por um módulo.
 
 ## 10. Mapas de movimentação (Módulo 5)
 
-O Módulo 5 e o script agendado leem as planilhas `.xls` de `ATLAS_MAPAS_DIR`, e usam a **data
-de modificação do arquivo** como data do despacho. No servidor há dois caminhos:
+Desde dez/2026 o Módulo 5 **grava** em `ATLAS_MAPAS_DIR` o PDF de cada registro de envio de
+notebooks (subpasta por ano, criada na virada) e lê a pasta só para continuar a numeração MAP do
+ano. Os `.xls` antigos são importados uma única vez para o banco no primeiro início desta versão
+(com a pasta acessível). A conta do serviço precisa de **leitura e gravação** na pasta; sem ela,
+o botão Novo registro avisa e bloqueia. No servidor há dois caminhos:
 
 **Opção A — OneDrive sincronizado no perfil da conta de serviço**
 
@@ -307,7 +310,7 @@ de modificação do arquivo** como data do despacho. No servidor há dois caminh
 **Opção B — Compartilhamento de rede (preferível)**
 
 Pedir para a pasta dos mapas estar disponível num compartilhamento (ex.:
-`\\fileserver\GAT\MAPA EQUIPAMENTOS SUP`) com leitura para `svc-sami`, e apontar
+`\\fileserver\GAT\MAPA EQUIPAMENTOS SUP`) com leitura e gravação para `svc-sami`, e apontar
 `ATLAS_MAPAS_DIR` para esse caminho UNC (não usar letra de unidade mapeada — serviços não as
 enxergam). Se a pasta for alimentada por cópia, usar uma cópia que preserve a data de
 modificação (ex.: `robocopy`, que preserva por padrão) — senão todos os itens "mudam de dia"
@@ -643,7 +646,7 @@ Depois de validar o servidor:
 - [ ] Configurações → **Testar conexão** do Absolute e da EMC com sucesso (confirma saída
       para a internet e que o `secret.key` correto foi copiado)
 - [ ] Início → **Atualizar dados** conclui; contadores batem com o painel do Absolute
-- [ ] Módulo 5 mostra os despachos do mês; **Reimportar mapas** lê as planilhas
+- [ ] Módulo 5 mostra os despachos do mês (histórico importado); **Novo registro** grava o PDF na pasta do ano
 - [ ] Tela Registro mostra o histórico migrado
 - [ ] Tarefa "ATLAS - Despachos notebooks" executa com código 0 (ver log) e o Power BI lê o CSV
 - [ ] `scripts\liberar_atualizacao.bat` libera o botão "Atualizar dados" antes dos 30 min

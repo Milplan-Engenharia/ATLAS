@@ -78,11 +78,10 @@ class ObraStats:
 
 
 def pending_dispatch_by_filial(filiais: list[str]) -> dict[str, int] | None:
-    """Itens pendentes de envio à obra, por obra.
+    """Notebooks na sede pendentes de envio à obra, por obra (atlas/envio_obra.py)."""
+    from atlas.envio_obra import pending_by_filial
 
-    Ainda não implementado: devolve None e o card mostra "Em breve". Ao implementar, devolver
-    {filial: quantidade} para as obras pedidas (as ausentes contam 0)."""
-    return None
+    return pending_by_filial(filiais)
 
 
 def obra_stats(filiais: list[str]) -> list[ObraStats]:

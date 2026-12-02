@@ -591,6 +591,16 @@ def run_scheduled(now_local: datetime | None = None) -> list[str]:
     if claim("colaboradores"):
         lines.append(_run_new_hires())
 
+    try:  # Envio à Obra: notebooks há 7 dias ou mais na sede sem envio (sininho da sede)
+        from atlas.envio_obra import check_alerts
+
+        line = check_alerts(now_local)
+        if line:
+            lines.append(line)
+    except Exception:
+        db.session.rollback()
+        log.exception("Erro no aviso de notebooks pendentes de envio à obra")
+
     # Novidades: rascunho automático (Configurações > Patch notes).
     from atlas.patch_notes import run_scheduled as run_patch_notes
 

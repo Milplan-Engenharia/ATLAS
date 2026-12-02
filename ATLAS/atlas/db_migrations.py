@@ -124,6 +124,9 @@ _COLUMNS = [
     ("devices", "absolute_username", "VARCHAR(255)"),
     # Sessões de widget: qual widget abriu (Licenças ou Consulta de Colaboradores).
     ("m365_api_tokens", "app", "VARCHAR(20) NOT NULL DEFAULT 'licencas'"),
+    # Envio à Obra com registro manual dos notebooks (dez/2026).
+    ("dispatch_items", "envio_id", "INTEGER"),
+    ("emc_receipts", "items_saved", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 
@@ -168,6 +171,51 @@ def run_light_migrations():
     _rename_sami_values(existing_tables)
     _run_once("admins_login_microsoft_2026_11", _seed_microsoft_admins)
     _run_once("m365_contratados_mapa_2026_11", _seed_m365_product_map)
+    _run_once_if("envio_obra_mapas_historico_2026_12", _import_maps_history)
+
+
+def _run_once_if(name: str, fn) -> None:
+    """Como `_run_once`, mas só registra quando `fn` devolve True (senão tenta na próxima subida)."""
+    from atlas.models import DataMigration
+
+    if db.session.get(DataMigration, name) is not None:
+        return
+    if fn():
+        db.session.add(DataMigration(name=name))
+        db.session.commit()
+
+
+def _import_maps_history() -> bool:
+    """Envio à Obra (dez/2026): os notebooks passaram a ser registrados no ATLAS, que gera os mapas.
+    Última leitura dos mapas .xls da pasta: os itens (origem "mapa") ficam no banco como histórico e
+    a pasta não é mais lida. Pasta inacessível ou nenhum mapa legível: os itens já importados ficam
+    como estão e a importação é tentada de novo na próxima subida do ATLAS."""
+    import logging
+    from datetime import datetime
+
+    from flask import current_app
+
+    from atlas.data_sync import sync_despachos
+
+    log = logging.getLogger(__name__)
+    pasta = current_app.config["MAPAS_DIR"]
+    desde = datetime.strptime(current_app.config["MAPAS_DESDE"], "%Y-%m-%d")
+    try:
+        result = sync_despachos("ATLAS (importação do histórico)", pasta, desde)
+    except Exception:  # noqa: BLE001 — não pode impedir o ATLAS de subir
+        db.session.rollback()
+        log.exception("Envio à Obra: falha ao importar o histórico dos mapas")
+        return False
+    # Sem mapas, ou algum mapa ilegível (aberto, só online no OneDrive): é a última leitura, então
+    # nada é perdido — mantém o histórico que já está no banco e tenta de novo na próxima subida.
+    if result.error or not result.map_count or result.falhas:
+        db.session.rollback()
+        motivo = result.error or (f"{len(result.falhas)} mapa(s) ilegível(is)" if result.falhas else "nenhum mapa encontrado")
+        log.warning("Envio à Obra: histórico dos mapas não importado (%s); nova tentativa na próxima subida.", motivo)
+        return False
+    db.session.commit()
+    log.info("Envio à Obra: histórico importado — %s patrimônio(s) de %s mapa(s).", result.count, result.map_count)
+    return True
 
 
 def _seed_m365_product_map() -> None:

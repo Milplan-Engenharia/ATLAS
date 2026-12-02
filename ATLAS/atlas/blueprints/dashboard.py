@@ -9,7 +9,7 @@ from atlas import locacoes
 from atlas.block_requests import pending_block_requests
 from atlas.licencas import EXPIRING_DAYS, expiring
 from atlas.timezone import today_brasilia
-from atlas.sync_ui import flash_sync_wait, run_sync_all, run_sync_despachos, sync_blocked_until
+from atlas.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from atlas.unlock_requests import pending_count, pending_requests
 
 bp = Blueprint("dashboard", __name__)
@@ -90,7 +90,7 @@ def acesso_rapido():
 @login_required
 def sincronizar():
     """Mesmo "Atualizar dados" dos módulos, de uma vez para as integrações rápidas:
-    Absolute + EMC (intervalo mínimo compartilhado) + mapas de movimentação. O inventário
+    Absolute + EMC (intervalo mínimo compartilhado). O inventário
     de softwares é mais pesado e roda à parte, de madrugada (scripts/sync_softwares.py)."""
     blocked_until = sync_blocked_until()
     if blocked_until:
@@ -98,5 +98,4 @@ def sincronizar():
         return redirect(url_for("dashboard.index"))
 
     run_sync_all()
-    run_sync_despachos()
     return redirect(url_for("dashboard.index"))

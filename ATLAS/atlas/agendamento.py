@@ -290,8 +290,8 @@ SOURCES: dict[str, Source] = {
             "ATLAS - Despachos notebooks",
             15,
             {"enabled": True, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 60},
-            help="Relê os mapas (.xls) da pasta sincronizada do SharePoint, atualiza antes a EMC e regera o CSV do "
-            "Power BI. Mesma leitura do botão \"Reimportar mapas\" do Envio à Obra.",
+            help="Atualiza a EMC (a lista de pendentes de envio depende dela) e regera o CSV do Power BI com os "
+            "notebooks despachados. Os mapas .xls não são mais lidos: os envios são registrados no ATLAS.",
         ),
     )
 }

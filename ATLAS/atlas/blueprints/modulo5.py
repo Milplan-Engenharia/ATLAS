@@ -1,9 +1,10 @@
 """Módulo 5 — Envio à Obra.
 
-Máquinas recém-despachadas pela sede às filiais (mapas de movimentação da logística,
-tabela `dispatch_items`) ficam bloqueadas até a TI da sede liberar. A tela abre num
-calendário com a quantidade de patrimônios despachados por dia (data de modificação do
-mapa); escolhido o dia, lista as máquinas correspondentes no Absolute para seleção,
+Máquinas recém-despachadas pela sede às filiais (tabela `dispatch_items`: notebooks registrados
+no "Novo registro" — atlas/envio_obra.py, que gera o mapa de movimentação — e o histórico dos mapas
+.xls; desktops pelos comprovantes da EMC) ficam bloqueadas até a TI da sede liberar. A tela abre num
+calendário com a quantidade de patrimônios despachados por dia (data do envio); escolhido o dia,
+lista as máquinas correspondentes no Absolute para seleção,
 com a mesma confirmação explícita, audit_log e colunas/regras do Módulo 1 (só agente
 ativo; Filial/Patrimônio pela EMC).
 
@@ -25,7 +26,7 @@ import io
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from flask import Blueprint, Response, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func
 
@@ -42,9 +43,12 @@ from atlas.comprovantes_emc import process_receipts
 from atlas.emc_lookup import branch_names, build_emc_columns_by_device, normalize_serial_key
 from atlas.extensions import db
 from atlas import device_type
+from atlas import envio_obra as E
+from atlas.mapa_movimentacao_doc import pdf_bytes, xlsx_bytes
 from atlas.mapas_movimentacao import normalize_patrimonio
-from atlas.models import AbsoluteCredential, Device, DispatchItem, EmcContractBranch, EmcContractItem, SyncState
-from atlas.sync_ui import flash_sync_wait, run_sync_all, run_sync_despachos, sync_blocked_until
+from atlas.models import (AbsoluteCredential, Device, DispatchItem, EmcContractBranch, EmcContractItem, EnvioObra,
+                          SyncState)
+from atlas.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from atlas.table_filters import apply_filters, choice_options, read_filters_from_args
 from atlas.timezone import today_brasilia
 
@@ -297,7 +301,6 @@ def _types_for(devices, unmatched):
 def index():
     absolute_cred = db.session.get(AbsoluteCredential, 1)
     sync_state = SyncState.query.filter_by(source="absolute").first()
-    despachos_state = SyncState.query.filter_by(source="despachos").first()
 
     busca = Busca.from_values(request.args)
     matched = None
@@ -335,12 +338,13 @@ def index():
         "filial_days": filial_days,
         "absolute_configured": bool(absolute_cred and absolute_cred.is_configured()),
         "sync_state": sync_state,
-        "despachos_state": despachos_state,
+        "has_dispatches": db.session.query(DispatchItem.id).first() is not None,
         "receipt_config": get_receipt_config(),
         "receipt_ready": receipts_ready(get_receipt_config()),
         "receipt_desktops": DispatchItem.query.filter_by(origem=DispatchItem.ORIGEM_COMPROVANTE).count(),
         "next_sync_at": sync_blocked_until(),
         "min_sync_minutes": current_app.config["MIN_SYNC_INTERVAL_MINUTES"],
+        **_envio_context(),
     }
     if selected is None:
         return render_template("modulo5.html", **context)
@@ -390,26 +394,15 @@ def index():
 @bp.route("/sincronizar", methods=["POST"])
 @login_required
 def sincronizar():
-    """Absolute + EMC (mesmo sync e intervalo mínimo dos outros módulos) + mapas."""
+    """Absolute + EMC (mesmo sync e intervalo mínimo dos outros módulos)."""
     target = _index_url(_selected_date_from_form(), Busca.from_values(request.form))
     blocked_until = sync_blocked_until()
     if blocked_until:
-        flash_sync_wait(
-            blocked_until, " Os mapas podem ser reimportados a qualquer momento pelo botão \"Reimportar mapas\"."
-        )
+        flash_sync_wait(blocked_until)
         return redirect(target)
 
     run_sync_all()
-    run_sync_despachos()
     return redirect(target)
-
-
-@bp.route("/reimportar-mapas", methods=["POST"])
-@login_required
-def reimportar_mapas():
-    """Só relê os mapas (arquivos locais, sem API) — sem o intervalo mínimo do Absolute."""
-    run_sync_despachos()
-    return redirect(_index_url(_selected_date_from_form(), Busca.from_values(request.form)))
 
 
 @bp.route("/ler-comprovantes", methods=["POST"])
@@ -548,3 +541,161 @@ def exportar_csv():
         mimetype="text/csv",
         headers={"Content-Disposition": f"attachment; filename=atlas_modulo5_envio_obra_{selected.isoformat()}.csv"},
     )
+
+
+# --------------------------------------------------------------------------- Novo registro (notebooks)
+
+
+def _envio_context() -> dict:
+    """Botão "Novo registro", lista de registros e resumo dos pendentes (só para a sede)."""
+    if not current_user.is_sede:
+        return {"envio_enabled": False}
+    lista = E.pendentes()
+    envio_id = request.args.get("envio", type=int)
+    return {
+        "envio_enabled": True,
+        "envio_obras": E.obras_destino(),
+        "envio_resumo": E.resumo_por_obra(lista),
+        "envio_pendentes_total": len(lista),
+        "envio_alerta_total": sum(1 for p in lista if p.alerta),
+        "envio_sem_filial": [p for p in lista if not p.filial],
+        "envio_alerta_dias": E.ALERTA_DIAS,
+        "envios": E.envios_recentes(),
+        "envio_novo": db.session.get(EnvioObra, envio_id) if envio_id else None,
+        "envio_abrir": request.args.get("novo") == "1",
+        "mapas_dir": current_app.config["MAPAS_DIR"],
+    }
+
+
+def _require_sede():
+    if not current_user.is_sede:
+        abort(403)
+
+
+def _envio_or_404(envio_id: int) -> EnvioObra:
+    envio = db.session.get(EnvioObra, envio_id)
+    if envio is None:
+        abort(404)
+    return envio
+
+
+@bp.route("/envio/pendentes")
+@login_required
+def envio_pendentes():
+    """Notebooks na sede pendentes de envio para a obra escolhida (JSON do Novo registro)."""
+    _require_sede()
+    filial = (request.args.get("filial") or "").strip()
+    lista = E.pendentes()
+    return jsonify({
+        "itens": [p.as_dict() for p in lista if p.filial == filial],
+        "alerta_dias": E.ALERTA_DIAS,
+    })
+
+
+@bp.route("/envio/consultar")
+@login_required
+def envio_consultar():
+    """"Outro dispositivo": o patrimônio na EMC (filial, série, descrição, data de início)."""
+    _require_sede()
+    try:
+        consulta = E.consultar(request.args.get("patrimonio", ""))
+    except E.EnvioError as exc:
+        return jsonify({"ok": False, "erro": str(exc)})
+    data = consulta.as_dict()
+    sugestao = E._loc_by_key().get(normalize_patrimonio(consulta.patrimonio), "")
+    return jsonify({"ok": True, **data, "rm": sugestao})
+
+
+@bp.route("/envio/registrar", methods=["POST"])
+@login_required
+def envio_registrar():
+    _require_sede()
+    form = request.form
+    patrimonios = form.getlist("item_patrimonio")
+    rms = form.getlist("item_rm")
+    receipts = form.getlist("item_receipt")
+    justificativas = form.getlist("item_justificativa")
+    if not (len(patrimonios) == len(rms) == len(receipts) == len(justificativas)):
+        flash("Envio à Obra: itens do registro incompletos. Tente de novo.", "danger")
+        return redirect(url_for("modulo5.index", novo=1))
+    entradas = [
+        E.Entrada(patrimonio=p, rm=rm, receipt_item_id=int(r) if r.strip().isdigit() else None, justificativa=j)
+        for p, rm, r, j in zip(patrimonios, rms, receipts, justificativas)
+    ]
+    try:
+        envio = E.registrar(form.get("filial", ""), form.get("destinatario", ""), entradas, current_user,
+                            current_app.config["MAPAS_DIR"])
+    except E.EnvioError as exc:
+        db.session.rollback()
+        flash(f"Envio à Obra: {exc}", "danger")
+        return redirect(url_for("modulo5.index", novo=1))
+    if envio.arquivo:
+        flash(f"Envio {envio.codigo} registrado para {envio.filial} ({len(envio.items)} notebook(s)). "
+              f"Mapa salvo na pasta: {envio.arquivo}.", "success")
+    else:
+        flash(f"Envio {envio.codigo} registrado para {envio.filial}, mas o PDF do mapa não foi salvo na pasta "
+              f"({envio.arquivo_erro}). Use \"Salvar na pasta\" na lista de registros.", "warning")
+    return redirect(url_for("modulo5.index", envio=envio.id, data=envio.data_envio.isoformat()))
+
+
+@bp.route("/envio/<int:envio_id>/mapa.<formato>")
+@login_required
+def envio_mapa(envio_id: int, formato: str):
+    """Exporta o mapa de movimentação do envio (PDF ou planilha .xlsx)."""
+    _require_sede()
+    envio = _envio_or_404(envio_id)
+    mapa = E.mapa_de(envio)
+    if formato == "pdf":
+        content, mimetype = pdf_bytes(mapa), "application/pdf"
+    elif formato == "xlsx":
+        content, mimetype = xlsx_bytes(mapa), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    else:
+        abort(404)
+    filename = f"{envio.nome_arquivo}.{formato}"
+    disposition = "inline" if formato == "pdf" else "attachment"
+    return Response(content, mimetype=mimetype, headers={
+        "Content-Disposition": f"{disposition}; filename=\"{filename}\""})
+
+
+@bp.route("/envio/<int:envio_id>/cancelar", methods=["POST"])
+@login_required
+def envio_cancelar(envio_id: int):
+    _require_sede()
+    envio = _envio_or_404(envio_id)
+    try:
+        E.cancelar(envio, request.form.get("motivo", ""), current_user, current_app.config["MAPAS_DIR"])
+    except E.EnvioError as exc:
+        db.session.rollback()
+        flash(f"Envio à Obra: {exc}", "danger")
+        return redirect(url_for("modulo5.index"))
+    flash(f"Envio {envio.codigo} cancelado: os notebooks saíram do calendário e voltaram para os pendentes de envio."
+          + ("" if envio.arquivo_erro is None else f" O PDF da pasta não foi atualizado ({envio.arquivo_erro})."),
+          "success" if envio.arquivo_erro is None else "warning")
+    return redirect(url_for("modulo5.index"))
+
+
+@bp.route("/envio/<int:envio_id>/salvar", methods=["POST"])
+@login_required
+def envio_salvar(envio_id: int):
+    """Grava de novo o PDF na pasta dos mapas (quando falhou no registro)."""
+    _require_sede()
+    envio = _envio_or_404(envio_id)
+    if E.salvar_novamente(envio, current_user, current_app.config["MAPAS_DIR"]):
+        flash(f"Mapa {envio.codigo} salvo na pasta: {envio.arquivo}.", "success")
+    else:
+        flash(f"Mapa {envio.codigo} não foi salvo na pasta: {envio.arquivo_erro}", "danger")
+    return redirect(url_for("modulo5.index"))
+
+
+@bp.route("/envio/dispensar", methods=["POST"])
+@login_required
+def envio_dispensar():
+    """Tira um notebook da lista de pendentes de envio (justificativa obrigatória). JSON."""
+    _require_sede()
+    try:
+        item = E.dispensar(request.form.get("receipt_item_id", type=int) or 0, request.form.get("motivo", ""),
+                           current_user)
+    except E.EnvioError as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "erro": str(exc)})
+    return jsonify({"ok": True, "patrimonio": item.patrimonio})

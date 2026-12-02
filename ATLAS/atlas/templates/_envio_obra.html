@@ -1,0 +1,421 @@
+{# Envio à Obra — Novo registro de notebooks, lista de registros, cancelamento e dispensa (atlas/envio_obra.py).
+   Só para a sede (envio_enabled). Incluído no fim de modulo5.html. #}
+
+{# ---------------- Registros de envio ---------------- #}
+<div class="card card-outline card-success mt-3 {{ '' if envio_novo else 'collapsed-card' }}" id="envio-registros">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-truck me-1"></i>Registros de envio de notebooks
+            <span class="badge text-bg-light ms-1">{{ envios|length }}</span></h3>
+        <div class="card-tools">
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" aria-label="Expandir/recolher">
+                <i data-lte-icon="expand" class="bi bi-plus-lg"></i>
+                <i data-lte-icon="collapse" class="bi bi-dash-lg"></i>
+            </button>
+        </div>
+    </div>
+    <div class="card-body p-0">
+        {% if envios %}
+        <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-0 table-atlas">
+                <thead class="table-light">
+                    <tr><th class="ps-3">Mapa</th><th>Data</th><th>Obra</th><th>Destinatário</th><th>Notebooks</th>
+                        <th>Remetente</th><th>Situação</th><th class="text-end pe-3">Ações</th></tr>
+                </thead>
+                <tbody>
+                    {% for ev in envios %}
+                    <tr class="{{ 'text-secondary' if ev.cancelado }} {{ 'table-success' if envio_novo and ev.id == envio_novo.id }}">
+                        <td class="ps-3 fw-semibold">{{ ev.codigo }}/{{ ev.ano }}</td>
+                        <td>{{ ev.data_envio.strftime('%d/%m/%Y') }}</td>
+                        <td>{{ ev.filial }}</td>
+                        <td>{{ ev.destinatario }}</td>
+                        <td><span title="{% for i in ev['items'] %}{{ i.patrimonio }} ({{ i.rm }}){% if i.outro %} — outro dispositivo{% endif %}{{ ', ' if not loop.last }}{% endfor %}">
+                            {{ ev['items']|length }}: {{ ev['items']|map(attribute='patrimonio')|join(', ')|truncate(40) }}</span></td>
+                        <td>{{ ev.remetente }}</td>
+                        <td>
+                            {% if ev.cancelado %}
+                                <span class="badge text-bg-danger" title="{{ ev.cancelamento_motivo }} ({{ ev.cancelado_por }}, {{ ev.cancelado_em|brt }})">Cancelado</span>
+                            {% else %}
+                                <span class="badge text-bg-success">Registrado</span>
+                            {% endif %}
+                            {% if ev.arquivo_erro %}<span class="badge text-bg-warning" title="{{ ev.arquivo_erro }}">PDF não salvo na pasta</span>{% endif %}
+                        </td>
+                        <td class="text-end pe-3 text-nowrap">
+                            <a class="btn btn-outline-danger btn-sm py-0" href="{{ url_for('modulo5.envio_mapa', envio_id=ev.id, formato='pdf') }}"
+                               target="_blank" rel="noopener" title="Mapa em PDF"><i class="bi bi-filetype-pdf"></i></a>
+                            <a class="btn btn-outline-success btn-sm py-0" href="{{ url_for('modulo5.envio_mapa', envio_id=ev.id, formato='xlsx') }}"
+                               title="Mapa em planilha .xlsx"><i class="bi bi-filetype-xlsx"></i></a>
+                            {% if ev.arquivo_erro %}
+                            <form method="post" action="{{ url_for('modulo5.envio_salvar', envio_id=ev.id) }}" class="d-inline">
+                                <button type="submit" class="btn btn-outline-primary btn-sm py-0" title="Salvar o PDF na pasta dos mapas de novo">
+                                    <i class="bi bi-folder-symlink"></i></button>
+                            </form>
+                            {% endif %}
+                            {% if not ev.cancelado %}
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0" data-envio-cancelar
+                                    data-url="{{ url_for('modulo5.envio_cancelar', envio_id=ev.id) }}"
+                                    data-codigo="{{ ev.codigo }}/{{ ev.ano }} — {{ ev.filial }}" title="Cancelar este envio">
+                                <i class="bi bi-x-circle"></i></button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+            <p class="small text-secondary px-3 py-3 mb-0">Nenhum envio registrado ainda. Use o botão "Novo registro".</p>
+        {% endif %}
+        <p class="small text-secondary px-3 py-2 mb-0 border-top">
+            Os mapas em PDF são salvos em <code class="text-break">{{ mapas_dir }}</code>, numa pasta por ano. A numeração MAP
+            continua a do ano na pasta (compartilhada com os mapas feitos à mão).
+        </p>
+    </div>
+</div>
+
+{# ---------------- Cancelar envio ---------------- #}
+<div class="modal fade" id="envio-cancelar-modal" tabindex="-1" aria-labelledby="envio-cancelar-title" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="post" class="modal-content" id="envio-cancelar-form">
+            <div class="modal-header">
+                <h5 class="modal-title" id="envio-cancelar-title">Cancelar envio <span data-codigo></span></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-secondary">Os notebooks saem do calendário e voltam para a lista de pendentes de envio.
+                    O número do mapa não é reaproveitado e o PDF da pasta recebe a marca "CANCELADO".</p>
+                <label for="envio-cancelar-motivo" class="form-label small mb-1">Motivo do cancelamento</label>
+                <textarea class="form-control form-control-sm" id="envio-cancelar-motivo" name="motivo" rows="3" maxlength="500" required></textarea>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Voltar</button>
+                <button type="submit" class="btn btn-danger btn-sm"><i class="bi bi-x-circle me-1"></i>Cancelar envio</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{# ---------------- Novo registro ---------------- #}
+<div class="modal fade" id="envio-modal" tabindex="-1" aria-labelledby="envio-modal-title" aria-hidden="true"
+     data-pendentes-url="{{ url_for('modulo5.envio_pendentes') }}" data-consultar-url="{{ url_for('modulo5.envio_consultar') }}"
+     data-dispensar-url="{{ url_for('modulo5.envio_dispensar') }}" data-alerta-dias="{{ envio_alerta_dias }}"
+     data-abrir="{{ '1' if envio_abrir else '' }}">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable" style="max-width: min(1400px, 96vw);">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="envio-modal-title"><i class="bi bi-truck me-1"></i>Novo registro de envio à obra (notebooks)</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                {% if envio_sem_filial %}
+                <div class="alert alert-warning small py-2">
+                    <i class="bi bi-exclamation-triangle me-1"></i>{{ envio_sem_filial|length }} notebook(s) na sede são de contrato da EMC
+                    sem filial cadastrada no de-para (Configurações) e não aparecem em nenhuma obra:
+                    {% for p in envio_sem_filial[:10] %}{{ p.item.patrimonio }} (contrato {{ p.emc.numero_contrato }}){{ ', ' if not loop.last }}{% endfor %}{% if envio_sem_filial|length > 10 %} e mais {{ envio_sem_filial|length - 10 }}{% endif %}.
+                </div>
+                {% endif %}
+
+                <div class="row g-3 mb-2">
+                    <div class="col-12 col-lg-6">
+                        <label for="envio-destinatario" class="form-label small mb-1">Destinatário <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control form-control-sm" id="envio-destinatario" maxlength="150"
+                               placeholder="Nome de quem recebe na obra">
+                        <div class="form-text">No mapa sai como "obra - destinatário" (ex.: M.449 - Nome).</div>
+                    </div>
+                    <div class="col-12 col-lg-6">
+                        <label for="envio-filial" class="form-label small mb-1">Obra de destino <span class="text-danger">*</span></label>
+                        <select class="form-select form-select-sm" id="envio-filial">
+                            <option value="">Escolha a obra</option>
+                            {% for name in envio_obras %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+                        </select>
+                        <div class="form-text">Remetente: {{ current_user.full_name or current_user.username }} · Data de envio: hoje</div>
+                    </div>
+                </div>
+
+                {% if envio_resumo %}
+                <div class="small mb-3">
+                    <span class="text-secondary me-1">Pendentes por obra:</span>
+                    {% for r in envio_resumo %}
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 me-1 mb-1" data-envio-obra="{{ r.filial }}">
+                        {{ r.filial }} <span class="badge text-bg-light">{{ r.total }}</span>
+                        {% if r.alerta %}<span class="badge text-bg-warning" title="Há {{ envio_alerta_dias }} dias ou mais na sede">{{ r.alerta }}</span>{% endif %}
+                    </button>
+                    {% endfor %}
+                </div>
+                {% endif %}
+
+                <div id="envio-lista-wrap" class="d-none">
+                    <div class="d-flex flex-wrap align-items-end gap-2 mb-2">
+                        <h6 class="mb-0 me-auto">Notebooks na sede pendentes de envio para <span data-obra-nome></span></h6>
+                        <input type="search" class="form-control form-control-sm" id="envio-busca" style="max-width: 260px;"
+                               placeholder="Pesquisar patrimônio" aria-label="Pesquisar patrimônio">
+                    </div>
+                    <div class="table-responsive border rounded">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width:32px;"><span class="visually-hidden">Selecionar</span></th>
+                                    <th>Patrimônio</th><th>Descrição</th><th>Série (EMC)</th><th>Comprovante</th><th>Na sede há</th>
+                                    <th style="min-width:160px;">RM - S.A <span class="text-danger">*</span></th><th></th>
+                                </tr>
+                            </thead>
+                            <tbody id="envio-pendentes"></tbody>
+                            <tbody>
+                                <tr class="table-light">
+                                    <td><input class="form-check-input" type="checkbox" id="envio-outro-toggle" aria-label="Outro dispositivo"></td>
+                                    <td colspan="7"><label for="envio-outro-toggle" class="fw-semibold mb-0">Outro dispositivo</label>
+                                        <span class="small text-secondary">— notebook que não está na lista (locado para outra obra, devolvido por uma obra...)</span></td>
+                                </tr>
+                                <tr id="envio-outro" class="d-none">
+                                    <td></td>
+                                    <td colspan="7">
+                                        <div class="row g-2 align-items-end">
+                                            <div class="col-auto">
+                                                <label for="envio-outro-pat" class="form-label small mb-1">Patrimônio</label>
+                                                <input type="text" class="form-control form-control-sm" id="envio-outro-pat" maxlength="50" style="width: 160px;">
+                                            </div>
+                                            <div class="col-auto">
+                                                <button type="button" class="btn btn-outline-primary btn-sm" id="envio-outro-buscar">
+                                                    <i class="bi bi-search me-1"></i>Buscar na EMC</button>
+                                            </div>
+                                        </div>
+                                        <div class="small text-danger mt-2 d-none" id="envio-outro-erro"></div>
+                                        <div class="border rounded p-2 mt-2 d-none bg-body-tertiary" id="envio-outro-res">
+                                            <dl class="row small mb-2">
+                                                <dt class="col-sm-2">Filial (contrato)</dt><dd class="col-sm-4" data-f="filial"></dd>
+                                                <dt class="col-sm-2">Número de série</dt><dd class="col-sm-4" data-f="serie"></dd>
+                                                <dt class="col-sm-2">Descrição</dt><dd class="col-sm-4" data-f="descricao"></dd>
+                                                <dt class="col-sm-2">Data de início</dt><dd class="col-sm-4" data-f="data_inicio"></dd>
+                                            </dl>
+                                            <div class="row g-2">
+                                                <div class="col-12 col-lg-7">
+                                                    <label for="envio-outro-just" class="form-label small mb-1">Justificativa <span class="text-danger">*</span></label>
+                                                    <textarea class="form-control form-control-sm" id="envio-outro-just" rows="2" maxlength="500"
+                                                              placeholder="Por que este item vai para esta obra (ex.: locado para M.447, custo será transferido)"></textarea>
+                                                </div>
+                                                <div class="col-12 col-lg-3">
+                                                    <label for="envio-outro-rm" class="form-label small mb-1">RM - S.A <span class="text-danger">*</span></label>
+                                                    <input type="text" class="form-control form-control-sm" id="envio-outro-rm" maxlength="60">
+                                                </div>
+                                                <div class="col-12 col-lg-2 d-flex align-items-end">
+                                                    <button type="button" class="btn btn-primary btn-sm w-100" id="envio-outro-add">
+                                                        <i class="bi bi-plus-lg me-1"></i>Adicionar</button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="small text-secondary mt-1" id="envio-vazio-msg"></div>
+
+                    <h6 class="mt-3 mb-1">Outros dispositivos neste envio</h6>
+                    <ul class="small mb-0" id="envio-outros-lista"><li class="text-secondary" data-vazio>Nenhum.</li></ul>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <div class="me-auto small" id="envio-status"></div>
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Fechar</button>
+                <button type="button" class="btn btn-success btn-sm" id="envio-registrar"><i class="bi bi-check2 me-1"></i>Registrar envio</button>
+            </div>
+        </div>
+    </div>
+</div>
+<form method="post" action="{{ url_for('modulo5.envio_registrar') }}" id="envio-form" class="d-none"></form>
+
+<script>
+window.addEventListener("DOMContentLoaded", function () {
+    const modalEl = document.getElementById("envio-modal");
+    if (!modalEl) return;
+    const alertaDias = parseInt(modalEl.dataset.alertaDias, 10) || 7;
+    const $ = (sel) => modalEl.querySelector(sel);
+    const filialSel = $("#envio-filial"), destinatario = $("#envio-destinatario");
+    const tbody = $("#envio-pendentes"), wrap = $("#envio-lista-wrap"), busca = $("#envio-busca");
+    const statusEl = $("#envio-status"), outrosLista = $("#envio-outros-lista");
+    const outros = [];  // {patrimonio, rm, justificativa, descricao, filial}
+    let consulta = null;
+
+    function el(tag, attrs, text) {
+        const node = document.createElement(tag);
+        Object.entries(attrs || {}).forEach(([k, v]) => node.setAttribute(k, v));
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+    function setStatus(msg, cls) {
+        statusEl.className = "me-auto small " + (cls || "text-secondary");
+        statusEl.textContent = msg || "";
+    }
+    function badgeDias(dias) {
+        const cls = dias >= 11 ? "text-bg-danger" : (dias >= alertaDias ? "text-bg-warning" : "text-bg-light");
+        return el("span", {"class": "badge " + cls}, dias + (dias === 1 ? " dia" : " dias"));
+    }
+
+    function renderPendentes(itens) {
+        tbody.replaceChildren();
+        itens.forEach(function (it) {
+            const tr = el("tr", {"data-pat": it.patrimonio.toLowerCase()});
+            const chk = el("input", {"type": "checkbox", "class": "form-check-input", "data-id": it.id, "aria-label": "Selecionar " + it.patrimonio});
+            chk.dataset.patrimonio = it.patrimonio;
+            const td0 = el("td"); td0.append(chk); tr.append(td0);
+            tr.append(el("td", {"class": "fw-semibold"}, it.patrimonio));
+            tr.append(el("td", {}, it.descricao));
+            const tdS = el("td"); tdS.append(el("code", {"class": "text-body"}, it.serie || "—")); tr.append(tdS);
+            tr.append(el("td", {"class": "small"}, "O.S. " + (it.os || "?") + " · " + it.recebido));
+            const tdD = el("td"); tdD.append(badgeDias(it.dias)); tr.append(tdD);
+            const rm = el("input", {"type": "text", "class": "form-control form-control-sm", "maxlength": "60", "data-rm": it.id,
+                                    "aria-label": "RM - S.A de " + it.patrimonio});
+            rm.value = it.rm || "";
+            const tdR = el("td"); tdR.append(rm); tr.append(tdR);
+            const btn = el("button", {"type": "button", "class": "btn btn-outline-secondary btn-sm py-0"}, "Dispensar");
+            const tdB = el("td", {"class": "text-end"}); tdB.append(btn); tr.append(tdB);
+            tbody.append(tr);
+
+            const trD = el("tr", {"class": "d-none table-warning"});
+            const tdX = el("td", {"colspan": "8"});
+            const box = el("div", {"class": "d-flex flex-wrap gap-2 align-items-end"});
+            const lab = el("label", {"class": "form-label small mb-1 w-100"}, "Justificativa para dispensar o " + it.patrimonio + " da lista de pendentes (obrigatória)");
+            const just = el("input", {"type": "text", "class": "form-control form-control-sm", "maxlength": "500", "style": "max-width: 640px;"});
+            const ok = el("button", {"type": "button", "class": "btn btn-warning btn-sm"}, "Confirmar dispensa");
+            const no = el("button", {"type": "button", "class": "btn btn-outline-secondary btn-sm"}, "Voltar");
+            const err = el("div", {"class": "small text-danger w-100"});
+            box.append(lab, just, ok, no, err); tdX.append(box); trD.append(tdX); tbody.append(trD);
+            btn.addEventListener("click", function () { trD.classList.toggle("d-none"); just.focus(); });
+            no.addEventListener("click", function () { trD.classList.add("d-none"); });
+            ok.addEventListener("click", async function () {
+                if (!just.value.trim()) { err.textContent = "Preencha a justificativa."; return; }
+                ok.disabled = true;
+                const body = new URLSearchParams({receipt_item_id: it.id, motivo: just.value.trim()});
+                const resp = await fetch(modalEl.dataset.dispensarUrl, {method: "POST", body: body, credentials: "same-origin"});
+                const data = await resp.json().catch(() => ({ok: false, erro: "Falha na comunicação com o ATLAS."}));
+                ok.disabled = false;
+                if (!data.ok) { err.textContent = data.erro; return; }
+                tr.remove(); trD.remove();
+                setStatus("Patrimônio " + data.patrimonio + " dispensado da lista de pendentes.", "text-success");
+                vazio();
+            });
+        });
+        aplicarBusca();
+        vazio();
+    }
+    function vazio() {
+        const n = tbody.querySelectorAll("tr[data-pat]").length;
+        $("#envio-vazio-msg").textContent = n ? "" : "Nenhum notebook na sede pendente de envio para esta obra. Use \"Outro dispositivo\" se precisar.";
+    }
+    function aplicarBusca() {
+        const q = busca.value.trim().toLowerCase();
+        tbody.querySelectorAll("tr[data-pat]").forEach(function (tr) {
+            tr.classList.toggle("d-none", !!q && !tr.dataset.pat.includes(q));
+            const next = tr.nextElementSibling;
+            if (q && next && !tr.dataset.pat.includes(q)) next.classList.add("d-none");
+        });
+    }
+    busca.addEventListener("input", aplicarBusca);
+
+    async function carregar() {
+        const filial = filialSel.value;
+        modalEl.querySelector("[data-obra-nome]").textContent = filial;
+        if (!filial) { wrap.classList.add("d-none"); return; }
+        wrap.classList.remove("d-none");
+        setStatus("Carregando os pendentes de " + filial + "...");
+        const resp = await fetch(modalEl.dataset.pendentesUrl + "?filial=" + encodeURIComponent(filial), {credentials: "same-origin"});
+        const data = await resp.json().catch(() => null);
+        if (!data) { setStatus("Não foi possível carregar a lista de pendentes.", "text-danger"); return; }
+        renderPendentes(data.itens);
+        setStatus("");
+    }
+    filialSel.addEventListener("change", carregar);
+    modalEl.querySelectorAll("[data-envio-obra]").forEach(function (b) {
+        b.addEventListener("click", function () { filialSel.value = b.dataset.envioObra; carregar(); });
+    });
+
+    // Outro dispositivo
+    const outroRow = $("#envio-outro"), outroErr = $("#envio-outro-erro"), outroRes = $("#envio-outro-res");
+    $("#envio-outro-toggle").addEventListener("change", function () { outroRow.classList.toggle("d-none", !this.checked); });
+    $("#envio-outro-buscar").addEventListener("click", async function () {
+        const pat = $("#envio-outro-pat").value.trim();
+        outroErr.classList.add("d-none"); outroRes.classList.add("d-none"); consulta = null;
+        if (!pat) { outroErr.textContent = "Informe o patrimônio."; outroErr.classList.remove("d-none"); return; }
+        this.disabled = true;
+        const resp = await fetch(modalEl.dataset.consultarUrl + "?patrimonio=" + encodeURIComponent(pat), {credentials: "same-origin"});
+        const data = await resp.json().catch(() => ({ok: false, erro: "Falha na comunicação com o ATLAS."}));
+        this.disabled = false;
+        if (!data.ok) { outroErr.textContent = data.erro; outroErr.classList.remove("d-none"); return; }
+        consulta = data;
+        ["filial", "serie", "descricao", "data_inicio"].forEach(function (f) {
+            outroRes.querySelector("[data-f=" + f + "]").textContent = data[f] || (f === "filial" ? "sem filial no de-para" : "—");
+        });
+        $("#envio-outro-rm").value = data.rm || "";
+        outroRes.classList.remove("d-none");
+    });
+    $("#envio-outro-add").addEventListener("click", function () {
+        if (!consulta) return;
+        const just = $("#envio-outro-just").value.trim(), rm = $("#envio-outro-rm").value.trim();
+        if (!just) { outroErr.textContent = "Preencha a justificativa."; outroErr.classList.remove("d-none"); return; }
+        if (!rm) { outroErr.textContent = "Preencha o RM - S.A."; outroErr.classList.remove("d-none"); return; }
+        const ja = outros.some((o) => o.patrimonio === consulta.patrimonio)
+            || Array.from(tbody.querySelectorAll("input[type=checkbox]")).some((c) => c.dataset.patrimonio === consulta.patrimonio);
+        if (ja) { outroErr.textContent = "Este patrimônio já está na lista do envio."; outroErr.classList.remove("d-none"); return; }
+        const destino = filialSel.value;
+        const msg = "Adicionar o patrimônio " + consulta.patrimonio + " (" + consulta.descricao + ", contrato de "
+            + (consulta.filial || "filial não cadastrada") + ") ao envio para " + destino + "?";
+        if (!window.confirm(msg)) return;
+        outros.push({patrimonio: consulta.patrimonio, rm: rm, justificativa: just, descricao: consulta.descricao, filial: consulta.filial});
+        renderOutros();
+        $("#envio-outro-pat").value = ""; $("#envio-outro-just").value = ""; $("#envio-outro-rm").value = "";
+        outroRes.classList.add("d-none"); outroErr.classList.add("d-none"); consulta = null;
+    });
+    function renderOutros() {
+        outrosLista.replaceChildren();
+        if (!outros.length) { outrosLista.append(el("li", {"class": "text-secondary"}, "Nenhum.")); return; }
+        outros.forEach(function (o, idx) {
+            const li = el("li", {}, o.patrimonio + " — " + o.descricao + " (contrato de " + (o.filial || "sem filial") + ") · RM "
+                + o.rm + " · " + o.justificativa + " ");
+            const rm = el("button", {"type": "button", "class": "btn btn-link btn-sm p-0 text-danger"}, "remover");
+            rm.addEventListener("click", function () { outros.splice(idx, 1); renderOutros(); });
+            li.append(rm); outrosLista.append(li);
+        });
+    }
+
+    // Registrar
+    $("#envio-registrar").addEventListener("click", function () {
+        const filial = filialSel.value, dest = destinatario.value.trim();
+        if (!dest) { setStatus("Informe o destinatário.", "text-danger"); destinatario.focus(); return; }
+        if (!filial) { setStatus("Escolha a obra de destino.", "text-danger"); filialSel.focus(); return; }
+        const itens = [];
+        let faltaRm = null;
+        tbody.querySelectorAll("input[type=checkbox]:checked").forEach(function (c) {
+            const rm = tbody.querySelector("input[data-rm='" + c.dataset.id + "']").value.trim();
+            if (!rm && !faltaRm) faltaRm = c.dataset.patrimonio;
+            itens.push({patrimonio: c.dataset.patrimonio, rm: rm, receipt: c.dataset.id, justificativa: ""});
+        });
+        if (faltaRm) { setStatus("Preencha o RM - S.A do patrimônio " + faltaRm + ".", "text-danger"); return; }
+        outros.forEach((o) => itens.push({patrimonio: o.patrimonio, rm: o.rm, receipt: "", justificativa: o.justificativa}));
+        if (!itens.length) { setStatus("Selecione ao menos um notebook.", "text-danger"); return; }
+        if (!window.confirm("Registrar o envio de " + itens.length + " notebook(s) para " + filial + " - " + dest
+            + "? O mapa de movimentação será gerado e salvo na pasta dos mapas.")) return;
+        const form = document.getElementById("envio-form");
+        form.replaceChildren();
+        const add = (name, value) => { const i = el("input", {"type": "hidden", "name": name}); i.value = value; form.append(i); };
+        add("filial", filial); add("destinatario", dest);
+        itens.forEach(function (it) {
+            add("item_patrimonio", it.patrimonio); add("item_rm", it.rm);
+            add("item_receipt", it.receipt); add("item_justificativa", it.justificativa);
+        });
+        this.disabled = true;
+        setStatus("Registrando...");
+        form.submit();
+    });
+
+    // Cancelar envio
+    const cancelModal = document.getElementById("envio-cancelar-modal");
+    document.querySelectorAll("[data-envio-cancelar]").forEach(function (b) {
+        b.addEventListener("click", function () {
+            document.getElementById("envio-cancelar-form").action = b.dataset.url;
+            cancelModal.querySelector("[data-codigo]").textContent = b.dataset.codigo;
+            bootstrap.Modal.getOrCreateInstance(cancelModal).show();
+        });
+    });
+
+    if (modalEl.dataset.abrir) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+});
+</script>

@@ -69,8 +69,8 @@ Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAM
       ficam no cache como histórico, mas não são exibidos nem contados em lugar nenhum
       (pedido do usuário). `Device.agent_status_counts()` (global `absolute_device_counts`,
       usado em `templates/_listagem.html` e na tela Início)
-- [x] Módulo 5 — Envio à Obra: calendário de despachos (mapas de movimentação da
-      logística, tabela `dispatch_items`) → máquinas do dia → bloqueio com confirmação
+- [x] Módulo 5 — Envio à Obra: registro de envio dos notebooks no ATLAS (gera o mapa de
+      movimentação), calendário de despachos (`dispatch_items`) → máquinas do dia → bloqueio
 - [x] Login obrigatório ao reabrir o ATLAS: sessão expira por inatividade
       (`SESSION_IDLE_MINUTES`, padrão 30) e a cada reinício do servidor; páginas com
       `Cache-Control: no-store`
@@ -110,7 +110,7 @@ arquivos prontos, todos servidos localmente (o ATLAS não depende de CDN/interne
 - Templates: `base.html` (cabeçalho, menu lateral, mensagens), `_ui.html` (mensagens,
   info-box, card de filtros, lista vazia, selo de última ação), `_listagem.html` (tabela de
   máquinas com bloqueio/desbloqueio dos Módulos 1, 4 e 5), `_filters.html` (filtros).
-- Botões "Exportar CSV"/"Reimportar mapas" usam a classe `btn-export` (branco no tema
+- Botões "Exportar CSV" usam a classe `btn-export` (branco no tema
   escuro). Ícones: Bootstrap Icons (`bi-*`); ícones de categoria/módulo ficam em `base.html`.
 - Tela Início: card **Operações nos últimos 30 dias** = linhas do `audit_log` com
   `created_at` nos últimos 30 dias (uma por máquina por ação) — calculado em
@@ -355,8 +355,9 @@ Absolute mas **não têm nenhum item de contrato correspondente na EMC**
 ## Módulo 5 — Envio à Obra
 
 Objetivo: máquinas recém-enviadas pela sede às filiais ficam bloqueadas até a TI da sede
-liberar. Fontes: os mapas de movimentação de equipamento da logística (planilhas `.xls`) para
-os notebooks e os comprovantes de entrega da EMC (e-mail) para os desktops.
+liberar. Fontes: os **registros de envio** feitos no próprio ATLAS para os notebooks (desde
+dez/2026; antes, os mapas `.xls` da logística, importados uma vez como histórico) e os
+comprovantes de entrega da EMC (e-mail) para os desktops.
 
 - **Coluna "Tipo" (Notebook / Computador)** — `atlas/device_type.py`. Referência: a descrição do
   item na EMC (`emc_contract_items.modelo`, "NOTEBOOK ..." / "COMPUTADOR ..."), conferida com o
@@ -377,41 +378,52 @@ os notebooks e os comprovantes de entrega da EMC (e-mail) para os desktops.
   `origem="comprovante"` e a data/hora de recebimento do e-mail como data do envio; série e
   contrato vêm do cache da EMC pelo patrimônio (itens ainda fora do cache são conferidos de
   novo a cada leitura). Cada e-mail é lido uma vez (`emc_receipts`; os com erro de leitura são
-  tentados até 5 vezes). A leitura dos mapas só regrava os itens `origem="mapa"`.
+  tentados até 5 vezes). **Todos** os itens de cada comprovante (notebooks também) ficam em
+  `emc_receipt_items`: é deles que sai a lista de notebooks na sede pendentes de envio (abaixo).
+  Comprovantes lidos antes disso são baixados de novo aos poucos (`backfill_items`, 25 por leitura).
   Configuração em **Configurações → Conexões → Comprovantes EMC** (caixa, remetente, assunto,
   palavras-chave, data inicial e o aplicativo — o mesmo do SharePoint ou outro); roda pela
   tarefa **"ATLAS - Comprovantes"** (`scripts/sync_fontes.py comprovantes --agendado`, na
   periodicidade configurada) e pelo botão **Ler comprovantes da EMC** da tela.
 
-- **Dados** — tabela `dispatch_items` (`DispatchItem` em `atlas/models.py`), uma linha por
-  patrimônio encontrado nos mapas. Preenchida por `atlas/data_sync.py::sync_despachos`, que
-  usa `atlas/mapas_movimentacao.py` para ler as planilhas e o cache da EMC
-  (`emc_contract_items`) para achar série/contrato pelo `imobilizado`. Diferente dos caches
-  do Absolute/EMC, é **regerada por inteiro** a cada sincronização (a fonte não tem chave
-  estável — mapa editado, renumerado, "- Copia"...); se havia mapas mas nenhum pôde ser
-  lido, a tabela anterior é mantida. Atualizada por: botão **Atualizar dados** (Absolute +
-  EMC + mapas, com o mesmo intervalo mínimo de 30 min), botão **Reimportar mapas** (só as
-  planilhas, sem intervalo mínimo) e o script agendado (seção abaixo).
-- **Mapas considerados** — `Config.MAPAS_DIR` (padrão: `MAPA EQUIPAMENTOS SUP` sincronizado
-  em `%USERPROFILE%\MILPLAN ENGENHARIA S.A\FIN - TI - Documentos\Documentacao\Registros GAT\`;
-  env `ATLAS_MAPAS_DIR`), arquivos com "Notebook" no nome e **data de modificação** ≥
-  `Config.MAPAS_DESDE` (padrão 2026-01-01; env `ATLAS_MAPAS_DESDE`) — por isso um mapa de
-  2025 editado em 2026 também entra.
-- **Leitura da coluna C** — linhas entre o cabeçalho "Descrição" e o rodapé "FAVOR
-  DEVOLVER". Numa célula texto, cada sequência só de dígitos é um patrimônio (várias →
-  um cada, `multiplos_patrimonios`); sequências com letras são número de série escrito à
-  mão e são ignoradas (`195939 / PE0FLW90` → `195939`). Células sem dígitos (`/`, `N/A`,
-  `DOAÇÃO`) são ignoradas. Patrimônio casa com o `imobilizado` da EMC sem zeros à
-  esquerda; não encontrado → status `Erro` (mapas de devolução caem aqui naturalmente).
-- **Tela** — abre num calendário mensal com a quantidade de patrimônios despachados por
-  dia (data do despacho = data de modificação do mapa, hora local). Escolhido o dia, lista
-  as máquinas do Absolute (agente ativo) cujo número de série (últimos 8 dígitos) bate com
-  o `numero_serie` do despacho — mesmas colunas, filtros, seleção, confirmação explícita
-  (`confirmar_acao.html`) e `audit_log` (`module="modulo5"`) do Módulo 1. Abaixo, os
-  patrimônios do dia **sem máquina para bloquear**, com o motivo ("não existe na EMC" ou
-  "sem máquina com agente ativo no Absolute"). Exportação CSV do dia inclui os dois grupos.
-- **Atenção**: a data do despacho é a data de modificação do arquivo — se alguém editar um
-  mapa antigo, os itens dele "mudam de dia" no calendário.
+- **Novo registro (notebooks, só sede)** — `atlas/envio_obra.py` + `templates/_envio_obra.html`.
+  O analista escolhe a obra e digita o destinatário; o remetente é o usuário logado e a data de
+  envio é a do registro (não editável). A janela lista os notebooks **na sede pendentes de envio**
+  daquela obra e permite pesquisar pelo patrimônio. Pendente = último item do comprovante da EMC
+  (`emc_receipt_items`) com descrição de notebook, ainda no contrato da EMC (`emc_contract_items`),
+  contrato ≠ sede (**15932**), com filial no mapeamento contrato → filial e sem despacho
+  (`origem` mapa ou registro) na data do recebimento ou depois. Item que sai da API da EMC sai da
+  lista sozinho; contrato sem filial gera aviso. **Dispensar** (justificativa obrigatória) tira um
+  item da lista (limpeza do histórico, perda, roubo). **Outro dispositivo**: patrimônio digitado
+  é consultado no cache da EMC (atualiza a EMC se não achar, no máximo a cada 5 min) e mostra
+  filial, série, descrição e data de início; justificativa e confirmação obrigatórias. Item fora
+  da EMC ou desktop é recusado (mapa feito fora do ATLAS). **RM - S.A** é obrigatório por item,
+  sugerido com o código da Solicitação de Locação (LOC-xxxxxx) quando houver (só leitura das
+  locações). Vários notebooks por envio.
+- **Mapa de movimentação** — `atlas/mapa_movimentacao_doc.py` gera PDF (reportlab) e XLSX
+  (openpyxl) no padrão LOG.FP-25 REV.01 (logo MILPLAN, 16 linhas por página, várias páginas se
+  preciso, rodapé do ATLAS no PDF). Número: maior `MAPnnnn` da pasta do ano (qualquer tipo de mapa —
+  celular, chip, tablet...) ou do banco + 1, reservado por restrição única (`envios_obra`, ano +
+  número). O PDF é salvo em `Config.MAPAS_DIR\<ano>\MAPnnnn - <ano> - Notebook - M447.pdf` (pasta
+  do ano criada na virada); sem a pasta, o registro é bloqueado; falha ao gravar mantém o registro
+  e oferece **Salvar na pasta**. Exportação PDF/XLSX no card do envio e em **Registros de envio**.
+- **Cancelar** (motivo obrigatório) — o número não é reaproveitado, o PDF da pasta é regravado com
+  a marca CANCELADO e os notebooks voltam a pendentes. Eventos em `envio_obra_eventos`.
+- **Alerta de 7 dias** — `envio_obra.check_alerts`, chamado pela tarefa "ATLAS - E-mails" a partir
+  das 08:00: notebooks na sede há 7 dias ou mais geram um aviso agrupado no sininho dos usuários
+  da sede (uma vez por item, `emc_receipt_items.alerta_em`), com link que abre o Novo registro.
+  Também aparecem no selo do botão e na cor da coluna "Na sede há" (amarelo 7–10, vermelho 11+).
+- **Dados** — `dispatch_items` (`DispatchItem`): `origem="registro"` (com `envio_id`) para os
+  envios do ATLAS, `origem="mapa"` para o histórico importado uma única vez dos `.xls` (migração
+  `envio_obra_mapas_historico_2026_12`, que usa `sync_despachos` de `atlas/data_sync.py` com
+  `Config.MAPAS_DESDE`; só é dada como feita se leu mapas sem falha, senão tenta de novo no
+  próximo início) e `origem="comprovante"` para os desktops. O ATLAS não lê mais a pasta dos mapas.
+- **Tela** — calendário mensal com a quantidade de patrimônios despachados por dia (registro:
+  dia do registro; histórico: data de modificação do mapa). Escolhido o dia, lista as máquinas do
+  Absolute (agente ativo) cujo número de série (últimos 8 dígitos) bate com o despacho — mesmas
+  colunas, filtros, seleção, confirmação explícita (`confirmar_acao.html`) e `audit_log`
+  (`module="modulo5"`) do Módulo 1. Abaixo, os patrimônios do dia **sem máquina para bloquear**.
+  Exportação CSV do dia inclui os dois grupos. **Atualizar dados** = Absolute + EMC.
 
 ## Módulo 6 — Softwares
 
@@ -859,30 +871,26 @@ agendados não saem, os widgets não disparam leitura do Graph, solicitações d
 processadas e bloquear/desbloquear máquinas devolve erro sem chamar o Absolute. O topo das telas
 mostra o selo "Modo de teste". Os botões de atualização manual continuam funcionando.
 
-## Script: notebooks despachados (mapas de movimentação x EMC)
+## Script: notebooks despachados (CSV do Power BI)
 
-Execução avulsa/agendada do mesmo sincronismo do Módulo 5, que também gera a tabela para o
-Power BI: `scripts/despachos_notebooks.py` (atalho: `scripts/despachos_notebooks.bat`, que
-usa o `venv` do projeto). A cada execução: `sync_emc` (atualiza o cache da EMC) →
-`sync_despachos` (regrava `dispatch_items`) → exporta a tabela para
-`exports/despachos_notebooks.csv` (UTF-8 com BOM, separador `;`).
+`scripts/despachos_notebooks.py` (atalho: `scripts/despachos_notebooks.bat`, que usa o `venv`
+do projeto): `sync_emc` (atualiza o cache da EMC) → exporta os despachos de notebooks
+(`dispatch_items` com `origem` registro ou mapa) para `exports/despachos_notebooks.csv` (UTF-8
+com BOM, separador `;`). Não lê mais os mapas `.xls`.
 
 - Colunas do CSV: `Patrimonio`, `Numero_Serie` (últimos 8 dígitos do `serie` da EMC),
   `Numero_Contrato`, `Data_Modificacao`, `Status` (OK/Erro), `Multiplos_Patrimonios`,
-  `Celula_Original`, `Descricao`, `Arquivo`, `Linha`. Patrimônio fora da EMC → `Erro` em
-  série, contrato e status.
-- Parâmetros `--pasta`, `--desde`, `--saida` (padrões vêm de `Config`).
+  `Celula_Original`, `Descricao`, `Arquivo`, `Linha`.
+- Parâmetro `--saida` (padrão vem de `Config`).
 - Credenciais da EMC: as mesmas de Configurações (o script roda com `create_app()` e grava
   no `instance/sami.db` — cache da EMC, `dispatch_items` e `sync_state`, com
   `last_synced_by = "script (<usuário>)"`).
 - `.bat` é para uso manual (sem argumentos pausa no fim, para ler o resultado).
 - **Execução agendada**: agendar o `.py` direto, com `venv\Scripts\pythonw.exe` (sem
-  janela) e caminho absoluto do script — não depende do diretório de trabalho. Rodar
-  com o usuário que sincroniza a biblioteca do SharePoint (os mapas ficam no perfil
-  dele). Acompanhamento pelo log `logs/despachos_notebooks.log` (rotativo, 5 × 1 MB).
+  janela) e caminho absoluto do script — não depende do diretório de trabalho.
+  Acompanhamento pelo log `logs/despachos_notebooks.log` (rotativo, 5 × 1 MB).
   Falha passageira da EMC é tentada de novo (30s/2min/5min; 401 não repete) e CSV
-  travado por Excel/Power BI também (15s/30s/1min/2min). Se nenhum mapa puder ser lido,
-  o CSV anterior é mantido em vez de virar uma tabela vazia.
+  travado por Excel/Power BI também (15s/30s/1min/2min).
 - Código de saída: 0 ok; 1 pasta/credencial/EMC indisponível; 2 algum mapa não pôde ser
   lido (os demais são gravados mesmo assim); 3 não foi possível gravar o CSV.
 
@@ -1269,8 +1277,8 @@ com a data do comprovante —, também quando o vínculo é manual; sem comprova
 view do Protheus "Movimentação de dispositivos" com o patrimônio no `C6_DESCRI`, `ORIGEM` = `0001`,
 `DESTINO` uma obra — não `0001` nem nota para a EMC, que é devolução — e `C6_DATFAT` no dia do
 comprovante ou depois; destino diferente da obra da solicitação avança e avisa no histórico; ou
-confirmação manual da sede) → Concluído (recebimento confirmado). O Envio à Obra (mapas e
-comprovantes de desktop) não muda mais o status das vagas. "Dias em cada etapa" como na devolução
+confirmação manual da sede) → Concluído (recebimento confirmado). O Envio à Obra (registros de
+envio e comprovantes de desktop) não muda mais o status das vagas. "Dias em cada etapa" como na devolução
 (`RentalSlot.stage_days`).
 
 **Troca → devolução**: vaga de Troca concluída mostra **"Devolução pendente"** (pop-up, lista,

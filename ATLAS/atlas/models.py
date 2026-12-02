@@ -802,12 +802,12 @@ class Device(db.Model):
 
 
 class DispatchItem(db.Model):
-    """Patrimônios despachados pela sede, lidos dos mapas de movimentação (.xls) — Módulo 5.
+    """Patrimônios despachados pela sede — calendário do Envio à Obra (Módulo 5).
 
-    Uma linha por patrimônio encontrado na coluna C de cada mapa de Notebook
-    (`atlas/mapas_movimentacao.py`). Diferente dos caches do Absolute/EMC, não há chave
-    estável na fonte (um mapa pode ser editado, renumerado ou duplicado), então a tabela
-    é regerada por inteiro a cada sincronização (`data_sync.sync_despachos`).
+    Notebooks: os registros de envio do ATLAS (origem "registro", atlas/envio_obra.py) e o histórico
+    dos mapas de movimentação .xls (origem "mapa"), importado uma única vez em dez/2026 por
+    `data_sync.sync_despachos` (atlas/mapas_movimentacao.py) — depois disso o ATLAS não lê mais a pasta.
+    Desktops: os comprovantes de entrega da EMC (origem "comprovante").
     """
 
     __tablename__ = "dispatch_items"
@@ -815,11 +815,15 @@ class DispatchItem(db.Model):
     STATUS_OK = "OK"
     STATUS_ERRO = "Erro"  # patrimônio não existe na EMC
 
-    # De onde veio o item. Os mapas (notebooks) são regravados por inteiro a cada leitura;
-    # os desktops dos comprovantes de entrega da EMC (atlas/comprovantes_emc.py) ficam.
+    # De onde veio o item. "mapa": histórico dos mapas .xls da logística, importado uma única vez
+    # (dez/2026, db_migrations) — o ATLAS não lê mais a pasta; "registro": notebooks do Novo registro
+    # do Envio à Obra (atlas/envio_obra.py, que passou a gerar os mapas); "comprovante": desktops dos
+    # comprovantes de entrega da EMC (atlas/comprovantes_emc.py).
     ORIGEM_MAPA = "mapa"
     ORIGEM_COMPROVANTE = "comprovante"
-    ORIGEM_LABELS = {ORIGEM_MAPA: "Mapa de movimentação", ORIGEM_COMPROVANTE: "Comprovante de entrega EMC"}
+    ORIGEM_REGISTRO = "registro"
+    ORIGEM_LABELS = {ORIGEM_MAPA: "Mapa de movimentação (histórico)", ORIGEM_COMPROVANTE: "Comprovante de entrega EMC",
+                     ORIGEM_REGISTRO: "Registro de envio (ATLAS)"}
 
     id = db.Column(db.Integer, primary_key=True)
     origem = db.Column(db.String(20), nullable=False, default=ORIGEM_MAPA, index=True)
@@ -838,6 +842,7 @@ class DispatchItem(db.Model):
     linha = db.Column(db.Integer, nullable=False)
     last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
     receipt_id = db.Column(db.Integer, nullable=True, index=True)  # EmcReceipt, quando origem = comprovante
+    envio_id = db.Column(db.Integer, nullable=True, index=True)  # EnvioObra, quando origem = registro
 
     @property
     def origem_label(self) -> str:
@@ -915,10 +920,127 @@ class EmcReceipt(db.Model):
     error = db.Column(db.Text, nullable=True)
     attempts = db.Column(db.Integer, nullable=False, default=0)
     processed_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Itens guardados em emc_receipt_items (dez/2026). Comprovantes lidos antes disso são relidos
+    # aos poucos pela leitura dos comprovantes (comprovantes_emc.backfill_items).
+    items_saved = db.Column(db.Boolean, nullable=False, default=False)
 
     @property
     def status_label(self) -> str:
         return self.STATUS_LABELS.get(self.status, self.status)
+
+
+class EmcReceiptItem(db.Model):
+    """Cada item de um comprovante de entrega da EMC (chegada do equipamento à sede).
+
+    Fonte da lista de notebooks pendentes de envio à obra (atlas/envio_obra.py): o item fica
+    pendente até sair num registro de envio (ou mapa histórico) com data a partir da chegada,
+    deixar o contrato da EMC ou ser dispensado pela sede (justificativa obrigatória).
+    """
+
+    __tablename__ = "emc_receipt_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    receipt_id = db.Column(db.Integer, nullable=False, index=True)  # EmcReceipt
+    numero = db.Column(db.Integer, nullable=True)  # coluna "Nº" do comprovante
+    patrimonio = db.Column(db.String(50), nullable=False)
+    patrimonio_key = db.Column(db.String(50), nullable=False, index=True)  # normalize_patrimonio
+    descricao = db.Column(db.String(255), nullable=True)
+    contrato = db.Column(db.String(50), nullable=True)  # contrato do comprovante
+    os_numero = db.Column(db.String(50), nullable=True)
+    ticket = db.Column(db.String(60), nullable=True)  # campo TICKET (chamado / LOC-000123)
+    recebido_em = db.Column(db.DateTime, nullable=False, index=True)  # e-mail do comprovante (hora local)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    dispensado_em = db.Column(db.DateTime, nullable=True)  # UTC
+    dispensado_por = db.Column(db.String(80), nullable=True)
+    dispensa_motivo = db.Column(db.String(500), nullable=True)
+    alerta_em = db.Column(db.DateTime, nullable=True)  # aviso de 7 dias na sede (sininho), UTC
+
+
+class EnvioObra(db.Model):
+    """Registro de envio de notebooks da sede para uma obra — gera o Mapa de Movimentação
+    (LOG.FP-25, atlas/mapa_movimentacao_doc.py), salvo em PDF na pasta dos mapas
+    (`<ATLAS_MAPAS_DIR>/<ano>/MAP0302 - 2026 - Notebook - M449.pdf`)."""
+
+    __tablename__ = "envios_obra"
+    __table_args__ = (db.UniqueConstraint("ano", "numero", name="uq_envios_obra_ano_numero"),)
+
+    STATUS_REGISTRADO = "registrado"
+    STATUS_CANCELADO = "cancelado"
+
+    id = db.Column(db.Integer, primary_key=True)
+    ano = db.Column(db.Integer, nullable=False, index=True)
+    numero = db.Column(db.Integer, nullable=False)  # sequência MAP do ano (compartilhada com os mapas manuais)
+    filial = db.Column(db.String(120), nullable=False, index=True)  # obra de destino = centro de custo ("M.449")
+    destinatario = db.Column(db.String(200), nullable=False)
+    remetente = db.Column(db.String(200), nullable=False)  # nome do usuário que registrou
+    created_by = db.Column(db.String(80), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)  # UTC
+    data_envio = db.Column(db.Date, nullable=False, index=True)  # dia do registro (Brasília)
+    arquivo = db.Column(db.String(500), nullable=True)  # caminho relativo à pasta dos mapas, quando salvo
+    arquivo_erro = db.Column(db.String(1000), nullable=True)  # por que o PDF não foi salvo na pasta
+    status = db.Column(db.String(20), nullable=False, default=STATUS_REGISTRADO, index=True)
+    cancelado_em = db.Column(db.DateTime, nullable=True)  # UTC
+    cancelado_por = db.Column(db.String(80), nullable=True)
+    cancelamento_motivo = db.Column(db.String(500), nullable=True)
+
+    items = db.relationship("EnvioObraItem", back_populates="envio", order_by="EnvioObraItem.position",
+                            cascade="all, delete-orphan")
+
+    @property
+    def codigo(self) -> str:
+        return f"MAP{self.numero:04d}"
+
+    @property
+    def cancelado(self) -> bool:
+        return self.status == self.STATUS_CANCELADO
+
+    @property
+    def obra_arquivo(self) -> str:
+        """Obra no nome do arquivo, como nos mapas da logística: "M.449" -> "M449"."""
+        return " ".join(self.filial.replace(".", "").split())
+
+    @property
+    def nome_arquivo(self) -> str:
+        return f"{self.codigo} - {self.ano} - Notebook - {self.obra_arquivo}"
+
+
+class EnvioObraItem(db.Model):
+    __tablename__ = "envio_obra_itens"
+
+    id = db.Column(db.Integer, primary_key=True)
+    envio_id = db.Column(db.Integer, db.ForeignKey("envios_obra.id"), nullable=False, index=True)
+    position = db.Column(db.Integer, nullable=False, default=0)
+    patrimonio = db.Column(db.String(50), nullable=False, index=True)
+    numero_serie = db.Column(db.String(8), nullable=True)  # últimos 8 dígitos da série da EMC
+    numero_contrato = db.Column(db.String(50), nullable=True)
+    filial_contrato = db.Column(db.String(120), nullable=True)  # filial do contrato da EMC no registro
+    descricao = db.Column(db.String(255), nullable=False)  # como sai no mapa
+    rm = db.Column(db.String(60), nullable=False)  # coluna "RM - S.A - N/A"
+    receipt_item_id = db.Column(db.Integer, nullable=True)  # EmcReceiptItem (lista de pendentes)
+    outro = db.Column(db.Boolean, nullable=False, default=False)  # "Outro dispositivo"
+    justificativa = db.Column(db.String(500), nullable=True)  # obrigatória em "Outro dispositivo"
+
+    envio = db.relationship("EnvioObra", back_populates="items")
+
+
+class EnvioObraEvento(db.Model):
+    """Trilha de auditoria do Envio à Obra: registros, cancelamentos, dispensas e "Outro dispositivo"."""
+
+    __tablename__ = "envio_obra_eventos"
+
+    ACAO_REGISTRO = "registro"
+    ACAO_CANCELAMENTO = "cancelamento"
+    ACAO_DISPENSA = "dispensa"
+    ACAO_OUTRO = "outro_dispositivo"
+    ACAO_ARQUIVO = "arquivo"  # PDF salvo de novo na pasta
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    acao = db.Column(db.String(30), nullable=False)
+    envio_id = db.Column(db.Integer, nullable=True, index=True)
+    patrimonio = db.Column(db.String(50), nullable=True)
+    performed_by = db.Column(db.String(80), nullable=False)
+    detalhe = db.Column(db.Text, nullable=True)
 
 
 class EasyInventoryCredential(db.Model):
@@ -1578,6 +1700,7 @@ class EmailLog(db.Model):
     KIND_NOVIDADES = "novidades"
     KIND_LOCACAO = "locacao"
     KIND_LOCACAO_AVISO = "locacao_aviso"
+    KIND_ENVIO_OBRA_ALERTA = "envio_obra_alerta"
     KIND_LABELS = {
         KIND_INCONFORMIDADES: "Inconformidades",
         KIND_APROVACAO_NOVA: "Nova aprovação pendente",
@@ -1591,6 +1714,7 @@ class EmailLog(db.Model):
         KIND_NOVIDADES: "Novidades: rascunho para revisar",
         KIND_LOCACAO: "Solicitação de locação (EMC)",
         KIND_LOCACAO_AVISO: "Locação (sininho)",
+        KIND_ENVIO_OBRA_ALERTA: "Envio à Obra: notebooks na sede (sininho)",
     }
 
     id = db.Column(db.Integer, primary_key=True)

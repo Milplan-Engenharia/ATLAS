@@ -13,6 +13,10 @@ PDF dos itens entregues. Este módulo:
    palavras-chave (padrão "COMPUTADOR"), com a data/hora de recebimento do e-mail como
    data do envio — o desktop aparece no calendário do Envio à Obra como enviado.
 
+Todos os itens de cada comprovante (notebooks inclusive) ficam também em `emc_receipt_items`: é a
+lista de notebooks pendentes de envio do "Novo registro" do Envio à Obra (atlas/envio_obra.py).
+Comprovantes lidos antes disso são relidos aos poucos (`backfill_items`, a cada leitura).
+
 Número de série e contrato vêm do cache da EMC pelo patrimônio, como nos mapas; itens que
 ainda não estavam no cache são conferidos de novo a cada execução.
 Roda pela tarefa "ATLAS - Comprovantes" (scripts/sync_fontes.py comprovantes --agendado) e
@@ -27,7 +31,7 @@ from urllib.parse import quote
 from atlas.comprovante_pdf import ComprovanteError, normalize_text, parse_receipt
 from atlas.extensions import db
 from atlas.mapas_movimentacao import normalize_patrimonio
-from atlas.models import DispatchItem, EmcContractItem, EmcReceipt, EmcReceiptConfig, SharePointConfig
+from atlas.models import DispatchItem, EmcContractItem, EmcReceipt, EmcReceiptConfig, EmcReceiptItem, SharePointConfig
 from atlas.security import decrypt_secret
 from atlas.sharepoint_client import SharePointClient, SharePointError
 from atlas.timezone import now_brasilia, to_brasilia
@@ -35,6 +39,7 @@ from atlas.timezone import now_brasilia, to_brasilia
 log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5  # tentativas de ler um comprovante com erro antes de desistir
+BACKFILL_PER_RUN = 25  # comprovantes antigos relidos por execução para guardar os itens (dez/2026)
 
 
 class MailboxClient(SharePointClient):
@@ -81,6 +86,7 @@ class ReceiptsResult:
     new: int = 0  # comprovantes lidos nesta execução
     registered: int = 0  # desktops registrados no Envio à Obra
     errors: int = 0
+    backfilled: int = 0  # comprovantes antigos relidos para guardar os itens (pendentes do Envio à Obra)
     error: str | None = None  # erro que impediu a execução inteira
     details: list[str] = field(default_factory=list)
 
@@ -90,6 +96,7 @@ class ReceiptsResult:
             f"{self.new} comprovante(s) novo(s) lido(s), {self.registered} desktop(s) registrado(s) no Envio à Obra"
             + (f", {self.errors} com erro" if self.errors else "")
             + "."
+            + (f" {self.backfilled} comprovante(s) antigo(s) relido(s) para a lista de pendentes de envio." if self.backfilled else "")
         )
 
 
@@ -186,6 +193,46 @@ def _register(receipt_row: EmcReceipt, received_local: datetime, pdf_name: str, 
     return registered
 
 
+def _save_items(receipt_row: EmcReceipt, received_local: datetime, parsed) -> None:
+    """Todos os itens do comprovante (notebooks inclusive) em emc_receipt_items — a lista de
+    pendentes de envio do Envio à Obra (atlas/envio_obra.py) sai daqui."""
+    for item in parsed.items:
+        patrimonio = (item.patrimonio or "").strip()
+        key = normalize_patrimonio(patrimonio)
+        if not key:
+            continue
+        db.session.add(EmcReceiptItem(
+            receipt_id=receipt_row.id, numero=item.numero, patrimonio=patrimonio[:50], patrimonio_key=key[:50],
+            descricao=(item.descricao or "")[:255] or None, contrato=parsed.contrato, os_numero=parsed.os_numero,
+            ticket=(parsed.ticket or "")[:60] or None, recebido_em=received_local))
+
+
+def backfill_items(client: "MailboxClient", config: EmcReceiptConfig, limit: int = BACKFILL_PER_RUN) -> int:
+    """Comprovantes lidos antes de os itens serem guardados (dez/2026): baixa o PDF de novo e guarda
+    os itens. Alguns por execução, para não pesar a leitura. Devolve quantos foram relidos."""
+    rows = (EmcReceipt.query.filter(EmcReceipt.items_saved.is_(False), EmcReceipt.status == EmcReceipt.STATUS_OK,
+                                    EmcReceipt.items_total > 0)
+            .order_by(EmcReceipt.received_at).limit(limit).all())
+    done = 0
+    for row in rows:
+        try:
+            pdfs = client.pdf_attachments(config.mailbox, row.message_id)
+        except SharePointError as exc:
+            log.warning("Comprovante %s: anexos não baixados para guardar os itens (%s)", row.os_numero, exc)
+            continue
+        received_local = to_brasilia(row.received_at) or now_brasilia()
+        EmcReceiptItem.query.filter_by(receipt_id=row.id).delete(synchronize_session=False)
+        for _name, content in pdfs:
+            try:
+                _save_items(row, received_local, parse_receipt(content))
+            except ComprovanteError:
+                continue
+        row.items_saved = True  # e-mail apagado ou PDF ilegível também: não tenta para sempre
+        db.session.commit()
+        done += 1
+    return done
+
+
 def process_receipts() -> ReceiptsResult:
     """Lê a caixa e processa os comprovantes novos (e os que deram erro, até MAX_ATTEMPTS)."""
     result = ReceiptsResult()
@@ -244,6 +291,7 @@ def process_receipts() -> ReceiptsResult:
 
         # Limpa itens de uma tentativa anterior que tenha falhado no meio.
         DispatchItem.query.filter_by(receipt_id=row.id).delete(synchronize_session=False)
+        EmcReceiptItem.query.filter_by(receipt_id=row.id).delete(synchronize_session=False)
         received_local = to_brasilia(received) or now_brasilia()
         registered, total, errors = 0, 0, []
         for name, content in pdfs:
@@ -265,10 +313,12 @@ def process_receipts() -> ReceiptsResult:
                 log.exception("Comprovante O.S. %s: falha ao ligar à Solicitar Locação", parsed.os_numero)
             total += len(parsed.items)
             registered += _register(row, received_local, name, parsed, keywords, emc)
+            _save_items(row, received_local, parsed)
 
         row.attachments = "; ".join(name for name, _ in pdfs)[:1000]
         row.items_total = total
         row.items_registered = registered
+        row.items_saved = True
         if errors and not total:
             row.status = EmcReceipt.STATUS_ERROR
             row.error = " | ".join(errors)[:2000]
@@ -283,6 +333,11 @@ def process_receipts() -> ReceiptsResult:
         db.session.commit()
 
     refresh_unmatched()
+    try:
+        result.backfilled = backfill_items(client, config)
+    except Exception:  # noqa: BLE001 — a leitura dos comprovantes novos já foi gravada
+        db.session.rollback()
+        log.exception("Comprovantes: erro ao reler comprovantes antigos para guardar os itens")
     config.last_checked_at = datetime.utcnow()
     config.last_error = None
     db.session.commit()

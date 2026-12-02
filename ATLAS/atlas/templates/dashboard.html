@@ -6,7 +6,7 @@
 {% block page_actions %}
 <form method="post" action="{{ url_for('dashboard.sincronizar') }}">
     <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if next_sync_at or not absolute_configured }}
-            title="Absolute (dispositivos) + EMC + mapas de movimentação. Os softwares são atualizados toda madrugada.">
+            title="Absolute (dispositivos) + EMC. Os softwares são atualizados toda madrugada.">
         <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
     </button>
 </form>
@@ -55,7 +55,7 @@
                     emc_sync.device_count if emc_sync and emc_sync.last_synced_at else '—') }}
     </div>
     <div class="col">
-        {{ info_box('bi-truck', 'warning', 'Patrimônios nos mapas',
+        {{ info_box('bi-truck', 'warning', 'Notebooks despachados',
                     despachos_sync.device_count if despachos_sync and despachos_sync.last_synced_at else '—') }}
     </div>
     <div class="col">
@@ -257,8 +257,8 @@
                             <td class="text-end pe-3">{{ configured_badge(emc_configured) }}</td>
                         </tr>
                         <tr>
-                            <td class="ps-3"><div class="fw-semibold">Mapas de movimentação (logística)</div><div class="small text-secondary">{{ synced_at(despachos_sync) }}</div></td>
-                            <td class="text-end pe-3"><span class="badge text-bg-info">Planilhas</span></td>
+                            <td class="ps-3"><div class="fw-semibold">Notebooks despachados (CSV do Power BI)</div><div class="small text-secondary">{{ synced_at(despachos_sync) }}</div></td>
+                            <td class="text-end pe-3"><span class="badge text-bg-info">Registros de envio</span></td>
                         </tr>
                         <tr>
                             <td class="ps-3"><div class="fw-semibold">Protheus (SQL Server)</div><div class="small text-secondary">Integração ainda não implementada</div></td>

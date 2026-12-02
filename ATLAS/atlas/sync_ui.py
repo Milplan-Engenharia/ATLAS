@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from flask import current_app, flash
 from flask_login import current_user
 
-from atlas.data_sync import sync_all, sync_despachos
+from atlas.data_sync import sync_all
 from atlas.extensions import db
 from atlas.models import SyncState
 
@@ -60,22 +60,3 @@ def run_sync_all() -> None:
         suffix = f" ({result.emc_removed} removido(s) do cache)" if result.emc_removed else ""
         flash(f"EMC: {result.emc_count} item(ns) de contrato atualizados.{suffix}", "success")
 
-
-def run_sync_despachos() -> None:
-    """Mapas de movimentação (Módulo 5) com as mensagens de resultado."""
-    desde = datetime.strptime(current_app.config["MAPAS_DESDE"], "%Y-%m-%d")
-    result = sync_despachos(current_user.username, current_app.config["MAPAS_DIR"], desde)
-    db.session.commit()
-
-    if result.error:
-        flash(f"Mapas de movimentação: {result.error}", "danger")
-        return
-    flash(
-        f"Mapas de movimentação: {result.count} patrimônio(s) de {result.map_count} mapa(s) importados"
-        f" ({result.not_in_emc} não encontrado(s) na EMC).",
-        "success",
-    )
-    if result.falhas:
-        nomes = ", ".join(arquivo for arquivo, _exc in result.falhas[:5])
-        mais = f" e mais {len(result.falhas) - 5}" if len(result.falhas) > 5 else ""
-        flash(f"Mapas não lidos (abertos ou sincronizando?): {nomes}{mais}.", "warning")

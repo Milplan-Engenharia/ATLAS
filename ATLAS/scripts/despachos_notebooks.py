@@ -1,19 +1,20 @@
-"""Tabela de notebooks despachados pela sede (mapas de movimentação) x EMC.
+"""Tabela de notebooks despachados pela sede x EMC — CSV do Power BI.
 
-Execução avulsa/agendada do mesmo sincronismo do Módulo 5 do ATLAS:
-1. Atualiza o cache da EMC no sami.db (`data_sync.sync_emc`, mesmas credenciais de
-   Configurações).
-2. Relê os mapas de movimentação e regrava a tabela `dispatch_items`
-   (`data_sync.sync_despachos` — regras de leitura da coluna C em
-   `atlas/mapas_movimentacao.py`).
-3. Exporta essa tabela para o CSV usado pelo Power BI.
+Desde dez/2026 os notebooks enviados às obras são registrados no ATLAS (Envio à Obra > Novo
+registro, atlas/envio_obra.py), que gera os mapas; o histórico dos mapas .xls foi importado uma
+única vez para o banco e a pasta não é mais lida. Este script:
+1. atualiza o cache da EMC no sami.db (`data_sync.sync_emc`, mesmas credenciais de Configurações)
+   — a lista de pendentes de envio depende dele (item fora da API da EMC sai da lista);
+2. exporta os notebooks despachados (`dispatch_items`: mapas históricos + registros do ATLAS)
+   para o CSV usado pelo Power BI.
 
 Colunas do CSV: Patrimonio, Numero_Serie (últimos 8 dígitos do `serie` da EMC),
-Numero_Contrato, Data_Modificacao (do arquivo do mapa), Status (OK/Erro), mais colunas de
-conferência. Patrimônio que não existe na EMC sai com "Erro" em série, contrato e status.
+Numero_Contrato, Data_Modificacao (data do envio), Status (OK/Erro), mais colunas de
+conferência (Arquivo = mapa .xls histórico ou o PDF gerado pelo ATLAS). Patrimônio que não existe
+na EMC sai com "Erro" em série, contrato e status.
 
 Uso:
-    venv\\Scripts\\python.exe scripts\\despachos_notebooks.py [--pasta ...] [--saida ...] [--desde 2026-01-01]
+    venv\\Scripts\\python.exe scripts\\despachos_notebooks.py [--saida ...]
     venv\\Scripts\\python.exe scripts\\despachos_notebooks.py --agendado   (só se estiver na hora)
 
 Execução agendada (Agendador de Tarefas): a tarefa "ATLAS - Despachos notebooks" chama o
@@ -22,11 +23,9 @@ ele só trabalha na periodicidade configurada em Configurações > Conexões > M
 movimentação. Não depende do diretório de trabalho nem de console. Toda
 execução é registrada em logs/despachos_notebooks.log (é por ali que se acompanha uma
 execução agendada). Falhas temporárias da EMC e o CSV de saída aberto no Excel/Power BI
-são tentados de novo algumas vezes antes de desistir. Deve rodar com o usuário que
-sincroniza a biblioteca do SharePoint (a pasta dos mapas fica no perfil dele).
+são tentados de novo algumas vezes antes de desistir.
 
-Códigos de saída: 0 ok; 1 pasta/credencial/EMC indisponível; 2 algum mapa não pôde ser
-lido (os demais foram gravados); 3 não foi possível gravar o CSV.
+Códigos de saída: 0 ok; 1 credencial/EMC indisponível; 3 não foi possível gravar o CSV.
 """
 import argparse
 import csv
@@ -41,8 +40,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from atlas import create_app  # noqa: E402
 from atlas.agendamento import claim, finish  # noqa: E402
-from atlas.config import BASE_DIR, Config  # noqa: E402
-from atlas.data_sync import sync_despachos, sync_emc  # noqa: E402
+from atlas.config import BASE_DIR  # noqa: E402
+from atlas.data_sync import _get_or_create_sync_state, sync_emc  # noqa: E402
 from atlas.extensions import db  # noqa: E402
 from atlas.models import DispatchItem  # noqa: E402
 from atlas.timezone import BRASILIA  # noqa: E402
@@ -159,32 +158,22 @@ def setup_logging() -> None:
 def run(args) -> tuple[int, str]:
     """(código de saída, resumo). Chamado dentro do app_context."""
     performed_by = f"script ({os.environ.get('USERNAME', '?')})"
-    desde = datetime.strptime(args.desde, "%Y-%m-%d")
 
     error = refresh_emc(performed_by)
     if error:
         message = f"Falha ao consultar a EMC: {error}"
         log.error(message)
         return 1, message
-
-    result = sync_despachos(performed_by, args.pasta, desde)
-    for arquivo, exc in result.falhas:
-        log.warning("Não foi possível ler %s: %s", arquivo, exc)
-    if result.error:
-        db.session.commit()  # mantém o cache da EMC já atualizado
-        message = f"Mapas de movimentação: {result.error}"
-        log.error(message)
-        return (1 if result.count is None and not result.falhas else 2), message
     db.session.commit()
-    log.info("%d mapa(s) de Notebook modificados desde %s.", result.map_count, f"{desde:%d/%m/%Y}")
 
-    # Só os notebooks dos mapas: os desktops dos comprovantes EMC não entram neste CSV.
+    # Só os notebooks (mapas históricos e registros do ATLAS): os desktops dos comprovantes EMC não entram.
     items = (
-        DispatchItem.query.filter(DispatchItem.origem == DispatchItem.ORIGEM_MAPA)
-        .order_by(DispatchItem.arquivo, DispatchItem.linha, DispatchItem.id)
+        DispatchItem.query.filter(DispatchItem.origem.in_((DispatchItem.ORIGEM_MAPA, DispatchItem.ORIGEM_REGISTRO)))
+        .order_by(DispatchItem.data_modificacao, DispatchItem.arquivo, DispatchItem.linha, DispatchItem.id)
         .all()
     )
     rows = [csv_row(item) for item in items]
+    not_in_emc = sum(1 for item in items if item.status == ERRO)
 
     try:
         write_csv(rows, args.saida)
@@ -193,24 +182,18 @@ def run(args) -> tuple[int, str]:
         log.error(message)
         return 3, message
 
-    multiplos = sum(1 for r in rows if r["Multiplos_Patrimonios"] == "Sim")
-    log.info("%d patrimônio(s) gravados em %s (e na tabela dispatch_items do ATLAS)", len(rows), args.saida)
-    log.info(
-        "  %d não encontrado(s) na EMC (Erro), %d vindo(s) de células com vários patrimônios.",
-        result.not_in_emc,
-        multiplos,
-    )
-    message = f"{len(rows)} patrimônio(s) de {result.map_count} mapa(s), {result.not_in_emc} não encontrado(s) na EMC."
-    if result.falhas:
-        message += f" {len(result.falhas)} mapa(s) não lido(s) (abertos ou sincronizando?)."
-    return (2 if result.falhas else 0), message
+    state = _get_or_create_sync_state("despachos")
+    state.last_synced_at = datetime.utcnow()
+    state.last_synced_by = performed_by
+    state.device_count = len(rows)
+    db.session.commit()
+    log.info("%d patrimônio(s) gravados em %s (%d não encontrado(s) na EMC).", len(rows), args.saida, not_in_emc)
+    return 0, f"CSV do Power BI: {len(rows)} notebook(s) despachado(s), {not_in_emc} não encontrado(s) na EMC."
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--pasta", default=Config.MAPAS_DIR, help="Pasta raiz dos mapas (MAPA EQUIPAMENTOS SUP)")
     parser.add_argument("--saida", default=DEFAULT_SAIDA, help="Arquivo CSV gerado")
-    parser.add_argument("--desde", default=Config.MAPAS_DESDE, help="Data mínima de modificação (AAAA-MM-DD)")
     parser.add_argument(
         "--agendado",
         action="store_true",
@@ -231,8 +214,7 @@ def main() -> int:
             db.session.rollback()
             rc, message = 1, f"Erro inesperado: {exc}"
         if args.agendado:
-            # Mapas não lidos (rc 2) não impedem a gravação dos demais: conta como ok, com aviso na mensagem.
-            finish("despachos", rc in (0, 2), message)
+            finish("despachos", rc == 0, message)
     log.info("Fim, código de saída %d.", rc)
     return rc
 

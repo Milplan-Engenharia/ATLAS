@@ -4,21 +4,23 @@
 {% from "_listagem.html" import sync_info, device_table, tipo_badge with context %}
 {% block title %}Envio à Obra{% endblock %}
 {% block page_subtitle %}
-<p class="text-secondary mb-0 small">Máquinas recém-enviadas às filiais: notebooks pelos mapas de movimentação e desktops pelos comprovantes de entrega da EMC. Escolha o dia do envio e bloqueie até a TI da sede liberar o uso.</p>
+<p class="text-secondary mb-0 small">Máquinas recém-enviadas às filiais: notebooks pelos registros de envio (o ATLAS gera o mapa de movimentação) e desktops pelos comprovantes de entrega da EMC. Escolha o dia do envio e bloqueie até a TI da sede liberar o uso.</p>
 {% endblock %}
 {% block page_actions %}
 <div class="d-flex flex-wrap gap-2">
+    {% if envio_enabled %}
+    <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#envio-modal"
+            title="Registrar o envio de notebooks para uma obra e gerar o mapa de movimentação">
+        <i class="bi bi-plus-lg me-1"></i>Novo registro
+        {% if envio_alerta_total %}<span class="badge text-bg-warning ms-1" title="Notebooks na sede há {{ envio_alerta_dias }} dias ou mais">{{ envio_alerta_total }} há {{ envio_alerta_dias }}+ dias</span>
+        {% elif envio_pendentes_total %}<span class="badge text-bg-light ms-1" title="Notebooks na sede pendentes de envio">{{ envio_pendentes_total }}</span>{% endif %}
+    </button>
+    {% endif %}
     <form method="post" action="{{ url_for('modulo5.sincronizar') }}">
         {% for name, value in form_hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
         <button type="submit" class="btn btn-primary btn-sm" {{ 'disabled' if next_sync_at or not absolute_configured }}
-                title="Absolute + EMC + mapas de movimentação">
+                title="Absolute + EMC">
             <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados
-        </button>
-    </form>
-    <form method="post" action="{{ url_for('modulo5.reimportar_mapas') }}">
-        {% for name, value in form_hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
-        <button type="submit" class="btn btn-export btn-sm" title="Relê só as planilhas dos mapas (sem consultar Absolute/EMC)">
-            <i class="bi bi-file-earmark-spreadsheet me-1"></i>Reimportar mapas
         </button>
     </form>
     {% if receipt_ready %}
@@ -42,14 +44,13 @@
 
 <div class="mb-3">
     {{ sync_info() }}
+    {% if envio_enabled %}
     <div class="small text-secondary">
-        {% if despachos_state and despachos_state.last_synced_at %}
-            <i class="bi bi-file-earmark-spreadsheet me-1"></i>Mapas: importados em {{ despachos_state.last_synced_at|brt }}
-            por {{ despachos_state.last_synced_by }} — {{ despachos_state.device_count }} patrimônio(s)
-        {% else %}
-            <i class="bi bi-file-earmark-x me-1"></i>Mapas de movimentação ainda não importados
-        {% endif %}
+        <i class="bi bi-laptop me-1"></i>Notebooks na sede pendentes de envio: {{ envio_pendentes_total }}
+        {% if envio_alerta_total %}<span class="text-warning-emphasis fw-semibold"> — {{ envio_alerta_total }} há {{ envio_alerta_dias }} dias ou mais</span>{% endif %}
+        {% if envios %} · último registro: {{ envios[0].codigo }}/{{ envios[0].ano }} em {{ envios[0].created_at|brt }}{% endif %}
     </div>
+    {% endif %}
     <div class="small text-secondary">
         {% if receipt_config.last_checked_at %}
             <i class="bi bi-envelope-paper me-1"></i>Comprovantes da EMC (desktops): última leitura em {{ receipt_config.last_checked_at|brt }}
@@ -61,6 +62,32 @@
         {% endif %}
     </div>
 </div>
+
+{% if envio_novo %}
+{% set ev = envio_novo %}
+<div class="card card-outline {{ 'card-secondary' if ev.cancelado else 'card-success' }} mb-3" id="envio-registrado">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-check2-circle me-1"></i>Envio {{ ev.codigo }}/{{ ev.ano }} — {{ ev.filial }}
+            {% if ev.cancelado %}<span class="badge text-bg-danger ms-1">Cancelado</span>{% endif %}</h3>
+        <div class="card-tools">
+            <a href="{{ url_for('modulo5.index') }}" class="btn btn-tool" aria-label="Fechar"><i class="bi bi-x-lg"></i></a>
+        </div>
+    </div>
+    <div class="card-body small">
+        <div class="mb-2">{{ ev.items|length }} notebook(s) para <strong>{{ ev.filial }} - {{ ev.destinatario }}</strong>,
+            registrado por {{ ev.remetente }} em {{ ev.created_at|brt }}.
+            {% if ev.arquivo %}Mapa salvo na pasta: <code class="text-break">{{ ev.arquivo }}</code>.
+            {% else %}<span class="text-danger">O PDF não foi salvo na pasta ({{ ev.arquivo_erro }}).</span>{% endif %}</div>
+        <div class="d-flex flex-wrap gap-2">
+            <span class="text-secondary align-self-center">Exportar o mapa de movimentação:</span>
+            <a class="btn btn-outline-danger btn-sm" href="{{ url_for('modulo5.envio_mapa', envio_id=ev.id, formato='pdf') }}" target="_blank" rel="noopener">
+                <i class="bi bi-filetype-pdf me-1"></i>PDF</a>
+            <a class="btn btn-outline-success btn-sm" href="{{ url_for('modulo5.envio_mapa', envio_id=ev.id, formato='xlsx') }}">
+                <i class="bi bi-filetype-xlsx me-1"></i>Planilha .XLSX</a>
+        </div>
+    </div>
+</div>
+{% endif %}
 
 {# Busca de envio — antes de escolher o dia no calendário. #}
 <form method="get" action="{{ url_for('modulo5.index') }}" class="card card-outline card-primary mb-3">
@@ -157,7 +184,7 @@
                 </table>
             </div>
             <div class="card-footer small text-secondary">
-                Número no dia = patrimônios despachados. Data do despacho = data de modificação do mapa.
+                Número no dia = patrimônios despachados. Data do despacho = dia do registro de envio (nos mapas antigos, a data de modificação do arquivo).
             </div>
         </div>
     </div>
@@ -237,10 +264,10 @@
         {% if not selected %}
             {% if filial_days is not none %}
                 {# a lista acima já orienta a escolha do dia #}
-            {% elif despachos_state and despachos_state.last_synced_at %}
+            {% elif has_dispatches %}
                 {{ empty_state('bi-calendar-check', 'Escolha um dia com despachos no calendário para ver as máquinas enviadas.') }}
             {% else %}
-                {{ empty_state('bi-file-earmark-arrow-down', 'Clique em "Reimportar mapas" (ou "Atualizar dados") para carregar os despachos das planilhas de movimentação.') }}
+                {{ empty_state('bi-truck', 'Nenhum envio ainda. Os notebooks enviados às obras são registrados pelo botão "Novo registro".') }}
             {% endif %}
         {% else %}
             <h2 class="fs-5 mb-3"><i class="bi bi-calendar-event me-1"></i>Despachos de {{ selected.strftime('%d/%m/%Y') }}
@@ -312,4 +339,8 @@
         {% endif %}
     </div>
 </div>
+
+{% if envio_enabled %}
+{% include "_envio_obra.html" %}
+{% endif %}
 {% endblock %}
