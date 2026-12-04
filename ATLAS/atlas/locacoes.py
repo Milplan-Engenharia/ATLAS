@@ -6,7 +6,8 @@ Parte 1 — abertura, aprovação e envio à EMC
   (RentalSlot) por unidade: colaborador (matrícula/nome, opcionais), motivo (Aquisição/Troca) e,
   na Troca, o patrimônio a substituir (obrigatório, tem de ser item de contrato da EMC da filial).
   Vaga sem colaborador torna a Observação obrigatória.
-- 1 desktop sempre gera 1 monitor: N desktops criam uma linha automática de N monitores, cada um
+- Cada desktop gera 1 monitor, a menos que o solicitante desmarque "Enviar monitor junto" na vaga
+  do desktop (vem marcado): os monitores gerados viram uma linha automática, cada um
   ligado ao seu desktop (`parent_slot_id`) e com o mesmo colaborador/motivo. O monitor gerado
   pode ter um patrimônio a substituir próprio (opcional; preenchido, a vaga dele vira Troca).
 - Notebook tem perfil (Padrão, Intermediário, Alto Desempenho); acima do Padrão a justificativa
@@ -186,10 +187,14 @@ def expand_slots(lines: list[tuple[str, int]]) -> list[SlotInput]:
     return slots
 
 
-def all_lines(lines: list[tuple[str, int]]) -> list[tuple[str, int, str]]:
-    """Linhas pedidas + a linha automática de monitores dos desktops: (tipo, qtd, origem)."""
+def all_lines(lines: list[tuple[str, int]], slots: list[SlotInput] | None = None) -> list[tuple[str, int, str]]:
+    """Linhas pedidas + a linha automática de monitores dos desktops: (tipo, qtd, origem). Com
+    `slots`, conta só os monitores gerados que ficaram (desktop sem monitor não entra)."""
     result = [(t, q, RentalRequestLine.ORIGEM_PEDIDO) for t, q in lines]
-    desktops = sum(q for t, q in lines if t == device_type.RENTAL_DESKTOP)
+    if slots is not None:
+        desktops = sum(1 for s in slots if s.generated)
+    else:
+        desktops = sum(q for t, q in lines if t == device_type.RENTAL_DESKTOP)
     if desktops:
         result.append((device_type.RENTAL_MONITOR, desktops, RentalRequestLine.ORIGEM_DESKTOP))
     return result
@@ -199,11 +204,14 @@ def read_form(form) -> RequestInput:
     """Formulário da tela (templates/locacao_form.html): linhas `linha_tipo`/`linha_qtd` e, por
     vaga, `<chave>__matricula`, `__nome`, `__patrimonio`, `__justificativa` e, no notebook,
     `__perfil`. `modalidade` (aquisicao/troca) vale para todas as vagas; sem ela, o `__motivo` de
-    cada vaga (vagas misturadas viram modalidade None, recusada em validate)."""
+    cada vaga (vagas misturadas viram modalidade None, recusada em validate). No desktop,
+    `__monitor_campo` + caixa `__monitor`: desmarcada, o monitor dele não é gerado (sem o campo,
+    como em formulários antigos, o monitor vai)."""
     modalidade = form.get("modalidade")
     modalidade = modalidade if modalidade in S.MOTIVO_LABELS else None
     lines = normalize_lines(list(zip(form.getlist("linha_tipo"), form.getlist("linha_qtd"))))
-    slots = expand_slots([(t, q) for t, q in lines if t in TIPOS])
+    slots = [s for s in expand_slots([(t, q) for t, q in lines if t in TIPOS])
+             if not (s.generated and form.get(f"{s.parent_key}__monitor_campo") and not form.get(f"{s.parent_key}__monitor"))]
     by_key = {s.key: s for s in slots}
     for s in slots:
         if s.generated:
@@ -374,7 +382,7 @@ def _set_request_status(req: RentalRequest, status: str, at=None) -> None:
 
 
 def _fill_slots(req: RentalRequest, data: RequestInput) -> None:
-    for tipo, qtd, origem in all_lines(data.lines):
+    for tipo, qtd, origem in all_lines(data.lines, data.slots):
         req.lines.append(RentalRequestLine(tipo=tipo, quantidade=qtd, origem=origem))
     keys = {}
     for pos, s in enumerate(data.slots):
@@ -523,6 +531,8 @@ def form_values(req: RentalRequest) -> dict:
         values[f"{key}__justificativa"] = slot.justificativa or ""
         if slot.perfil:
             values[f"{key}__perfil"] = slot.perfil
+        if slot.tipo == device_type.RENTAL_DESKTOP:
+            values[f"{key}__monitor"] = "1" if any(c.parent_slot_id == slot.id for c in req.slots) else "0"
         for child in req.slots:
             if child.parent_slot_id == slot.id:
                 values[f"{key}-monitor__patrimonio"] = child.patrimonio_substituir or ""

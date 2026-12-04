@@ -323,7 +323,7 @@ class ModeloEmailTests(LocacaoTestCase):
         real = client.post("/configuracoes/emc/locacao/modelo/previa",
                            data={"subject": "X {{ numero }}", "body": "{{ itens }}", "filial": str(req.id)}).get_json()
         self.assertEqual(real["subject"], f"X {req.numero}")
-        self.assertIn("um por desktop", real["html"])
+        self.assertIn("junto dos desktops", real["html"])
         client.post("/configuracoes/emc/locacao/modelo", data={"subject": "Novo {{ numero }}", "body": "<p>Corpo</p>"})
         cred = db.session.get(EmcCredential, 1)
         db.session.refresh(cred)
@@ -726,6 +726,27 @@ class EnvioObraTests(LocacaoTestCase):
 class PerfilDeAcordoTests(LocacaoTestCase):
     def _data(self, lines, slots, observacao=""):
         return L.read_form(_form(lines, slots, observacao))
+
+    def test_desktop_sem_monitor(self):
+        lines = [("desktop", 2)]
+        slots = _full(lines)
+        slots["desktop-1"].update({"monitor_campo": "1", "monitor": "1"})
+        slots["desktop-2"].update({"monitor_campo": "1"})  # caixa desmarcada: não vem no formulário
+        req = self.create(self.sede, lines, slots=slots)
+        self.assertEqual([s.tipo for s in req.slots], ["desktop", "monitor", "desktop"])
+        self.assertEqual(req.slots[1].parent_slot_id, req.slots[0].id)
+        self.assertEqual([(l.tipo, l.quantidade, l.origem) for l in req.lines],
+                         [("desktop", 2, "pedido"), ("monitor", 1, "desktop")])
+        values = L.form_values(req)["values"]
+        self.assertEqual((values["desktop-1__monitor"], values["desktop-2__monitor"]), ("1", "0"))
+        # Nenhum desktop com monitor: não há linha automática de monitores.
+        slots["desktop-1"].pop("monitor")
+        req2 = self.create(self.sede, lines, slots=slots)
+        self.assertEqual([s.tipo for s in req2.slots], ["desktop", "desktop"])
+        self.assertEqual([l.tipo for l in req2.lines], ["desktop"])
+        # Sem o campo (formulário antigo): o monitor vai.
+        req3 = self.create(self.sede, [("desktop", 1)])
+        self.assertEqual([s.tipo for s in req3.slots], ["desktop", "monitor"])
 
     def test_perfil_do_notebook_e_justificativa(self):
         lines = [("notebook", 2), ("tablet", 1)]

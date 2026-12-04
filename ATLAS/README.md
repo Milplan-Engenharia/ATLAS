@@ -1183,7 +1183,9 @@ que só avança). Número sequencial `LOC-000123` (`rental_requests.id`).
 - **Notebook**: perfil **Padrão**, **Intermediário** ou **Alto Desempenho** (`rental_slots.perfil`);
   toda vaga tem **justificativa** (`rental_slots.justificativa`), obrigatória no notebook
   Intermediário ou Alto Desempenho. Perfil e justificativa vão na tabela de vagas do e-mail à EMC.
-- **1 desktop = 1 monitor**: N desktops geram uma linha automática de N monitores
+- **1 desktop = 1 monitor**, salvo quando o solicitante desmarca **"Enviar monitor junto"** na vaga do
+  desktop (vem marcado; campos `<chave>__monitor_campo` + `<chave>__monitor`, sem o campo o monitor vai).
+  Os desktops com monitor geram uma linha automática de monitores
   (`rental_request_lines.origem = "desktop"`), cada monitor ligado ao desktop
   (`parent_slot_id`) e com o mesmo colaborador. O monitor gerado pode ter um patrimônio a
   substituir próprio (opcional; preenchido, vira Troca). Monitores avulsos são outra linha.

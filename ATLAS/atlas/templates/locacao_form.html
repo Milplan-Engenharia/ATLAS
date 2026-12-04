@@ -61,7 +61,8 @@
                     e trocas, abra uma solicitação para cada.</div>
             </div>
             <p class="small text-secondary mb-2">Uma linha por tipo. Cada <strong>desktop</strong> já leva um <strong>monitor</strong>
-                (gerado automaticamente); peça monitores à parte só se forem avulsos.</p>
+                (gerado automaticamente; desmarque "Enviar monitor junto" na vaga do desktop se não precisar); peça monitores à parte
+                só se forem avulsos.</p>
             <div id="linhas" class="d-flex flex-column gap-2 mb-2"></div>
             <button type="button" class="btn btn-outline-primary btn-sm" data-add-line><i class="bi bi-plus-lg me-1"></i>Adicionar tipo</button>
             <div class="small text-secondary mt-2" data-summary></div>
@@ -142,7 +143,9 @@
 
     // Guarda o que já foi digitado nas vagas ao remontar a tabela.
     function snapshot() {
-        vagas.querySelectorAll('input, select').forEach((el) => { values[el.name] = el.value; });
+        vagas.querySelectorAll('input, select').forEach((el) => {
+            values[el.name] = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value;
+        });
     }
 
     function addLine(tipo = 'notebook', qtd = 1) {
@@ -195,15 +198,24 @@
                         ${Object.entries(PERFIS).map(([k, v]) => `<option value="${k}" ${k === perfil ? 'selected' : ''}>${v}</option>`).join('')}
                        </select>`
                     : '<span class="small text-secondary">—</span>';
+                // Desktop: "Enviar monitor junto" (marcado por padrão); desmarcado, o monitor não é gerado.
+                const comMonitor = tipo === 'desktop' && values[`${key}__monitor`] !== '0';
+                const monitorCheck = tipo === 'desktop'
+                    ? `<input type="hidden" name="${key}__monitor_campo" value="1">
+                       <div class="form-check small fw-normal mb-0 mt-1">
+                           <input class="form-check-input" type="checkbox" name="${key}__monitor" value="1" id="${key}__monitor" data-com-monitor ${comMonitor ? 'checked' : ''}>
+                           <label class="form-check-label" for="${key}__monitor">Enviar monitor junto</label>
+                       </div>`
+                    : '';
                 rows.push(`<tr data-vaga="${key}" data-matricula-scope>
-                    <td class="ps-3 fw-semibold text-nowrap">${TIPOS[tipo]} ${n}</td>
+                    <td class="ps-3 fw-semibold text-nowrap">${TIPOS[tipo]} ${n}${monitorCheck}</td>
                     <td>${field(`${key}__matricula`, 'maxlength="20" aria-label="Matrícula" inputmode="numeric" autocomplete="off" data-matricula-lookup')}</td>
                     <td>${field(`${key}__nome`, 'maxlength="200" aria-label="Nome" autocomplete="off" data-matricula-nome')}</td>
                     ${troca ? '' : `<td>${perfilCell}</td>`}
                     ${troca ? `<td>${field(`${key}__patrimonio`, 'list="patrimonios-filial" maxlength="50" aria-label="Patrimônio a substituir" required')}</td>` : ''}
                     <td>${field(`${key}__justificativa`, `maxlength="500" aria-label="Justificativa" data-justificativa ${precisaJust ? 'required placeholder="obrigatória neste perfil"' : 'placeholder="opcional"'}`)}</td>
                 </tr>`);
-                if (tipo === 'desktop') {
+                if (comMonitor) {
                     monitores++;
                     rows.push(`<tr class="bg-body-tertiary" data-parent="${key}">
                         <td class="ps-4 small text-nowrap"><i class="bi bi-arrow-return-right me-1"></i>Monitor do desktop ${n}</td>
@@ -246,6 +258,7 @@
     document.querySelector('[data-add-line]').addEventListener('click', () => { addLine(); render(); });
     vagas.addEventListener('input', checkObs);
     vagas.addEventListener('change', (e) => {
+        if (e.target.matches('[data-com-monitor]')) { render(); return; }
         if (e.target.matches('[data-perfil]')) {
             const just = e.target.closest('tr').querySelector('[data-justificativa]');
             const required = PERFIS_JUSTIFICATIVA.includes(e.target.value);

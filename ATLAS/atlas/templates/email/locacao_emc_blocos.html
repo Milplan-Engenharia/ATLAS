@@ -19,7 +19,7 @@
     <tr><th style="{{ th }}">Tipo</th><th style="{{ th }}">Quantidade</th></tr>
     {% for line in req.lines %}
     <tr>
-        <td style="{{ td }}">{{ tipo_labels.get(line.tipo, line.tipo) }}{% if line.origem == 'desktop' %} (um por desktop){% endif %}</td>
+        <td style="{{ td }}">{{ tipo_labels.get(line.tipo, line.tipo) }}{% if line.origem == 'desktop' %} (junto dos desktops){% endif %}</td>
         <td style="{{ td }}" align="right">{{ line.quantidade }}</td>
     </tr>
     {% endfor %}
