@@ -35,7 +35,7 @@ from atlas import m365  # noqa: E402
 from atlas.extensions import db  # noqa: E402
 from atlas.faturamento import FaturamentoError  # noqa: E402
 from atlas.models import (  # noqa: E402
-    DataMigration, M365Account, M365AccountEvent as E, M365Snapshot, M365SnapshotEmployee, M365SnapshotLicense,
+    DataMigration, M365Account, M365AccountEvent as E, M365FixedAccount, M365Snapshot, M365SnapshotEmployee, M365SnapshotLicense,
     SyncState, User,
 )
 from atlas.sharepoint_client import SharePointError  # noqa: E402
@@ -73,7 +73,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.ctx = app.app_context()
         self.ctx.push()
-        for model in (M365Account, E, M365SnapshotEmployee, M365SnapshotLicense, M365Snapshot, SyncState):
+        for model in (M365Account, M365FixedAccount, E, M365SnapshotEmployee, M365SnapshotLicense, M365Snapshot, SyncState):
             model.query.delete()
         db.session.commit()
         m365.ensure_default_skus()
@@ -204,6 +204,23 @@ class Tela(Base):
         # Licença gratuita não aparece no histórico; a transferência, sim.
         self.assertEqual([(h["t"], h["de"], h["f"], h["k"]) for h in panel["historico"]],
                          [(E.TRANSFERENCIA, "M.449", "M.450", conta["k"])])
+
+    def test_email_com_centro_de_custo_fixo(self):
+        ana, sala = "ana@milplan.com.br", "sala@milplan.com.br"
+        self.sync([("1", ana, [F1]), ("2", sala, [F1])], [person(ana, "0449")])
+        self.sync([("1", ana, [E3]), ("2", sala, [E3])], [person(ana, "0450")])
+        db.session.add_all([M365FixedAccount(email=ana, cost_center="M.002"), M365FixedAccount(email=sala, cost_center="M.447")])
+        db.session.commit()
+        panel = A.build_panel()
+        self.assertEqual({c["e"]: (c["f"], c["fx"]) for c in panel["contas"]}, {ana: ("M.002", True), sala: ("M.447", True)})
+        for h in panel["historico"]:
+            expected = ("M.449", "M.450") if h["t"] == E.TRANSFERENCIA else ("", "M.002" if h["e"] == ana else "M.447")
+            self.assertEqual((h["de"], h["f"]), expected, h)
+        # Nova leitura não vira transferência; sem a configuração, volta a filial do Protheus.
+        self.assertEqual(self.sync([("1", ana, [E3]), ("2", sala, [E3])], [person(ana, "0450")]).events, 0)
+        M365FixedAccount.query.delete()
+        db.session.commit()
+        self.assertEqual({c["e"]: (c["f"], c["fx"]) for c in A.build_panel()["contas"]}, {ana: ("M.450", False), sala: ("", False)})
 
     def test_filtro_de_inconsistencias_so_com_inconsistencia(self):
         user = User.query.filter_by(username="admin").first()

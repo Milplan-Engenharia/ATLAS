@@ -7,6 +7,8 @@ dados" da tela):
 - caixa de e-mail: GET /reports/getMailboxUsageDetail (cota, % usado, última atividade);
 - filial e situação: view de colaboradores do Protheus (a mesma do Faturamento), pelo e-mail ou
   UPN. Conta fora da view com código de obra no endereço (suprimentos.m446@): a obra do código.
+  "E-mails com centro de custo fixo" das Configurações valem antes disso, como no Faturamento, mas só
+  na exibição (`build_panel`): mudar a configuração vale na hora e não vira transferência.
 
 Cada leitura é comparada com a anterior (`M365Account`) e as diferenças viram ocorrências
 (`M365AccountEvent`): conta incluída/excluída (com as licenças que tinha), licença
@@ -38,6 +40,7 @@ from atlas.faturamento import (
     _graph_client,
     branch_from_email,
     filial_fmt,
+    fixed_accounts,
     read_protheus_view,
 )
 from atlas.models import (
@@ -465,17 +468,22 @@ def build_panel() -> dict:
     def shown(skus) -> list[int]:
         return sorted(index[s] for s in skus if s in index)
 
-    accounts, key_by_email = [], {}
+    fixed = fixed_accounts()
+    accounts, key_by_email, fixed_by_email = [], {}, dict(fixed)
     for acc in M365Account.query.all():
-        for key in _keys(acc.upn, acc.mail):
+        keys = _keys(acc.upn, acc.mail)
+        fixed_branch = next((fixed[key] for key in sorted(keys) if key in fixed), None)
+        for key in keys:
             key_by_email[key] = acc.id
+            if fixed_branch:
+                fixed_by_email[key] = fixed_branch
         visible = shown(acc.sku_list)
         if not visible and acc.quota_gb is None:
             continue  # conta técnica: sem licença e sem caixa de e-mail
         accounts.append({
             "k": acc.id, "n": clean_name(acc.name) or acc.upn, "e": acc.upn, "l": visible, "q": acc.quota_gb,
             "p": acc.used_pct, "d": acc.last_activity.isoformat() if acc.last_activity else None,
-            "f": acc.filial or "", "s": acc.situacao or "", "x": is_inconsistent(acc.sku_list),
+            "f": fixed_branch or acc.filial or "", "fx": bool(fixed_branch), "s": acc.situacao or "", "x": is_inconsistent(acc.sku_list),
         })
 
     events = []
@@ -485,9 +493,11 @@ def build_panel() -> dict:
         if ev.kind in (E.LICENCA_INCLUIDA, E.LICENCA_REMOVIDA) and not visible:
             continue  # licença gratuita ou fora da lista de Configurações > Microsoft
         at = to_brasilia(ev.at)
+        # A transferência é o que mudou no Protheus: mantém origem e destino reais.
+        filial = ev.filial if ev.kind == E.TRANSFERENCIA else fixed_by_email.get(ev.email) or ev.filial
         events.append({
             "k": key_by_email.get(ev.email) or ev.email, "t": ev.kind, "n": clean_name(ev.name) or ev.email,
-            "e": ev.email, "at": at.strftime("%Y-%m-%dT%H:%M:%S"), "f": ev.filial or "", "de": ev.filial_from or "",
+            "e": ev.email, "at": at.strftime("%Y-%m-%dT%H:%M:%S"), "f": filial or "", "de": ev.filial_from or "",
             "l": visible, "u": ev.kind == E.CONTA_EXCLUIDA and ev.skus is None,
         })
 

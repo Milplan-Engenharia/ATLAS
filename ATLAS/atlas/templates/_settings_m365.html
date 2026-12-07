@@ -154,7 +154,8 @@
         <p class="small text-secondary">No <a href="{{ url_for('faturamento.index') }}">Microsoft &gt; Faturamento</a>, as licenças destes e-mails
             são sempre cobradas do centro de custo informado, antes de qualquer outra regra (código da filial no e-mail ou
             colaborador no Protheus). Vale para contas sem colaborador ativo no Protheus, por exemplo. Compara com o e-mail e o UPN
-            da conta; vale para os faturamentos abertos ou reabertos.</p>
+            da conta; vale para os faturamentos abertos ou reabertos. É também a filial mostrada em
+            <a href="{{ url_for('acompanhamento_microsoft.index') }}">Acompanhamentos &gt; Microsoft</a>.</p>
         <form method="post" action="{{ url_for('settings.add_m365_fixed_account') }}" class="row g-2 align-items-end mb-3">
             <div class="col-md-5">
                 <label for="fixo_email" class="form-label">E-mail</label>

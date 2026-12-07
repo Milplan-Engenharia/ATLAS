@@ -819,6 +819,9 @@ Só sede (fora de `OBRA_MODULES`).
   permissão Reports.Read.All, a mesma do snapshot do Faturamento) e, para filial e situação, a view de
   colaboradores do Protheus (funcionalidade Faturamento Microsoft), pelo e-mail ou UPN. Conta fora da
   view com código de obra no endereço (`suprimentos.m446@`): a obra do código. Convidados não entram.
+- **E-mails com centro de custo fixo** (Configurações > Microsoft, os do Faturamento): valem antes do Protheus
+  e do código no endereço, nas contas e no histórico. Só na exibição (`build_panel`): mudar a lista vale ao
+  recarregar a tela e não gera Transferência; as transferências mostram a origem e o destino do Protheus.
 - **Quando lê**: tarefa "ATLAS - Licencas M365" (junto das quantidades) e o botão **Atualizar dados**.
   Protheus ou relatório de caixas fora do ar: o resto é atualizado e os dados deles ficam como estavam.
 - **Histórico** (`m365_account_events`): cada leitura é comparada com a anterior (`m365_accounts`) —

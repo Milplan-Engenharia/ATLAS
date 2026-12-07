@@ -233,7 +233,7 @@ document.addEventListener("DOMContentLoaded", function () {
     function accountRow(c) {
         var full = c.p != null && c.p >= 90;
         return '<tr data-k="' + c.k + '"><td>' + esc(c.n) + (c.s === "Desligado" ? ' <span class="badge text-bg-danger" title="Colaborador desligado no Protheus e a conta ainda existe">Desligado</span>' : "") +
-            "</td><td>" + esc(c.e) + "</td><td>" + esc(c.f || "—") + "</td><td>" + (c.l.length ? esc(licText(c.l)) : '<span class="text-secondary">' + NO_LICENSE + "</span>") +
+            "</td><td>" + esc(c.e) + "</td><td" + (c.fx ? ' title="Centro de custo fixo em Configurações > Microsoft"' : "") + ">" + esc(c.f || "—") + "</td><td>" + (c.l.length ? esc(licText(c.l)) : '<span class="text-secondary">' + NO_LICENSE + "</span>") +
             (c.x ? ' <i class="bi bi-exclamation-triangle-fill text-warning" title="Inconsistente: licenças que não deveriam estar na mesma conta"></i>' : "") +
             '</td><td data-sort="' + (c.q == null ? "" : c.q) + '">' + num(c.q) + '</td><td data-sort="' + (c.p == null ? "" : c.p) + '"' + (full ? ' class="text-danger fw-semibold"' : "") + ">" +
             (c.p == null ? "—" : c.p.toLocaleString("pt-BR", {minimumFractionDigits: 1})) + '</td><td data-sort="' + (c.d || "") + '">' + dmy(c.d) + "</td></tr>";
