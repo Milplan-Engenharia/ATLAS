@@ -108,7 +108,7 @@
                     aria-expanded="false" aria-controls="novo-sw-{{ loop.index }}">
                     <td class="ps-3"><i class="bi bi-chevron-right m5-chevron"></i></td>
                     <td class="fw-semibold">{{ item.first_seen.name }}
-                        {% if item.versions %}<div class="small text-secondary fw-normal">{{ item.versions|sort|join(', ')|truncate(80) }}</div>{% endif %}
+                        {% if item.versions %}<div class="small text-secondary fw-normal"><span data-export="{{ item.versions|sort|join(', ') }}">{{ item.versions|sort|join(', ')|truncate(80) }}</span></div>{% endif %}
                     </td>
                     <td>{{ item.first_seen.publisher or '—' }}</td>
                     <td class="small" data-sort="{{ item.first_seen.first_seen_at.isoformat() }}">{{ item.first_seen.first_seen_at|brt('%d/%m/%Y') }}</td>
@@ -144,7 +144,7 @@
                     {% endif %}
                 </tr>
                 <tr class="d-none" id="novo-sw-{{ loop.index }}">
-                    <td colspan="{{ 7 if current_user.can_edit_software_lists else 6 }}" class="p-0">
+                    <td colspan="{{ 7 if current_user.can_edit_software_lists else 6 }}" class="p-0 td-detalhe">
                         <div class="m6-detail bg-body-tertiary px-3 py-2">
                             {% if item.devices %}
                             <table class="table table-sm table-borderless align-middle mb-0 m6-software-table">
@@ -278,7 +278,7 @@
                         <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
                     </tr>
                     <tr class="m6-detail-row d-none" id="m6-detail-{{ loop.index }}">
-                        <td colspan="11" class="p-0">
+                        <td colspan="11" class="p-0 td-detalhe">
                             <div class="m6-detail bg-body-tertiary px-3 py-2" data-loaded="0">
                                 <span class="small text-secondary"><span class="spinner-border spinner-border-sm me-2"></span>Carregando softwares…</span>
                             </div>

@@ -172,6 +172,7 @@ def run_light_migrations():
     _run_once("admins_login_microsoft_2026_11", _seed_microsoft_admins)
     _run_once("m365_contratados_mapa_2026_11", _seed_m365_product_map)
     _run_once_if("envio_obra_mapas_historico_2026_12", _import_maps_history)
+    _run_once_if("m365_contas_historico_2026_12", _import_m365_accounts_history)
 
 
 def _run_once_if(name: str, fn) -> None:
@@ -215,6 +216,27 @@ def _import_maps_history() -> bool:
         return False
     db.session.commit()
     log.info("Envio à Obra: histórico importado — %s patrimônio(s) de %s mapa(s).", result.count, result.map_count)
+    return True
+
+
+def _import_m365_accounts_history() -> bool:
+    """Acompanhamentos > Microsoft (dez/2026): histórico de contas e licenças do Power BI até
+    07/12/2026 e o estado das contas nessa data (atlas/acompanhamento_microsoft.py)."""
+    import logging
+
+    from atlas.acompanhamento_microsoft import import_history
+    from atlas.models import M365Account
+
+    log = logging.getLogger(__name__)
+    try:
+        # Se a carga falhou numa subida anterior e a tarefa já leu as contas, o estado inicial não serve mais.
+        summary = import_history(with_accounts=M365Account.query.first() is None)
+        db.session.flush()
+    except Exception:  # noqa: BLE001 — não pode impedir o ATLAS de subir
+        db.session.rollback()
+        log.exception("Acompanhamento Microsoft: falha ao importar o histórico do Power BI")
+        return False
+    log.info("Acompanhamento Microsoft: histórico importado — %s.", summary)
     return True
 
 

@@ -192,6 +192,14 @@ _CATEGORIES = (
                 "Equipamentos locados da EMC por obra: custos, aquisições, devoluções e o limite mensal do orçamento.",
                 log_label="Acompanhamentos > EMC",
             ),
+            # Só sede (fora de OBRA_MODULES em atlas/obras.py).
+            ToolModule(
+                "acompanhamento_microsoft",
+                "Microsoft",
+                "acompanhamento_microsoft.index",
+                "Contas de e-mail por filial, licenças em uso, inconsistências e o histórico de alterações.",
+                log_label="Acompanhamentos > Microsoft",
+            ),
         ),
         group="acompanhamento",
     ),

@@ -124,7 +124,13 @@ arquivos prontos, todos servidos localmente (o ATLAS não depende de CDN/interne
   ajustam o `colspan`. A ordenação por clique segue a coluna certa (`window.atlasColumnIndex`).
   Ficam de fora o calendário e tabelas com `data-no-columns`. Escolha por tela + tabela (id ou
   posição + títulos) em `localStorage` (`atlas.colunas:*`); tabelas internas iguais (máquinas
-  de cada software no Módulo 6) dividem a mesma escolha. Não altera o CSV exportado.
+  de cada software no Módulo 6) dividem a mesma escolha. Não altera o CSV dos botões "Exportar CSV".
+- **Exportar a tabela** (`bi-box-arrow-up`, ao lado do botão de colunas, mesmo script) — em toda tabela
+  com `<thead>`, inclusive as de menos de 3 colunas: baixa em CSV (";", UTF-8 com BOM) o que está na tela,
+  com as linhas filtradas, a ordem e as colunas visíveis. Totais do rodapé e colunas só de botões ficam
+  fora. `data-no-export` no `<th>` tira a coluna do arquivo (chave de ativação, código de desbloqueio);
+  `data-export="..."` num elemento troca o texto exportado (listas abreviadas na tela). Os botões
+  "Exportar CSV" das telas continuam: são gerados no servidor, com mais campos.
 - Estado de interface lembrado só no navegador (`localStorage`): tema, categorias
   recolhidas, calendário do Módulo 5 recolhido, aba de Configurações, colunas das tabelas.
 
@@ -802,6 +808,39 @@ das obras dele (a restrição é feita no servidor, antes de mandar os dados à 
   grava o snapshot do dia com a fonte "painel" (substitui o do mesmo dia feito pelo botão) — que
   alimenta o histórico mensal e os devolvidos — e confere o andamento das
   devoluções (Protheus + EMC). Uma etapa com erro não impede as outras.
+
+## Acompanhamentos > Microsoft (contas, licenças e histórico)
+
+Substitui o Power BI **MSLicenses** (menos o quadro "Análise de uso de aplicativos"). Módulo
+`acompanhamento_microsoft` (`/acompanhamento/microsoft/`), regras em `atlas/acompanhamento_microsoft.py`.
+Só sede (fora de `OBRA_MODULES`).
+
+- **Fontes**: contas e licenças (Graph `/users`), caixas de e-mail (`/reports/getMailboxUsageDetail`,
+  permissão Reports.Read.All, a mesma do snapshot do Faturamento) e, para filial e situação, a view de
+  colaboradores do Protheus (funcionalidade Faturamento Microsoft), pelo e-mail ou UPN. Conta fora da
+  view com código de obra no endereço (`suprimentos.m446@`): a obra do código. Convidados não entram.
+- **Quando lê**: tarefa "ATLAS - Licencas M365" (junto das quantidades) e o botão **Atualizar dados**.
+  Protheus ou relatório de caixas fora do ar: o resto é atualizado e os dados deles ficam como estavam.
+- **Histórico** (`m365_account_events`): cada leitura é comparada com a anterior (`m365_accounts`) —
+  conta incluída, conta excluída (Descrição = licenças que tinha), licença incluída/removida e
+  **Transferência** (a filial do colaborador mudou no Protheus; Descrição `M.449 -> M.450`). Com dois
+  registros abertos no Protheus, vale a filial em que a conta já está até o antigo ser encerrado.
+- **Carga inicial** (migração `m365_contas_historico_2026_12`, uma vez): `data/m365_auditoria_contas.csv`
+  (Auditoria_Licencas.csv até 07/12/2026 08:31) e `data/m365_contas_base.csv` (contas no mesmo instante).
+  A primeira leitura compara com esse estado: o que mudou até a instalação entra com a data dela. Filial e
+  licenças das contas excluídas do CSV saem dos snapshots diários do Faturamento; exclusões anteriores ao
+  primeiro snapshot (30/10/2026) e sem rastro no CSV ficam "Licenças não registradas".
+- **Inconsistência**: pares de licenças de `INCONSISTENT_PAIRS` na mesma conta (regra do Power BI).
+  O filtro só aparece quando há alguma conta inconsistente.
+- **Situação do colaborador**: Ativo, Desligado (só registros com demissão, conta ainda existe) ou Sem
+  cadastro (não está na view: contas de setor, salas, serviços).
+- **Tela**: só licenças com nome e não marcadas "Nunca" em Configurações > Microsoft; contas com licença
+  ou caixa de e-mail. Clicar numa conta ou licença filtra as outras tabelas (a clicada fica inteira, com a
+  linha destacada); clicar de novo desfaz. "Últ. atividade" é a da caixa de e-mail (o Power BI mostrava a
+  última sincronização com o AD).
+- **Total de usuários**: com licença + só com caixa de e-mail (compartilhadas, tablets). O cartão do Power
+  BI dava mais porque contava todo endereço (`DISTINCTCOUNT(export_users[Mail])`), inclusive salas e contas
+  sem licença e sem caixa, e os endereços vazios como um usuário.
 
 ## Telefonia > Faturamento (rateio da conta das operadoras)
 

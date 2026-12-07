@@ -250,7 +250,7 @@
                     {% endif %}
                     <th class="{{ '' if can_manage_licenses() else 'ps-3' }}">Código</th>
                     <th>Software</th>
-                    <th data-no-sort class="text-nowrap">
+                    <th data-no-sort data-no-export class="text-nowrap">
                         Chave de ativação
                         {% if can_manage_licenses() %}
                         <button type="button" class="btn btn-link btn-sm p-0 ms-1 align-baseline" id="chaves-todas"

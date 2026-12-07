@@ -57,7 +57,7 @@
                         </tr>
                         {% if editable %}
                         <tr class="collapse" id="edit-p-{{ p.id }}">
-                            <td colspan="6" class="bg-body-tertiary">
+                            <td colspan="6" class="bg-body-tertiary td-detalhe">
                                 <form method="post" action="{{ url_for('contratados.salvar_software', product_id=p.id) }}" class="row g-2 align-items-end px-2 py-1">
                                     <input type="hidden" name="sigla" value="{{ p.sigla }}">
                                     <div class="col-sm-6"><input type="text" class="form-control form-control-sm" name="nome" value="{{ p.nome }}" required aria-label="Nome"></div>
@@ -127,7 +127,7 @@
                         </tr>
                         {% if editable %}
                         <tr class="collapse" id="edit-s-{{ s.id }}">
-                            <td colspan="4" class="bg-body-tertiary">
+                            <td colspan="4" class="bg-body-tertiary td-detalhe">
                                 <form method="post" action="{{ url_for('contratados.salvar_fornecedor', supplier_id=s.id) }}" class="row g-2 align-items-end px-2 py-1">
                                     <div class="col-sm-6"><input type="text" class="form-control form-control-sm" name="nome" value="{{ s.nome }}" required aria-label="Nome"></div>
                                     <div class="col-sm-4"><input type="text" class="form-control form-control-sm" name="cnpj" value="{{ s.cnpj_fmt }}" placeholder="CNPJ" aria-label="CNPJ"></div>

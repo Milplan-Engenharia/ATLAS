@@ -40,6 +40,7 @@ def create_app(config_class=Config):
     from atlas import auth
     from atlas.blueprints import (
         acompanhamento_emc,
+        acompanhamento_microsoft,
         avisos,
         colaborador,
         colaboradores_api,
@@ -89,6 +90,7 @@ def create_app(config_class=Config):
     app.register_blueprint(avisos.bp)
     app.register_blueprint(colaborador.bp)
     app.register_blueprint(acompanhamento_emc.bp)
+    app.register_blueprint(acompanhamento_microsoft.bp)
 
     @app.context_processor
     def inject_catalog():

@@ -1,7 +1,8 @@
 """Atualiza uma fonte de dados: dispositivos do Absolute, itens de contrato da EMC,
 comprovantes de entrega da EMC (e-mail -> desktops no Envio à Obra), a view do Protheus
 (licenças de software — Softwares > Contratados), as licenças do Microsoft 365
-(Microsoft > Movimentações de Licenças) ou o snapshot diário do ambiente Microsoft
+(Microsoft > Movimentações de Licenças) com as contas e o histórico de alterações
+(Acompanhamentos > Microsoft) ou o snapshot diário do ambiente Microsoft
 (Microsoft > Faturamento; tarefa "ATLAS - Snapshot Microsoft") ou o snapshot diário da API da EMC
 (tarefa "ATLAS - Snapshot EMC"); nenhum snapshot é apagado por tempo.
 
@@ -32,6 +33,7 @@ from logging.handlers import RotatingFileHandler
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from atlas import create_app  # noqa: E402
+from atlas.acompanhamento_microsoft import MicrosoftPanelError, sync_accounts  # noqa: E402
 from atlas.agendamento import SOURCES, claim, finish  # noqa: E402
 from atlas.comprovantes_emc import process_receipts  # noqa: E402
 from atlas.config import BASE_DIR  # noqa: E402
@@ -86,7 +88,15 @@ def sync(fonte: str) -> tuple[bool, str]:
         return True, result.summary
     if fonte == "m365":
         result = refresh_m365()
-        return result.error is None, result.summary
+        ok, message = result.error is None, result.summary
+        # Acompanhamentos > Microsoft: contas, caixas de e-mail, filiais e o histórico de alterações.
+        try:
+            contas = sync_accounts(performed_by)
+            message += f" Contas: {contas.summary}"
+        except MicrosoftPanelError as exc:
+            db.session.rollback()
+            ok, message = False, f"{message} Contas: {exc}"
+        return ok, message
     if fonte == "snapshot":
         try:
             return True, daily_snapshot(performed_by)

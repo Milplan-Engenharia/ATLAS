@@ -55,7 +55,7 @@
                         <td>{{ ev.data_envio.strftime('%d/%m/%Y') }}</td>
                         <td>{{ ev.filial }}</td>
                         <td>{{ ev.destinatario }}</td>
-                        <td><span title="{% for i in ev['items'] %}{{ i.patrimonio }} ({{ i.rm }}){% if i.outro %} — outro dispositivo{% endif %}{{ ', ' if not loop.last }}{% endfor %}">
+                        <td><span data-export="{{ ev['items']|map(attribute='patrimonio')|join(', ') }}" title="{% for i in ev['items'] %}{{ i.patrimonio }} ({{ i.rm }}){% if i.outro %} — outro dispositivo{% endif %}{{ ', ' if not loop.last }}{% endfor %}">
                             {{ ev['items']|length }}: {{ ev['items']|map(attribute='patrimonio')|join(', ')|truncate(40) }}</span></td>
                         <td>{{ ev.remetente }}</td>
                         <td>
@@ -228,12 +228,12 @@
                             <tbody>
                                 <tr class="table-light">
                                     <td><input class="form-check-input" type="checkbox" id="envio-outro-toggle" aria-label="Outro dispositivo"></td>
-                                    <td colspan="7"><label for="envio-outro-toggle" class="fw-semibold mb-0">Outro dispositivo</label>
+                                    <td colspan="7" class="td-detalhe"><label for="envio-outro-toggle" class="fw-semibold mb-0">Outro dispositivo</label>
                                         <span class="small text-secondary">— notebook que não está na lista (locado para outra obra, devolvido por uma obra...)</span></td>
                                 </tr>
                                 <tr id="envio-outro" class="d-none">
                                     <td></td>
-                                    <td colspan="7">
+                                    <td colspan="7" class="td-detalhe">
                                         <div class="row g-2 align-items-end">
                                             <div class="col-auto">
                                                 <label for="envio-outro-pat" class="form-label small mb-1">Patrimônio</label>

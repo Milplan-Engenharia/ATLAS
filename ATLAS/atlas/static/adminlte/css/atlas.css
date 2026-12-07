@@ -13,7 +13,16 @@ body { font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", Robot
 .table-atlas thead th { position: sticky; top: 0; z-index: 1; white-space: nowrap; }
 .table-scroll { max-height: 65vh; overflow: auto; }
 .table-atlas td .small { line-height: 1.1; }
-.table-center th, .table-center td { text-align: center !important; }
+
+/* Padrão do ATLAS: cabeçalhos e valores de todas as tabelas centralizados na coluna (vale mais que
+   text-end/text-start na célula). Linha que abre detalhes ou formulário: class="td-detalhe" na
+   célula; o conteúdo dela fica à esquerda, e as tabelas dentro dela seguem o padrão. */
+.table > :not(caption) > tr > th, .table > :not(caption) > tr > td { text-align: center !important; }
+.table > :not(caption) > tr > td.td-detalhe { text-align: left !important; }
+.table td:not(.td-detalhe) > .d-flex { justify-content: center; }
+.table td:not(.td-detalhe) > .form-check { display: inline-block; }
+.table td:not(.td-detalhe) .form-control, .table td:not(.td-detalhe) .form-select { text-align: center !important; }
+.table .dropdown-menu { text-align: left; }
 
 /* Barra de filtros compacta (padrão do ATLAS, nascida em Acompanhamentos > EMC): rótulo pequeno
    em cima de cada campo, campos lado a lado, ícone de funil à esquerda e ações à direita. */
@@ -97,10 +106,11 @@ th.atlas-col-dragging { opacity: .45; }
 th.atlas-col-drop-before { box-shadow: inset 3px 0 0 var(--bs-primary); }
 th.atlas-col-drop-after { box-shadow: inset -3px 0 0 var(--bs-primary); }
 .atlas-cols-bar { display: flex; justify-content: flex-end; line-height: 1; padding: 0 .35rem .15rem; }
+.atlas-table-tools { display: inline-flex; align-items: center; gap: .6rem; vertical-align: middle; }
 .atlas-cols-btn { font-size: .8rem; line-height: 1; opacity: .55; text-decoration: none; vertical-align: middle; }
 .atlas-cols-btn:hover, .atlas-cols-btn:focus-visible, .atlas-cols-btn.text-primary { opacity: 1; }
 .atlas-cols-menu { min-width: 14rem; max-height: 60vh; overflow-y: auto; font-weight: normal; }
-@media print { .atlas-cols, .atlas-cols-bar { display: none !important; } }
+@media print { .atlas-table-tools, .atlas-cols-bar { display: none !important; } }
 
 /* Linha de indicadores (info-box) sempre numa linha só: os cards dividem a largura e, em
    telas estreitas, a linha rola para o lado em vez de quebrar. */

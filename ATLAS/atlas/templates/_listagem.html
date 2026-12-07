@@ -186,7 +186,7 @@
                         {% if software_summaries %}
                         <td>
                             {% for name, version, rule in software_summaries[d.device_uid].blacklisted %}
-                                <span class="badge text-bg-danger text-wrap text-start fw-normal mb-1"
+                                <span class="badge text-bg-danger text-wrap fw-normal mb-1"
                                       title="Regra da blacklist: {{ rule }}">{{ name }}{% if version %} <span class="opacity-75">{{ version }}</span>{% endif %}</span>
                             {% endfor %}
                         </td>
@@ -199,7 +199,7 @@
                     </tr>
                     {% if details %}
                     <tr class="device-detail-row d-none" id="device-detail-{{ loop.index }}">
-                        <td colspan="{{ ncols }}" class="p-0">{{ device_details(d) }}</td>
+                        <td colspan="{{ ncols }}" class="p-0 td-detalhe">{{ device_details(d) }}</td>
                     </tr>
                     {% endif %}
                     {% endfor %}

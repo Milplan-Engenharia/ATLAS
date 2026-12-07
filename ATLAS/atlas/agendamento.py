@@ -255,7 +255,8 @@ SOURCES: dict[str, Source] = {
             {"enabled": True, "frequency": SourceSchedule.FREQ_INTERVAL, "interval_minutes": 60},
             help="Grava as quantidades contratadas/em uso para a linha do tempo de Microsoft > Movimentações de "
             "Licenças. Os widgets abertos também leem (no máximo uma vez por minuto), então isto garante o histórico "
-            "mesmo com todos fechados.",
+            "mesmo com todos fechados. Também lê as contas de e-mail e registra o histórico de Acompanhamentos > Microsoft "
+            "(inclusões, exclusões, licenças e transferências).",
         ),
         Source(
             "snapshot",

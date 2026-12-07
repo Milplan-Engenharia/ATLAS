@@ -1,0 +1,324 @@
+{% extends "base.html" %}
+{% block title %}Acompanhamento Microsoft{% endblock %}
+{% block page_subtitle %}
+<p class="text-secondary mb-0 small">Contas de e-mail por filial, licenças do Microsoft 365 em uso, inconsistências e o histórico de alterações.
+    Clique numa conta ou numa licença para filtrar as outras tabelas.</p>
+{% endblock %}
+{% block page_actions %}
+<div class="d-flex flex-wrap gap-2 align-items-center">
+    <span class="small text-secondary" title="Última leitura das contas no Microsoft 365">
+        <i class="bi bi-clock-history me-1"></i>Última atualização: {{ panel.updated or 'ainda não atualizado' }}
+    </span>
+    <form method="post" action="{{ url_for('acompanhamento_microsoft.atualizar') }}" data-atualizar>
+        <button type="submit" class="btn btn-primary btn-sm"
+                title="Lê agora as licenças, as contas e as caixas de e-mail no Microsoft 365 e as filiais no Protheus, e registra no histórico o que mudou">
+            <i class="bi bi-arrow-repeat me-1"></i>Atualizar dados</button>
+    </form>
+</div>
+{% endblock %}
+
+{% macro multi(key, label) -%}
+<div class="fb-field">
+    <label id="fb-{{ key }}-label">{{ label }}</label>
+    <div class="dropdown" data-fb-multi="{{ key }}">
+        <button type="button" class="form-select form-select-sm text-start" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                aria-expanded="false" aria-labelledby="fb-{{ key }}-label"><span data-fb-summary></span></button>
+        <div class="dropdown-menu p-2 small" data-fb-options></div>
+    </div>
+</div>
+{%- endmacro %}
+
+{% block content %}
+<div class="card mb-3 atlas-filterbar">
+    <div class="card-body py-2 px-3">
+        <div class="d-flex flex-wrap align-items-end gap-2 gap-lg-3">
+            <i class="bi bi-funnel-fill text-primary fs-5 me-1 align-self-center" aria-hidden="true"></i>
+            <div class="fb-field">
+                <label for="fb-nome">Nome ou e-mail</label>
+                <div class="fb-search"><input type="search" id="fb-nome" class="form-control form-control-sm" placeholder="Pesquisar" autocomplete="off"><i class="bi bi-search"></i></div>
+            </div>
+            {{ multi('l', 'Licenças') }}
+            {{ multi('s', 'Situação do colaborador') }}
+            {{ multi('f', 'Filial') }}
+            {# Só aparece quando há conta inconsistente para analisar. #}
+            {% if panel.contas|selectattr('x')|list %}
+            <div class="fb-field">
+                <span class="fb-label">Inconsistências</span>
+                <div class="d-flex gap-3 small align-items-center" style="min-height:1.75rem">
+                    <div class="form-check mb-0" title="Licenças que não deveriam estar na mesma conta (ex.: Office 365 E3 + Exchange Kiosk)">
+                        <input class="form-check-input" type="checkbox" id="fb-x-1" data-fb-x="1"><label class="form-check-label" for="fb-x-1">Inconsistente</label></div>
+                    <div class="form-check mb-0"><input class="form-check-input" type="checkbox" id="fb-x-0" data-fb-x="0"><label class="form-check-label" for="fb-x-0">OK</label></div>
+                </div>
+            </div>
+            {% endif %}
+            <div class="ms-auto d-flex align-items-center gap-2">
+                <button type="button" class="btn btn-outline-primary btn-sm d-none" data-sel-clear title="Desfazer a seleção"></button>
+                <span class="badge text-bg-primary d-none" data-fb-count></span>
+                <button type="button" class="btn btn-primary btn-sm" data-fb-clear><i class="bi bi-eraser me-1"></i>Limpar filtros</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3 mb-3">
+    <div class="col-12 col-xl-9">
+        <div class="card card-outline card-primary h-100">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold"><i class="bi bi-people me-1"></i>Análise de uso de licenças</h3>
+                <div class="card-tools small text-secondary"><span data-count="resumo"></span>Total de usuários <strong class="fs-5 text-body ms-1" data-count="contas"></strong></div>
+            </div>
+            <div class="card-body p-0 table-scroll ms-scroll">
+                <table class="table table-sm table-hover align-middle mb-0 table-atlas" id="tb-contas">
+                    <thead class="table-light"><tr><th>Nome</th><th>E-mail</th><th>Filial</th><th>Licenças utilizadas</th><th title="Tamanho da caixa de e-mail">Quota (GB)</th>
+                        <th title="Percentual usado da caixa de e-mail">% usado</th><th title="Última atividade na caixa de e-mail">Últ. atividade</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-12 col-xl-3">
+        <div class="card card-outline card-primary h-100">
+            <div class="card-header"><h3 class="card-title fw-semibold"><i class="bi bi-key me-1"></i>Quantidade de licenças em uso</h3></div>
+            <div class="card-body p-0 table-scroll ms-scroll">
+                <table class="table table-sm table-hover align-middle mb-0 table-atlas" id="tb-licencas">
+                    <thead class="table-light"><tr><th>Licença</th><th>Total</th><th>Usado</th><th>Disp.</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card card-outline card-primary mb-3">
+    <div class="card-header">
+        <h3 class="card-title fw-semibold"><i class="bi bi-clock-history me-1"></i>Histórico <span class="badge text-bg-secondary ms-1" data-count="historico"></span></h3>
+    </div>
+    <div class="card-body p-0 table-scroll ms-scroll">
+        <table class="table table-sm table-hover align-middle mb-0 table-atlas" id="tb-historico">
+            <thead class="table-light"><tr><th>Ocorrência</th><th>Nome</th><th>E-mail</th><th>Filial</th><th>Data</th><th>Descrição</th></tr></thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<style>
+/* Altura fixa: filtrar por clique não desloca as outras tabelas. */
+.ms-scroll { height: 400px; max-height: none; }
+.ms-scroll .table-atlas { font-size: .82rem; }
+.ms-scroll tbody tr[data-k] { cursor: pointer; }
+.ms-scroll tbody tr.table-active td { font-weight: 600; }
+#tb-historico td:first-child { white-space: nowrap; }
+</style>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    var P = {{ panel|tojson }};
+    var NO_LICENSE = "Sem licença", NO_BRANCH = "Sem filial";
+    var collator = new Intl.Collator("pt-BR", {numeric: true, sensitivity: "base"});
+    var num = function (v) { return v == null ? "—" : v.toLocaleString("pt-BR"); };
+    var dmy = function (iso) { return iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "—"; };
+    var esc = function (t) { var d = document.createElement("div"); d.textContent = t == null ? "" : t; return d.innerHTML.replace(/"/g, "&quot;"); };
+    var plain = function (t) { return (t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); };
+    var $ = function (s) { return document.querySelector(s); };
+    var uniq = function (list) { return Array.from(new Set(list)); };
+    var KIND_STYLE = {conta_incluida: ["bi-person-check-fill", "success"], conta_excluida: ["bi-x-circle-fill", "danger"],
+        licenca_incluida: ["bi-plus-circle-fill", "success"], licenca_removida: ["bi-dash-circle-fill", "warning"],
+        transferencia: ["bi-arrow-left-right", "primary"]};
+
+    var licName = function (i) { return P.licencas[i].n; };
+    var licText = function (l) { return l.map(licName).join(" + "); };
+    var account = {};
+    P.contas.forEach(function (c) { account[c.k] = c; c.find = plain(c.n + " " + c.e); });
+    P.historico.forEach(function (h) { h.find = plain(h.n + " " + h.e + " " + (account[h.k] ? account[h.k].e : "")); });
+
+    // ---------- filtros ----------
+    var F = {q: "", l: [], s: [], f: [], x: []};
+    // Seleção por clique: {src: tabela clicada, k: conta} ou {src: "licencas", l: licença}. Como no BI,
+    // a tabela clicada fica inteira, com a linha destacada, e as outras são filtradas.
+    var sel = null;
+
+    function buildMulti(key, values, allLabel) {
+        var box = $('[data-fb-multi="' + key + '"]'), menu = box.querySelector("[data-fb-options]");
+        box.allLabel = allLabel;
+        values.forEach(function (v, i) {
+            var id = "fb-" + key + "-" + i, div = document.createElement("div");
+            div.className = "form-check";
+            div.innerHTML = '<input class="form-check-input" type="checkbox" id="' + id + '"><label class="form-check-label" for="' + id + '"></label>';
+            div.querySelector("label").textContent = v;
+            var cb = div.querySelector("input"); cb.value = v;
+            cb.addEventListener("change", function () {
+                F[key] = Array.from(menu.querySelectorAll("input:checked")).map(function (c) { return c.value; });
+                render();
+            });
+            menu.appendChild(div);
+        });
+    }
+    function syncMulti(key) {
+        var box = $('[data-fb-multi="' + key + '"]'), n = F[key].length;
+        box.querySelectorAll("input").forEach(function (c) { c.checked = F[key].indexOf(c.value) !== -1; });
+        box.querySelector("[data-fb-summary]").textContent = !n ? box.allLabel : (n === 1 ? F[key][0] : n + " selecionadas");
+        box.querySelector("button").classList.toggle("fb-active", n > 0);
+    }
+    var branch = function (f) { return f || NO_BRANCH; };
+    buildMulti("l", P.licencas.map(function (l) { return l.n; }).concat(P.contas.some(function (c) { return !c.l.length; }) ? [NO_LICENSE] : []), "Todas");
+    buildMulti("s", uniq(P.contas.map(function (c) { return c.s; }).filter(Boolean)).sort(collator.compare), "Todas");
+    buildMulti("f", uniq(P.contas.concat(P.historico).map(function (c) { return c.f; }).filter(Boolean)).sort(collator.compare).concat([NO_BRANCH]), "Todas");
+
+    var search = $("#fb-nome"), timer;
+    search.addEventListener("input", function () {
+        clearTimeout(timer);
+        timer = setTimeout(function () { F.q = plain(search.value.trim()); search.classList.toggle("fb-active", !!F.q); render(); }, 150);
+    });
+    document.querySelectorAll("[data-fb-x]").forEach(function (cb) {
+        cb.addEventListener("change", function () {
+            F.x = Array.from(document.querySelectorAll("[data-fb-x]:checked")).map(function (c) { return c.dataset.fbX === "1"; });
+            if (F.x.length === 2) F.x = []; // as duas marcadas = todas
+            render();
+        });
+    });
+    $("[data-fb-clear]").addEventListener("click", function () {
+        clearTimeout(timer);
+        F = {q: "", l: [], s: [], f: [], x: []}; sel = null;
+        search.value = ""; search.classList.remove("fb-active");
+        document.querySelectorAll("[data-fb-x]").forEach(function (c) { c.checked = false; });
+        render();
+    });
+    $("[data-sel-clear]").addEventListener("click", function () { sel = null; render(); });
+
+    var textOk = function (r) { return F.q.split(" ").every(function (w) { return r.find.indexOf(w) !== -1; }); };
+    var licOk = function (l) {
+        return !F.l.length || (l.length ? l.some(function (i) { return F.l.indexOf(licName(i)) !== -1; }) : F.l.indexOf(NO_LICENSE) !== -1);
+    };
+    // Situação e inconsistência são da conta de hoje.
+    var personOk = function (c) {
+        return (!F.s.length || (!!c && F.s.indexOf(c.s) !== -1)) && (!F.x.length || (!!c && F.x.indexOf(c.x) !== -1));
+    };
+    var branchOk = function (f) { return !F.f.length || F.f.indexOf(branch(f)) !== -1; };
+    function accountOk(c) { return textOk(c) && licOk(c.l) && branchOk(c.f) && personOk(c); }
+    function eventOk(h) {
+        return textOk(h) && (!F.l.length || (h.l.length > 0 && licOk(h.l))) && personOk(account[h.k]) &&
+            (branchOk(h.f) || (h.de !== "" && branchOk(h.de)));
+    }
+    // A seleção vale para todas as tabelas menos a que foi clicada.
+    function selOk(src, row) {
+        if (!sel || sel.src === src) return true;
+        return sel.l != null ? row.l.indexOf(sel.l) !== -1 : row.k === sel.k;
+    }
+
+    // ---------- tabelas ----------
+    var drawn = {};
+    function fill(id, rows, html, emptyText) {
+        var table = $("#" + id), tb = table.tBodies[0];
+        // Mesmas linhas: não redesenha (a tabela clicada mantém a rolagem e a ordenação).
+        var same = drawn[id] && drawn[id].length === rows.length && rows.every(function (r, i) { return drawn[id][i] === r; });
+        if (!same) {
+            drawn[id] = rows;
+            tb.innerHTML = rows.length ? rows.map(html).join("") :
+                '<tr><td colspan="' + table.tHead.rows[0].cells.length + '" class="text-secondary text-center py-3">' + emptyText + "</td></tr>";
+            tb.parentElement.parentElement.scrollTop = 0;
+            // Ordenação escolhida no cabeçalho (atlas.js): refaz sobre as linhas novas.
+            var th = table.tHead.querySelector('th[aria-sort="ascending"], th[aria-sort="descending"]');
+            if (th && rows.length) {
+                th.setAttribute("aria-sort", th.getAttribute("aria-sort") === "ascending" ? "none" : "ascending");
+                th.click();
+            }
+        }
+        tb.querySelectorAll("tr[data-k]").forEach(function (tr) {
+            var on = !!sel && (sel.l != null ? id === "tb-licencas" && tr.dataset.k === String(sel.l) : id !== "tb-licencas" && tr.dataset.k === String(sel.k));
+            tr.classList.toggle("table-active", on);
+            tr.setAttribute("aria-selected", on);
+        });
+    }
+    function accountRow(c) {
+        var full = c.p != null && c.p >= 90;
+        return '<tr data-k="' + c.k + '"><td>' + esc(c.n) + (c.s === "Desligado" ? ' <span class="badge text-bg-danger" title="Colaborador desligado no Protheus e a conta ainda existe">Desligado</span>' : "") +
+            "</td><td>" + esc(c.e) + "</td><td>" + esc(c.f || "—") + "</td><td>" + (c.l.length ? esc(licText(c.l)) : '<span class="text-secondary">' + NO_LICENSE + "</span>") +
+            (c.x ? ' <i class="bi bi-exclamation-triangle-fill text-warning" title="Inconsistente: licenças que não deveriam estar na mesma conta"></i>' : "") +
+            '</td><td data-sort="' + (c.q == null ? "" : c.q) + '">' + num(c.q) + '</td><td data-sort="' + (c.p == null ? "" : c.p) + '"' + (full ? ' class="text-danger fw-semibold"' : "") + ">" +
+            (c.p == null ? "—" : c.p.toLocaleString("pt-BR", {minimumFractionDigits: 1})) + '</td><td data-sort="' + (c.d || "") + '">' + dmy(c.d) + "</td></tr>";
+    }
+    function licenseRow(l) {
+        return '<tr data-k="' + P.licencas.indexOf(l) + '"><td>' + esc(l.n) + "</td><td>" + num(l.t) + "</td><td>" + num(l.u) + "</td><td" +
+            (l.a != null && l.a < 0 ? ' class="text-danger fw-semibold"' : "") + ">" + num(l.a) + "</td></tr>";
+    }
+    function description(h) {
+        if (h.t === "transferencia") return esc(h.de + " -> " + h.f);
+        if (h.t === "conta_excluida") {
+            if (h.u) return '<span class="text-secondary" title="Exclusão anterior aos snapshots do ATLAS: o registro do Power BI não guardava as licenças">Licenças não registradas</span>';
+            return h.l.length ? esc(licText(h.l)) : '<span class="text-secondary">' + NO_LICENSE + "</span>";
+        }
+        return h.l.length ? esc(licText(h.l)) : "—";
+    }
+    function eventRow(h) {
+        var st = KIND_STYLE[h.t];
+        return '<tr data-k="' + esc(h.k) + '"><td><i class="bi ' + st[0] + " text-" + st[1] + ' me-2"></i>' + esc(P.kinds[h.t]) + "</td><td>" + esc(h.n) + "</td><td>" + esc(h.e) +
+            "</td><td>" + esc(h.f || "—") + '</td><td data-sort="' + h.at + '" title="' + dmy(h.at) + " " + h.at.slice(11) + '">' + dmy(h.at) + "</td><td>" + description(h) + "</td></tr>";
+    }
+
+    P.contas.sort(function (a, b) { return collator.compare(a.n, b.n); });
+    var licOrder = P.licencas.slice().sort(function (a, b) { return (b.t || 0) - (a.t || 0) || collator.compare(a.n, b.n); });
+
+    function render() {
+        ["l", "s", "f"].forEach(syncMulti);
+        var active = (F.q ? 1 : 0) + ["l", "s", "f", "x"].filter(function (k) { return F[k].length; }).length;
+        var badge = $("[data-fb-count]");
+        badge.textContent = active + " filtro(s) ativo(s)"; badge.classList.toggle("d-none", !active);
+        var chip = $("[data-sel-clear]");
+        chip.classList.toggle("d-none", !sel);
+        if (sel) { chip.textContent = sel.label + " "; chip.insertAdjacentHTML("beforeend", '<i class="bi bi-x-lg ms-1"></i>'); }
+
+        var base = P.contas.filter(accountOk);
+        var contas = base.filter(function (c) { return selOk("contas", c); });
+        var historico = P.historico.filter(function (h) { return eventOk(h) && selOk("historico", h); });
+        // Licenças: com filtro, só as das contas filtradas; com conta selecionada, só as dela. As
+        // quantidades são sempre as do contrato inteiro.
+        var used = null;
+        if (active || (sel && sel.l == null)) {
+            used = new Set();
+            base.filter(function (c) { return selOk("licencas", c); }).forEach(function (c) { c.l.forEach(function (i) { used.add(i); }); });
+            // Conta excluída selecionada: as licenças que ela tinha.
+            var gone = sel && sel.k != null && !account[sel.k] && P.historico.find(function (h) { return h.k === sel.k && h.t === "conta_excluida"; });
+            if (gone) gone.l.forEach(function (i) { used.add(i); });
+        }
+        var licencas = licOrder.filter(function (l) {
+            var i = P.licencas.indexOf(l);
+            return (!used || used.has(i)) && (!F.l.length || F.l.indexOf(l.n) !== -1);
+        });
+
+        $('[data-count="contas"]').textContent = num(contas.length);
+        // Sem licença: conta só com caixa de e-mail (compartilhadas, tablets...).
+        var licensed = contas.filter(function (c) { return c.l.length; }).length;
+        $('[data-count="resumo"]').textContent = num(licensed) + " com licença + " + num(contas.length - licensed) + " só com caixa de e-mail · ";
+        $('[data-count="historico"]').textContent = num(historico.length);
+        fill("tb-contas", contas, accountRow, sel && sel.k != null && !account[sel.k] ? "Esta conta não existe mais no Microsoft 365." : "Nenhuma conta com os filtros atuais.");
+        fill("tb-licencas", licencas, licenseRow, "Nenhuma licença com os filtros atuais.");
+        fill("tb-historico", historico, eventRow, sel && sel.k != null ? "Nenhuma alteração registrada para esta conta." : "Nenhuma ocorrência com os filtros atuais.");
+    }
+
+    // ---------- clique: filtra as outras tabelas; clicar de novo desfaz ----------
+    function onPick(src, makeSel) {
+        $("#tb-" + src + " tbody").addEventListener("click", function (ev) {
+            var tr = ev.target.closest("tr[data-k]");
+            if (!tr || String(window.getSelection())) return; // selecionando texto para copiar
+            sel = tr.classList.contains("table-active") ? null : makeSel(tr.dataset.k);
+            render();
+        });
+    }
+    onPick("contas", function (k) { return {src: "contas", k: +k, label: account[k].n}; });
+    onPick("historico", function (k) {
+        var h = P.historico.find(function (e) { return String(e.k) === k; });
+        return {src: "historico", k: h.k, label: h.n};
+    });
+    onPick("licencas", function (k) { return {src: "licencas", l: +k, label: licName(+k)}; });
+
+    var form = $("[data-atualizar]");
+    form.addEventListener("submit", function () {
+        var btn = form.querySelector("button");
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Atualizando...';
+    });
+    render();
+});
+</script>
+{% endblock %}

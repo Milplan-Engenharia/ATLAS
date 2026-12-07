@@ -9,7 +9,7 @@
             <div class="modal-body">
                 <p class="small text-secondary">A filial que absorve soma todo o custo da filial absorvida (licenças e armazenamento) só nesta competência. As contas continuam mostrando a filial delas.</p>
                 {% if billing.merges %}
-                <table class="table table-sm align-middle table-atlas table-center">
+                <table class="table table-sm align-middle table-atlas">
                     <thead class="table-light"><tr><th>Filial absorvida</th><th>Absorvida por</th>{% if not billing.is_closed %}<th></th>{% endif %}</tr></thead>
                     <tbody>
                     {% for m in billing.merges %}

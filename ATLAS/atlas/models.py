@@ -711,7 +711,7 @@ class SyncState(db.Model):
     __tablename__ = "sync_state"
 
     id = db.Column(db.Integer, primary_key=True)
-    # "absolute" | "emc" | "despachos" | "softwares" | "protheus"
+    # "absolute" | "emc" | "despachos" | "softwares" | "protheus" | "m365" | "m365_contas"
     source = db.Column(db.String(20), unique=True, nullable=False)
     last_synced_at = db.Column(db.DateTime, nullable=True)
     last_synced_by = db.Column(db.String(80), nullable=True)
@@ -2071,6 +2071,67 @@ class M365SnapshotEmployee(db.Model):
     situacao = db.Column(db.String(30), nullable=True)
     email = db.Column(db.String(255), nullable=True)
     setor = db.Column(db.String(120), nullable=True)  # SETOR da VIEW_BI_TI_SRA (Softwares > Contratados)
+
+
+class M365Account(db.Model):
+    """Conta do Microsoft 365 como estava na última leitura (Acompanhamentos > Microsoft; convidados
+    ficam de fora). A leitura seguinte é comparada com ela para gerar o histórico
+    (`M365AccountEvent`) — regras em atlas/acompanhamento_microsoft.py."""
+
+    __tablename__ = "m365_accounts"
+
+    SITUACAO_ATIVO = "Ativo"
+    SITUACAO_DESLIGADO = "Desligado"
+    SITUACAO_SEM_CADASTRO = "Sem cadastro"  # conta de setor, sala, serviço: não está na view do Protheus
+
+    FILIAL_PROTHEUS = "protheus"
+    FILIAL_EMAIL = "email"  # código da obra no endereço (suprimentos.m446@)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.String(64), nullable=True, unique=True)  # id do Graph (None = carga inicial)
+    upn = db.Column(db.String(255), nullable=False, index=True)
+    mail = db.Column(db.String(255), nullable=True)
+    name = db.Column(db.String(255), nullable=True)
+    enabled = db.Column(db.Boolean, nullable=True)
+    skus = db.Column(db.Text, nullable=False, default="")  # skuPartNumber separados por ";"
+    quota_gb = db.Column(db.Float, nullable=True)  # None = sem caixa de e-mail no relatório
+    used_pct = db.Column(db.Float, nullable=True)
+    last_activity = db.Column(db.Date, nullable=True)  # última atividade da caixa de e-mail
+    filial = db.Column(db.String(10), nullable=True)  # última conhecida (M.450)
+    filial_source = db.Column(db.String(10), nullable=True)
+    situacao = db.Column(db.String(20), nullable=True)
+
+    @property
+    def sku_list(self) -> list[str]:
+        return [s for s in (self.skus or "").split(";") if s]
+
+
+class M365AccountEvent(db.Model):
+    """Ocorrência do histórico de contas (Acompanhamentos > Microsoft). Nunca é apagada."""
+
+    __tablename__ = "m365_account_events"
+
+    CONTA_INCLUIDA = "conta_incluida"
+    CONTA_EXCLUIDA = "conta_excluida"
+    LICENCA_INCLUIDA = "licenca_incluida"
+    LICENCA_REMOVIDA = "licenca_removida"
+    TRANSFERENCIA = "transferencia"
+    KIND_LABELS = {CONTA_INCLUIDA: "Conta incluída", CONTA_EXCLUIDA: "Conta excluída",
+                   LICENCA_INCLUIDA: "Licença incluída", LICENCA_REMOVIDA: "Licença removida",
+                   TRANSFERENCIA: "Transferência"}
+
+    ORIGIN_IMPORTED = "importado"  # Auditoria_Licencas.csv do Power BI (até 07/12/2026)
+
+    id = db.Column(db.Integer, primary_key=True)
+    at = db.Column(db.DateTime, nullable=False, index=True)  # UTC
+    kind = db.Column(db.String(20), nullable=False)
+    name = db.Column(db.String(255), nullable=True)
+    email = db.Column(db.String(255), nullable=False, index=True)  # minúsculo
+    filial = db.Column(db.String(10), nullable=True)  # na data da ocorrência (transferência: destino)
+    filial_from = db.Column(db.String(10), nullable=True)  # só na transferência
+    # Licença incluída/removida ou as que a conta excluída tinha (";"). "" = nenhuma; None = não se sabe.
+    skus = db.Column(db.Text, nullable=True)
+    origin = db.Column(db.String(20), nullable=True)
 
 
 class M365FixedAccount(db.Model):
