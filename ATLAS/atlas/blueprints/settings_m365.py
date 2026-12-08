@@ -13,13 +13,30 @@ from flask_login import current_user, login_required
 from atlas import m365
 from atlas.blueprints.settings import bp
 from atlas.extensions import db
-from atlas.models import (LattineBilling, LicenseLog, M365ApiToken, M365FixedAccount, M365Participant, M365ProductMap, M365Sku,
-                          M365Snapshot, SharePointConfig, SoftwareProduct, User)
+from atlas.models import (LattineBilling, LicenseLog, M365ApiToken, M365FixedAccount, M365FixedSite, M365Participant,
+                          M365ProductMap, M365Sku, M365Snapshot, M365SnapshotSite, SharePointConfig, SoftwareProduct, User)
 from atlas.security import encrypt_secret
 from atlas.sharepoint_client import SharePointError
 
 TAB_CONNECTION = "#m365"
 TAB_WIDGET = "#m365-widget"
+
+
+def _cost_center(text: str | None) -> str | None:
+    """M.447, m447 ou 447 -> M.447."""
+    digits = re.sub(r"\D", "", text or "")
+    return f"M.{int(digits):03d}" if digits and int(digits) <= 999 else None
+
+
+def _snapshot_site_names() -> list[str]:
+    """Nomes dos sites do snapshot mais recente (sugestões do campo dos sites fixos)."""
+    from atlas.faturamento import site_name
+
+    last = M365Snapshot.query.order_by(M365Snapshot.taken_at.desc()).first()
+    if last is None:
+        return []
+    return sorted({site_name(s) for s in M365SnapshotSite.query.filter_by(snapshot_id=last.id, is_deleted=False) if s.url},
+                  key=str.lower)
 
 
 def settings_context() -> dict:
@@ -44,6 +61,8 @@ def settings_context() -> dict:
         "m365_sessions": sessions,
         "m365_participant_count": sum(1 for p in participants.values() if p.is_requester or p.is_provisioner),
         "m365_fixed_accounts": M365FixedAccount.query.order_by(M365FixedAccount.cost_center, M365FixedAccount.email).all(),
+        "m365_fixed_sites": M365FixedSite.query.order_by(M365FixedSite.cost_center, M365FixedSite.site).all(),
+        "m365_site_names": _snapshot_site_names(),
         "m365_product_maps": M365ProductMap.query.order_by(M365ProductMap.sku).all(),
         "m365_software_products": SoftwareProduct.query.order_by(SoftwareProduct.nome).all(),
         "m365_snapshots": M365Snapshot.query.order_by(M365Snapshot.taken_at.desc()).all(),
@@ -63,14 +82,13 @@ def add_m365_fixed_account():
     """E-mail com centro de custo fixo no Faturamento Microsoft (vale antes das outras regras)."""
     target = redirect(url_for("settings.index") + TAB_CONNECTION + "-fixos")
     email = (request.form.get("email") or "").strip().lower()
-    digits = re.sub(r"\D", "", request.form.get("cost_center") or "")
+    cost_center = _cost_center(request.form.get("cost_center"))
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         flash("Informe um e-mail válido.", "danger")
         return target
-    if not digits or int(digits) > 999:
+    if not cost_center:
         flash("Informe o centro de custo (ex.: M.002).", "danger")
         return target
-    cost_center = f"M.{int(digits):03d}"
     note = (request.form.get("note") or "").strip()[:255] or None
     row = M365FixedAccount.query.filter_by(email=email).first()
     if row:
@@ -136,6 +154,47 @@ def delete_m365_fixed_account(item_id):
         db.session.commit()
         flash(f"{row.email} removido dos e-mails fixos: volta a seguir as regras do faturamento.", "success")
     return redirect(url_for("settings.index") + TAB_CONNECTION + "-fixos")
+
+
+@bp.route("/m365/sites-fixos", methods=["POST"])
+@login_required
+def add_m365_fixed_site():
+    """Site com centro de custo fixo no Faturamento Microsoft (vale antes do código da obra no nome)."""
+    from atlas.faturamento import site_key
+
+    target = redirect(url_for("settings.index") + TAB_CONNECTION + "-sites-fixos")
+    site = " ".join((request.form.get("site") or "").split())[:500]
+    key = site_key(site)
+    cost_center = _cost_center(request.form.get("cost_center"))
+    if not key:
+        flash("Informe o nome do site.", "danger")
+        return target
+    if not cost_center:
+        flash("Informe o centro de custo (ex.: M.447).", "danger")
+        return target
+    note = (request.form.get("note") or "").strip()[:255] or None
+    row = M365FixedSite.query.filter_by(site_key=key).first()
+    if row:
+        row.site, row.cost_center, row.note = site, cost_center, note or row.note
+        flash(f"O site {site} passou a ser cobrado de {cost_center}.", "success")
+    else:
+        db.session.add(M365FixedSite(site=site, site_key=key, cost_center=cost_center, note=note,
+                                     created_by=current_user.username))
+        flash(f"O armazenamento do site {site} será sempre cobrado de {cost_center} no Faturamento Microsoft.", "success")
+    db.session.commit()
+    return target
+
+
+@bp.route("/m365/sites-fixos/<int:item_id>/excluir", methods=["POST"])
+@login_required
+def delete_m365_fixed_site(item_id):
+    row = db.session.get(M365FixedSite, item_id)
+    if row:
+        site = row.site
+        db.session.delete(row)
+        db.session.commit()
+        flash(f"{site} removido dos sites fixos: volta a seguir as regras do faturamento.", "success")
+    return redirect(url_for("settings.index") + TAB_CONNECTION + "-sites-fixos")
 
 
 @bp.route("/m365", methods=["POST"])

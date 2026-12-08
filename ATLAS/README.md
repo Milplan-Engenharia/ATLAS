@@ -776,8 +776,12 @@ planilha de `Documentação/Faturamento Lattine/gerar_rateio_lattine.py`. Regras
   `suprimentos.m446@` → M.446, contas `mob0447@` → M.447); senão paga a última filial do e-mail no Protheus (sem
   demissão, admissão mais recente; só demitidos: a da demissão mais recente — a sede não fica com
   demitidos das obras; não encontrado ou sem centro de custo: M.002); M.001 e M.018 somam no
-  total da sede; grupo do pedido sem nenhuma conta: sede. Armazenamento: só sites de obra, preço por GB = custo ÷
-  GB das obras, centavos no site de maior GB. Centavos do total: sede. Consumo Azure fica fora.
+  total da sede; grupo do pedido sem nenhuma conta: sede. Armazenamento: sites fixos de
+  Configurações > Licenças M365 > Faturamento (`m365_fixed_sites`, por nome ou endereço) pagam pelo centro de
+  custo informado; senão, só sites de obra. A sede não paga armazenamento: os sites dela e os das filiais que
+  ela absorve na aglomeração saem da conta e o custo se dilui entre as demais obras. Preço por GB = custo ÷
+  GB dos sites que pagam, centavos no site de maior GB. Fechar grava essas regras na competência
+  (`lattine_billings.storage_rules_json`); as fechadas antes disso continuam na regra antiga até serem reabertas. Centavos do total: sede. Consumo Azure fica fora.
 - **Exportação** — `.xlsx` com Rateio total, Rateio licenças (por filial e licença), Valor por
   licença, Rateio armazenamento (por obra), Sites e Contas. **Fechar** trava o pedido e o snapshot.
 

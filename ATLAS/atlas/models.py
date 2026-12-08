@@ -2148,6 +2148,21 @@ class M365FixedAccount(db.Model):
     created_by = db.Column(db.String(80), nullable=True)
 
 
+class M365FixedSite(db.Model):
+    """Site do SharePoint com centro de custo fixo no Faturamento Microsoft (Configurações > Licenças M365 >
+    Faturamento): vale antes do código da obra e cobra também sites que não são de obra."""
+
+    __tablename__ = "m365_fixed_sites"
+
+    id = db.Column(db.Integer, primary_key=True)
+    site = db.Column(db.String(500), nullable=False)  # nome ou endereço, como foi digitado
+    site_key = db.Column(db.String(500), nullable=False, unique=True)  # faturamento.site_key
+    cost_center = db.Column(db.String(10), nullable=False)  # M.447
+    note = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)
+
+
 class LattineSkuMap(db.Model):
     """De-para do nome da licença no pedido da Lattine para a licença do Graph (skuPartNumber),
     o tipo de cobrança e o grupo (licenças do mesmo grupo dividem o valor entre todas as contas)."""
@@ -2196,6 +2211,9 @@ class LattineBilling(db.Model):
     closed_by = db.Column(db.String(80), nullable=True)
     updated_at = db.Column(db.DateTime, nullable=True)
     updated_by = db.Column(db.String(80), nullable=True)
+    # Regras do armazenamento gravadas ao fechar (faturamento.storage_rules). Fechado sem elas: fechou
+    # antes da diluição do que a sede absorve e dos sites fixos, e continua na regra antiga.
+    storage_rules_json = db.Column(db.Text, nullable=True)
 
     snapshot = db.relationship("M365Snapshot")
     items = db.relationship("LattineBillingItem", order_by="LattineBillingItem.linha",

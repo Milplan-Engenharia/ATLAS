@@ -26,9 +26,13 @@ Licenças
 4. Licenças contratadas sem conta (ou grupo do pedido sem nenhuma conta): sede.
 
 Armazenamento (OFFICE 365 EXTRA FILE STORAGE)
-5. Só sites de obra (código M.xxx e "obra" no nome ou na URL). Preço por GB = custo ÷ GB ocupados
-   pelas obras; valor de cada site = GB × preço, arredondado; a diferença de centavos vai para o
-   site com mais GB.
+5. Filial do site = site fixo (Configurações > Licenças M365 > Faturamento); senão, só sites de obra
+   (código M.xxx e "obra" no nome ou na URL). Depois vale a aglomeração da competência.
+   A sede não paga armazenamento: os sites dela e os das filiais que ela absorve saem da conta e o
+   custo se dilui entre as obras. Preço por GB = custo ÷ GB dos sites que pagam; valor de cada site =
+   GB × preço, arredondado; a diferença de centavos vai para o site com mais GB.
+   Fechar grava as regras do armazenamento na competência (storage_rules): mudar os sites fixos
+   depois não altera o que já fechou.
 
 Total
 6. Filial = licenças + licenças sobrando (sede) + armazenamento, arredondado; a diferença de
@@ -36,6 +40,7 @@ Total
 """
 import csv
 import io
+import json
 import re
 import unicodedata
 from collections import defaultdict
@@ -51,6 +56,7 @@ from atlas.models import (
     LattineSkuMap,
     M365Snapshot,
     M365FixedAccount,
+    M365FixedSite,
     M365SnapshotEmployee,
     M365SnapshotLicense,
     M365SnapshotSite,
@@ -98,11 +104,16 @@ RULES = (
         "E-mail que não está no Protheus ou registro sem centro de custo: sede (M.002).",
         "M.001 e M.018 somam no total da sede (M.002).",
         "Aglomeração de custos (botão na competência): a filial destino absorve todo o custo da filial origem "
-        "naquele mês. A conta continua mostrando a filial dela.",
+        "naquele mês. A conta continua mostrando a filial dela. Exceção: o armazenamento absorvido pela sede é "
+        "diluído entre as demais obras.",
     )),
     ("Armazenamento (Office 365 Extra File Storage)", (
-        "Só os sites de obra (código M.xxx e \"obra\" no nome ou no endereço) pagam.",
-        "Preço por GB = custo do armazenamento ÷ GB ocupados pelas obras; valor de cada site = GB × preço, "
+        "Sites fixos de Configurações > Licenças M365 > Faturamento: pagam pelo centro de custo informado lá, "
+        "mesmo que não sejam sites de obra.",
+        "Senão, só os sites de obra (código M.xxx e \"obra\" no nome ou no endereço) pagam.",
+        "A sede não paga armazenamento: o custo dos sites dela e das filiais que ela absorve na aglomeração é "
+        "diluído entre as demais obras, na proporção dos GB de cada uma.",
+        "Preço por GB = custo do armazenamento ÷ GB dos sites que pagam; valor de cada site = GB × preço, "
         "arredondado. A diferença de centavos vai para o site com mais GB.",
     )),
     ("Snapshot e fechamento", (
@@ -628,6 +639,30 @@ def fixed_accounts() -> dict[str, str]:
     return {f.email: f.cost_center for f in M365FixedAccount.query.all()}
 
 
+def site_key(text: str | None) -> str:
+    """Chave de comparação do site: endereço sem protocolo nem barra final, ou nome sem acentos; maiúsculo."""
+    return _plain(re.sub(r"^https?://", "", (text or "").strip(), flags=re.I).rstrip("/"))
+
+
+def fixed_sites() -> dict[str, str]:
+    """Nome ou endereço do site (site_key) -> centro de custo fixo (Configurações > Licenças M365)."""
+    return {f.site_key: f.cost_center for f in M365FixedSite.query.all()}
+
+
+def storage_rules(billing: LattineBilling) -> dict:
+    """Regras do armazenamento da competência: as de agora, ou as gravadas ao fechar."""
+    if not billing.is_closed:
+        return {"diluir_sede": True, "sites": fixed_sites()}
+    if billing.storage_rules_json:
+        return json.loads(billing.storage_rules_json)
+    return {"diluir_sede": False, "sites": {}}
+
+
+def site_name(site: M365SnapshotSite) -> str:
+    path = re.sub(r"^https?://[^/]+", "", site.url or "") or "/"
+    return site.name or path.rstrip("/").rsplit("/", 1)[-1] or "(raiz)"
+
+
 def resolve_branch(keys: set[str], by_email: dict[str, list],
                    fixed: dict[str, str] | None = None) -> tuple[M365SnapshotEmployee | None, str, str]:
     """(registro escolhido, filial que paga, regra) para os e-mails de uma conta. Nesta ordem:
@@ -881,30 +916,48 @@ def calculate(billing: LattineBilling) -> Result:
 
     # Armazenamento
     sites = M365SnapshotSite.query.filter_by(snapshot_id=snap.id).all()
+    storage = storage_rules(billing)
+    found_sites = set()
     for s in sites:
         gb = round((s.storage_bytes or 0) / GIB, 2)
-        path = re.sub(r"^https?://[^/]+", "", s.url or "") or "/"
-        name = s.name or path.rstrip("/").rsplit("/", 1)[-1] or "(raiz)"
+        name = site_name(s)
         obra = obra_code(name, s.url)
-        cobravel = is_obra(name, s.url)
-        result.sites.append({"site": s, "nome": name, "gb": gb, "obra": obra, "cobravel": cobravel,
-                             "valor_calc": 0.0, "ajuste": 0.0})
+        match = next((k for k in (site_key(s.url), site_key(name)) if k in storage["sites"]), None)
+        if match:
+            found_sites.add(match)
+            filial, regra = storage["sites"][match], "Site fixo nas Configurações"
+        elif is_obra(name, s.url):
+            filial, regra = obra, "Site de obra"
+        else:
+            filial, regra = "", "Não é site de obra: diluído entre as obras"
+        paga = branch(filial).filial if filial else ""
+        if paga and filial in merges:
+            regra += f"; {filial} absorvida por {paga}"
+        if paga == SEDE and storage["diluir_sede"]:
+            paga = ""
+            regra += ("" if filial in merges else " da sede") + ": diluído entre as obras"
+        cobravel = bool(paga)
+        result.sites.append({"site": s, "nome": name, "gb": gb, "obra": obra, "filial": filial, "paga": paga,
+                             "regra": regra, "cobravel": cobravel, "valor_calc": 0.0, "ajuste": 0.0})
         result.gb_total += gb
         if cobravel:
             result.gb_obras += gb
     result.gb_total = round(result.gb_total, 2)
     result.gb_obras = round(result.gb_obras, 2)
     result.sites.sort(key=lambda r: -r["gb"])
+    for key in sorted(set(storage["sites"]) - found_sites):
+        result.warnings.append(f"Site fixo não encontrado no snapshot: {key} ({storage['sites'][key]}).")
     chargeable = [r for r in result.sites if r["cobravel"]]
     if result.custo_armazenamento and not chargeable:
-        result.errors.append("Há custo de armazenamento no pedido, mas nenhum site de obra no snapshot.")
+        result.errors.append("Há custo de armazenamento no pedido, mas nenhum site no snapshot para pagar por ele "
+                             "(a sede não paga armazenamento).")
     for r in chargeable:
         r["valor_calc"] = round(r["gb"] * result.preco_gb, 2)
     if chargeable:
         biggest = chargeable[0]
         biggest["ajuste"] = round(result.custo_armazenamento - sum(r["valor_calc"] for r in chargeable), 2)
         for r in chargeable:
-            b = branch(r["obra"])
+            b = branches[r["paga"]]
             b.sites += 1
             b.gb += r["gb"]
             b.armazenamento_calc += r["valor_calc"]
@@ -994,7 +1047,7 @@ def export_xlsx(result: Result) -> bytes:
         ("Licenças (R$)", result.licencas_total, money),
         ("Armazenamento — custo (R$)", result.custo_armazenamento, money),
         ("GB ocupados — todos os sites", result.gb_total, gb_fmt),
-        ("GB ocupados — obras", result.gb_obras, gb_fmt),
+        ("GB ocupados — sites que pagam", result.gb_obras, gb_fmt),
         ("Preço por GB (R$)", result.preco_gb, '"R$" #,##0.000000'),
         ("Total rateado (R$)", result.total_rateado, money),
     ]
@@ -1050,18 +1103,19 @@ def export_xlsx(result: Result) -> bytes:
     # Armazenamento por obra
     obras = [b for b in result.branches if b.sites]
     sheet("Rateio armazenamento",
-          ["Obra", "Sites", "GB ocupados", "% dos GB das obras", "Valor calculado (R$)", "Ajuste de centavos (R$)", "Valor (R$)"],
+          ["Obra", "Sites", "GB ocupados", "% dos GB que pagam", "Valor calculado (R$)", "Ajuste de centavos (R$)", "Valor (R$)"],
           [12, 8, 14, 14, 18, 16, 16],
           [[b.filial, b.sites, round(b.gb, 2), (b.gb / result.gb_obras) if result.gb_obras else 0,
             round(b.armazenamento_calc, 2), round(b.armazenamento_ajuste, 2), b.armazenamento] for b in obras],
           [None, int_fmt, gb_fmt, pct, money, money, money], total_cols=(2, 3, 4, 5, 6, 7))
 
     sheet("Sites",
-          ["Site", "URL", "Obra", "Cobrado", "GB", "Valor calculado (R$)", "Ajuste (R$)", "Valor (R$)"],
-          [40, 60, 10, 9, 12, 16, 12, 14],
-          [[s["nome"], s["site"].url, s["obra"], "Sim" if s["cobravel"] else "Não", s["gb"], s["valor_calc"],
-            s["ajuste"], round(s["valor_calc"] + s["ajuste"], 2)] for s in result.sites],
-          [None, None, None, None, gb_fmt, money, money, money], total_cols=(5, 6, 7, 8))
+          ["Site", "URL", "Obra", "Cobrado", "Filial que paga", "Regra", "GB", "Valor calculado (R$)", "Ajuste (R$)",
+           "Valor (R$)"],
+          [40, 60, 10, 9, 11, 52, 12, 16, 12, 14],
+          [[s["nome"], s["site"].url, s["obra"], "Sim" if s["cobravel"] else "Não", s["paga"], s["regra"], s["gb"],
+            s["valor_calc"], s["ajuste"], round(s["valor_calc"] + s["ajuste"], 2)] for s in result.sites],
+          [None] * 6 + [gb_fmt, money, money, money], total_cols=(7, 8, 9, 10))
 
     sheet("Contas",
           ["Nome", "E-mail", "UPN", "Conta ativa", "Licença", "Grupo", "Matrícula", "Filial no Protheus",

@@ -6,6 +6,7 @@ licenças do pedido. Detalhe da competência: conferência (pedido x NF x rateio
 snapshot, rateio total, de licenças e de armazenamento, exportação em .xlsx e fechamento.
 Regras e cálculos em atlas/faturamento.py.
 """
+import json
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -290,6 +291,8 @@ def fechar(competencia):
     if not result.ok:
         flash("Resolva as pendências antes de fechar: " + " ".join(result.errors), "danger")
     else:
+        # Antes de mudar a situação: as regras do armazenamento em vigor ficam gravadas na competência.
+        billing.storage_rules_json = json.dumps(fat.storage_rules(billing), ensure_ascii=False)
         billing.status = LattineBilling.STATUS_CLOSED
         billing.closed_at, billing.closed_by = datetime.utcnow(), current_user.username
         db.session.commit()
@@ -302,6 +305,7 @@ def fechar(competencia):
 def reabrir(competencia):
     billing = _billing_or_404(competencia)
     billing.status = LattineBilling.STATUS_OPEN
+    billing.storage_rules_json = None  # volta às regras de agora
     billing.updated_at, billing.updated_by = datetime.utcnow(), current_user.username
     db.session.commit()
     flash(f"Faturamento de {fat.competencia_label(competencia)} reaberto para conferência.", "success")

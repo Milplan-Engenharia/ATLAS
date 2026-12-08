@@ -73,7 +73,7 @@
     </div>
     <div class="col">{{ info_box('bi-person-badge', 'info', 'Licenças', result.licencas_total|brl, (result.accounts|length) ~ ' licença(s) atribuída(s)') }}</div>
     <div class="col">{{ info_box('bi-hdd-stack', 'info', 'Armazenamento', result.custo_armazenamento|brl,
-                                 ('{:,.2f}'.format(result.gb_obras).replace(',', 'X').replace('.', ',').replace('X', '.')) ~ ' GB das obras · R$ '
+                                 ('{:,.2f}'.format(result.gb_obras).replace(',', 'X').replace('.', ',').replace('X', '.')) ~ ' GB que pagam · R$ '
                                  ~ ('{:.6f}'.format(result.preco_gb).replace('.', ',')) ~ '/GB') }}</div>
     <div class="col">{{ info_box('bi-check2-all', 'success' if result.ok else 'danger', 'Total rateado', result.total_rateado|brl,
                                  (result.branches|length) ~ ' filial(is)') }}</div>
@@ -203,7 +203,7 @@
                     {% endfor %}
                     </tbody>
                 </table>
-                <p class="small text-secondary px-3 py-2 mb-0">Só sites de obra (código M.xxx e "obra" no nome ou URL). Centavos no site com mais GB.</p>
+                <p class="small text-secondary px-3 py-2 mb-0">Sites fixos das Configurações e sites de obra (código M.xxx e "obra" no nome ou URL). O da sede e o das filiais que ela absorve é diluído entre as obras. Centavos no site com mais GB.</p>
             </div>
         </div>
     </div>

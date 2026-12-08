@@ -127,6 +127,7 @@ _COLUMNS = [
     # Envio à Obra com registro manual dos notebooks (dez/2026).
     ("dispatch_items", "envio_id", "INTEGER"),
     ("emc_receipts", "items_saved", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("lattine_billings", "storage_rules_json", "TEXT"),
 ]
 
 
