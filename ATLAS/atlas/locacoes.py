@@ -11,7 +11,8 @@ Parte 1 — abertura, aprovação e envio à EMC
   ligado ao seu desktop (`parent_slot_id`) e com o mesmo colaborador/motivo. O monitor gerado
   pode ter um patrimônio a substituir próprio (opcional; preenchido, a vaga dele vira Troca).
 - Notebook tem perfil (Padrão, Intermediário, Alto Desempenho); acima do Padrão a justificativa
-  da vaga é obrigatória. Toda vaga tem justificativa (opcional fora desse caso).
+  da vaga é obrigatória. Na Troca, a justificativa é obrigatória em toda vaga pedida (menos no
+  monitor gerado); a sede pode editá-la até o envio à EMC (`edit_justificativas`), com histórico.
 - "De Acordo" do gerente (.msg, .eml, imagem ou PDF) obrigatório quando há vaga de Aquisição
   (só Troca dispensa), guardado em instance/locacao_de_acordo/ com nome único e anexado no
   e-mail à EMC.
@@ -280,7 +281,8 @@ def validate(filial: str, data: RequestInput, user, allowed_filiais) -> list[str
         label = f"{TIPO_LABELS.get(s.tipo, s.tipo)} {s.key.split('-')[1]}" + (" (monitor do desktop)" if s.generated else "")
         if s.motivo == S.MOTIVO_TROCA and not s.generated and not s.patrimonio_substituir:
             errors.append(f"{label}: na Troca, informe o patrimônio a substituir.")
-            continue
+        if s.motivo == S.MOTIVO_TROCA and not s.generated and not s.justificativa:
+            errors.append(f"{label}: na Troca, a justificativa é obrigatória.")
         if s.patrimonio_substituir:
             key = normalize_patrimonio(s.patrimonio_substituir)
             if key not in by_pat:
@@ -471,6 +473,36 @@ def approve(req: RentalRequest, user) -> None:
     if not can_approve(req, user):
         raise LocacaoError("Só um usuário da sede aprova, e só solicitações aguardando aprovação.")
     _mark_approved(req, user, datetime.utcnow(), note=f"Aprovada por {user.full_name or user.username}.")
+
+
+def can_edit_justificativa(req: RentalRequest, user) -> bool:
+    """Sede, na solicitação de Troca que ainda não foi à EMC (depois, o texto já saiu no e-mail)."""
+    return ((not user.is_obra) and req.deleted_at is None and is_troca(req)
+            and (req.awaiting_approval or req.status == R.STATUS_APROVADA))
+
+
+def edit_justificativas(req: RentalRequest, values: dict[int, str], user) -> int:
+    """Sede corrige a justificativa das vagas de Troca: `values` = {id da vaga: texto}. O texto
+    anterior fica no histórico. Devolve quantas vagas mudaram."""
+    if not values:
+        return 0
+    if not can_edit_justificativa(req, user):
+        raise LocacaoError("A justificativa só pode ser editada pela sede, na Troca que ainda não foi enviada à EMC.")
+    slots = {s.id: s for s in req.slots if not s.parent_slot_id}
+    if any(sid not in slots for sid in values):
+        raise LocacaoError("Vaga de outra solicitação.")
+    changed = 0
+    for sid, text in values.items():
+        slot, new = slots[sid], " ".join((text or "").split())[:500]
+        if not new:
+            raise LocacaoError(f"{slot_name(slot)}: na Troca, a justificativa é obrigatória.")
+        if new == (slot.justificativa or ""):
+            continue
+        _event(req, "justificativa", f"{slot_name(slot)}: alterada por {user.full_name or user.username}. "
+               f"Antes: {slot.justificativa or '(sem justificativa)'}", user.username, slot=slot)
+        slot.justificativa = new
+        changed += 1
+    return changed
 
 
 def reject(req: RentalRequest, user, reason: str) -> None:

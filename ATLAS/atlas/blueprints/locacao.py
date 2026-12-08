@@ -6,7 +6,8 @@ demais vagas, "De Acordo", histórico e as ações de cada perfil).
 
 - Obra: abre para as obras dela, corrige e reenvia a rejeitada, exclui enquanto não foi à EMC,
   troca patrimônios entre vagas e confirma o recebimento.
-- Sede: abre para qualquer obra (vai direto à EMC), aprova/rejeita, reenvia o e-mail, reorganiza
+- Sede: abre para qualquer obra (vai direto à EMC), aprova/rejeita, edita a justificativa da Troca
+  antes do envio, reenvia o e-mail, reorganiza
   os patrimônios entre vagas, confirma "Recebido na sede"/"Enviado à obra", encerra saldo e trata
   os "Recebidos sem solicitação" (rotas de sede em atlas/obras.py::SEDE_ONLY_ENDPOINTS).
 - Sininho em cada linha (qualquer perfil): liga/desliga o aviso das mudanças de status da vaga
@@ -214,6 +215,7 @@ def detalhe(request_id):
         returns={s.id: L.linked_return(s, returns_cache) for s in req.slots if s.patrimonio_substituir},
         children=L.children_by_parent(req), patrimonios_by_tipo=by_tipo,
         can_approve=L.can_approve(req, current_user), can_edit=L.can_edit(req, current_user),
+        can_edit_just=L.can_edit_justificativa(req, current_user),
         can_delete=L.can_delete(req, current_user), can_confirm=L.can_confirm_receipt(req, current_user),
         is_sede=not current_user.is_obra, slot_label=L.slot_label, slot_name=L.slot_name,
     )
@@ -232,11 +234,33 @@ def de_acordo(request_id):
                      download_name=req.de_acordo_name or f"de-acordo-{req.numero}", max_age=0)
 
 
+def _justificativas_from_form() -> dict[int, str]:
+    return {int(k[5:]): v for k, v in request.form.items() if k.startswith("just_") and k[5:].isdigit()}
+
+
+@bp.route("/<int:request_id>/justificativas", methods=["POST"])
+@login_required
+def justificativas(request_id):
+    """Sede: corrige a justificativa das vagas de Troca antes do envio à EMC."""
+    req = _request_or_404(request_id)
+    try:
+        n = L.edit_justificativas(req, _justificativas_from_form(), current_user)
+        db.session.commit()
+    except L.LocacaoError as exc:
+        db.session.rollback()
+        _flash_error(exc)
+        return _back(req)
+    flash(f"Justificativa de {n} vaga(s) atualizada." if n else "Nenhuma mudança nas justificativas.", "success")
+    return _back(req)
+
+
 @bp.route("/<int:request_id>/aprovar", methods=["POST"])
 @login_required
 def aprovar(request_id):
+    """Aprova e envia à EMC; grava antes as justificativas editadas no pop-up."""
     req = _request_or_404(request_id)
     try:
+        L.edit_justificativas(req, _justificativas_from_form(), current_user)
         L.approve(req, current_user)
         db.session.commit()
     except L.LocacaoError as exc:
@@ -267,6 +291,13 @@ def rejeitar(request_id):
 @login_required
 def enviar_emc(request_id):
     req = _request_or_404(request_id)
+    try:
+        L.edit_justificativas(req, _justificativas_from_form(), current_user)
+        db.session.commit()
+    except L.LocacaoError as exc:
+        db.session.rollback()
+        _flash_error(exc)
+        return _back(req)
     outcome = L.send_to_emc(req, current_user.username)
     flash(outcome.message, "success" if outcome.ok else "danger")
     return _back(req)

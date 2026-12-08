@@ -1224,7 +1224,10 @@ que só avança). Número sequencial `LOC-000123` (`rental_requests.id`).
   contrato -> filial). Vaga sem matrícula ou nome torna a **Observação** obrigatória.
 - **Notebook**: perfil **Padrão**, **Intermediário** ou **Alto Desempenho** (`rental_slots.perfil`);
   toda vaga tem **justificativa** (`rental_slots.justificativa`), obrigatória no notebook
-  Intermediário ou Alto Desempenho. Perfil e justificativa vão na tabela de vagas do e-mail à EMC.
+  Intermediário ou Alto Desempenho e em toda vaga pedida na **Troca** (menos o monitor gerado do desktop).
+  Na Troca, a **sede edita a justificativa** no pop-up até o envio à EMC (`locacoes.edit_justificativas`;
+  "Aprovar e enviar" e "Enviar à EMC" gravam junto o que foi digitado; o texto anterior fica no histórico,
+  evento "Justificativa editada"). Perfil e justificativa vão na tabela de vagas do e-mail à EMC.
 - **1 desktop = 1 monitor**, salvo quando o solicitante desmarca **"Enviar monitor junto"** na vaga do
   desktop (vem marcado; campos `<chave>__monitor_campo` + `<chave>__monitor`, sem o campo o monitor vai).
   Os desktops com monitor geram uma linha automática de monitores

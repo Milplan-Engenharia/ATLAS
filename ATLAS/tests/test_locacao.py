@@ -188,7 +188,8 @@ class AberturaTests(LocacaoTestCase):
             self.create(self.obra, [("notebook", 1)], slots={"notebook-1": {**base, "motivo": "troca", "patrimonio": "150002"}})
         self.assertTrue(any("não é um item de contrato" in e for e in ctx.exception.errors))
         req = self.create(self.obra, [("notebook", 1)],
-                          slots={"notebook-1": {**base, "motivo": "troca", "patrimonio": "150001"}})
+                          slots={"notebook-1": {**base, "motivo": "troca", "patrimonio": "150001",
+                                "justificativa": "Tela quebrada."}})
         self.assertEqual(req.slots[0].patrimonio_substituir, "150001")
 
     def test_obra_so_pede_para_as_proprias_obras(self):
@@ -625,7 +626,8 @@ class VagaTests(LocacaoTestCase):
         self.assertTrue(all(s.status == S.STATUS_CONCLUIDO for s in req.slots))
 
     def test_troca_concluida_gera_devolucao_pendente(self):
-        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001"}}
+        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001",
+                                "justificativa": "Tela quebrada."}}
         req = self.create(self.sede, [("notebook", 1)], slots=slots)
         L.send_to_emc(req, "teste")
         _remessa("200030", patrimonios=("170021",))
@@ -776,7 +778,8 @@ class PerfilDeAcordoTests(LocacaoTestCase):
         self.assertIn("escolha o perfil", L.validate("M.450", self._data(lines, slots), self.sede, ["M.450"])[0])
 
     def test_de_acordo_dispensado_so_na_troca(self):
-        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001"}}
+        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001",
+                                "justificativa": "Tela quebrada."}}
         data = self._data([("notebook", 1)], slots)  # 150001 já é item de contrato da M.450 (setUp)
         req = L.create_request("M.450", data, None, self.sede, ["M.450"])  # Troca: sem De Acordo
         db.session.commit()
@@ -831,8 +834,9 @@ class PerfilDeAcordoTests(LocacaoTestCase):
         self.assertTrue(L.is_troca(req))
         self.assertIsNone(req.slots[0].perfil)  # na Troca, o perfil enviado é ignorado
         self.assertNotIn("Perfil do dispositivo", L.email_html(req, "{{ trocas }}"))
-        # Troca de notebook sem perfil nem justificativa: nada é exigido.
-        sem_perfil = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "patrimonio": "150001"}}
+        # Troca de notebook sem perfil: não é exigido (a justificativa é).
+        sem_perfil = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "patrimonio": "150001",
+                                     "justificativa": "Tela quebrada."}}
         form = _form([("notebook", 1)], sem_perfil)
         form.setlist("modalidade", ["troca"])
         self.assertEqual(L.validate("M.450", L.read_form(form), self.sede, ["M.450"]), [])
@@ -887,10 +891,52 @@ class PerfilDeAcordoTests(LocacaoTestCase):
         self.assertIsNone(cred.troca_subject_template)
 
     def _troca(self):
-        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001"}}
+        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001",
+                                "justificativa": "Tela quebrada."}}
         req = L.create_request("M.450", self._data([("notebook", 1)], slots), None, self.sede, ["M.450"])
         db.session.commit()
         return req
+
+    def test_troca_exige_justificativa(self):
+        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca",
+                                "patrimonio": "150001", "justificativa": "  "}}
+        self.assertEqual(L.validate("M.450", self._data([("notebook", 1)], slots), self.sede, ["M.450"]),
+                         ["Notebook 1: na Troca, a justificativa é obrigatória."])
+
+    def test_sede_edita_justificativa_da_troca(self):
+        slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca",
+                                "patrimonio": "150001", "justificativa": "Ruim."}}
+        req = self.create(self.obra, [("notebook", 1)], slots=slots)
+        slot, campo = req.slots[0], f"just_{req.slots[0].id}"
+        url = f"/locacao/{req.id}"
+        obra, sede = app.test_client(), app.test_client()
+        self.login(obra, self.obra)
+        self.login(sede, self.sede)
+        self.assertNotIn(campo, obra.get(f"{url}/detalhe").get_data(as_text=True))
+        obra.post(f"{url}/justificativas", data={campo: "Obra mudou"})
+        db.session.refresh(slot)
+        self.assertEqual(slot.justificativa, "Ruim.")
+        self.assertIn(campo, sede.get(f"{url}/detalhe").get_data(as_text=True))
+        sede.post(f"{url}/justificativas", data={campo: "Tela quebrada."})
+        db.session.refresh(slot)
+        self.assertEqual(slot.justificativa, "Tela quebrada.")
+        eventos = [e for e in RentalRequest.query.get(req.id).events if e.status == "justificativa"]
+        self.assertEqual(len(eventos), 1)
+        self.assertIn("Antes: Ruim.", eventos[0].note)
+        # Em branco: recusa e não aprova.
+        sede.post(f"{url}/aprovar", data={campo: " "})
+        db.session.refresh(req)
+        self.assertEqual((req.status, req.slots[0].justificativa), (R.STATUS_AGUARDANDO, "Tela quebrada."))
+        # Aprovar grava o que foi digitado, e o e-mail já sai com o texto novo.
+        sede.post(f"{url}/aprovar", data={campo: "Tela e teclado quebrados."})
+        db.session.refresh(req)
+        self.assertEqual(req.status, R.STATUS_ENVIADA)
+        self.assertIn("Tela e teclado quebrados.", L.email_html(req))
+        # Já enviada à EMC: não edita mais.
+        self.assertNotIn(campo, sede.get(f"{url}/detalhe").get_data(as_text=True))
+        sede.post(f"{url}/justificativas", data={campo: "Tarde demais"})
+        db.session.refresh(slot)
+        self.assertEqual(slot.justificativa, "Tela e teclado quebrados.")
 
     def test_troca_vai_ao_email_das_trocas(self):
         troca, locacao = self._troca(), self.create(self.sede, [("notebook", 1)])

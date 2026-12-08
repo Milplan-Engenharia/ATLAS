@@ -56,6 +56,7 @@ SEDE_ONLY_ENDPOINTS = {
     # Solicitar Locação: aprovação, envio à EMC e recebimentos são da sede (atlas/locacoes.py).
     "locacao.aprovar",
     "locacao.rejeitar",
+    "locacao.justificativas",
     "locacao.enviar_emc",
     "locacao.email_preview",
     "locacao.encerrar_saldo",

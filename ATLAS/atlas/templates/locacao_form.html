@@ -85,7 +85,7 @@
         <div class="card-footer small text-secondary">
             Ao digitar a matrícula, o nome vem do cadastro de colaboradores (Protheus).
             Matrícula e nome não são obrigatórios; se alguma vaga ficar sem eles, explique na Observação.
-            Na <strong>Troca</strong>, o patrimônio a substituir é obrigatório e precisa ser um item de contrato da EMC desta filial.
+            Na <strong>Troca</strong>, a justificativa e o patrimônio a substituir são obrigatórios, e o patrimônio precisa ser um item de contrato da EMC desta filial.
             Na <strong>Aquisição</strong> de notebook, escolha o perfil; <strong>Intermediário</strong> e <strong>Alto Desempenho</strong> exigem a justificativa
             (na Troca não há perfil).
         </div>
@@ -192,7 +192,7 @@
             for (let n = 1; n <= qtd; n++) {
                 const key = `${tipo}-${n}`;
                 const perfil = values[`${key}__perfil`] || 'padrao';
-                const precisaJust = !troca && tipo === 'notebook' && PERFIS_JUSTIFICATIVA.includes(perfil);
+                const precisaJust = troca || (tipo === 'notebook' && PERFIS_JUSTIFICATIVA.includes(perfil));
                 const perfilCell = tipo === 'notebook'
                     ? `<select class="form-select form-select-sm" name="${key}__perfil" data-perfil aria-label="Perfil do notebook">
                         ${Object.entries(PERFIS).map(([k, v]) => `<option value="${k}" ${k === perfil ? 'selected' : ''}>${v}</option>`).join('')}
@@ -213,7 +213,7 @@
                     <td>${field(`${key}__nome`, 'maxlength="200" aria-label="Nome" autocomplete="off" data-matricula-nome')}</td>
                     ${troca ? '' : `<td>${perfilCell}</td>`}
                     ${troca ? `<td>${field(`${key}__patrimonio`, 'list="patrimonios-filial" maxlength="50" aria-label="Patrimônio a substituir" required')}</td>` : ''}
-                    <td>${field(`${key}__justificativa`, `maxlength="500" aria-label="Justificativa" data-justificativa ${precisaJust ? 'required placeholder="obrigatória neste perfil"' : 'placeholder="opcional"'}`)}</td>
+                    <td>${field(`${key}__justificativa`, `maxlength="500" aria-label="Justificativa" data-justificativa ${precisaJust ? `required placeholder="${troca ? 'obrigatória na Troca' : 'obrigatória neste perfil'}"` : 'placeholder="opcional"'}`)}</td>
                 </tr>`);
                 if (comMonitor) {
                     monitores++;

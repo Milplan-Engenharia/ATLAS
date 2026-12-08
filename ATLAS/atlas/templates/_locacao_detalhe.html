@@ -92,7 +92,11 @@
                         {% if s.parent_slot_id %}<div class="small text-secondary">monitor do desktop</div>{% endif %}</td>
                     <td>{{ s.colaborador or '—' }}
                         {% if s.perfil %}<div class="small"><span class="badge text-bg-light border">{{ s.perfil_label }}</span></div>{% endif %}
-                        {% if s.justificativa %}<div class="small text-secondary">Justificativa: {{ s.justificativa }}</div>{% endif %}</td>
+                        {% if can_edit_just and not s.parent_slot_id %}
+                        <label class="d-block small text-secondary mt-1" for="just-{{ s.id }}">Justificativa da troca</label>
+                        <textarea class="form-control form-control-sm text-start" form="just-form" id="just-{{ s.id }}" name="just_{{ s.id }}" rows="2"
+                                  maxlength="500" required style="min-width:260px">{{ s.justificativa or '' }}</textarea>
+                        {% elif s.justificativa %}<div class="small text-secondary">Justificativa: {{ s.justificativa }}</div>{% endif %}</td>
                     <td>{{ s.motivo_label }}{% if s.patrimonio_substituir %}<div class="small text-secondary">substitui {{ s.patrimonio_substituir }}</div>{% endif %}</td>
                     <td>
                         {% if editable and s.tipo in patrimonios_by_tipo and s.status != 'concluido' and not s.is_cancelled %}
@@ -140,6 +144,15 @@
     </div>
     {% endif %}
     </form>
+    {# Justificativas da Troca (os campos ficam na tabela, form="just-form"). Aprovar e Enviar à EMC
+       usam este mesmo formulário, para gravar junto o que foi digitado. #}
+    {% if can_edit_just %}
+    <form method="post" action="{{ url_for('locacao.justificativas', request_id=req.id) }}" id="just-form" class="d-flex flex-wrap gap-2 mb-3 align-items-center">
+        <input type="hidden" name="voltar" value="{{ back }}">
+        <button type="submit" class="btn btn-outline-primary btn-sm"><i class="bi bi-save me-1"></i>Salvar justificativas</button>
+        <span class="small text-secondary">A sede pode editar até o envio à EMC; o texto anterior fica no histórico.</span>
+    </form>
+    {% endif %}
     {% if is_sede %}
         {% for s in req.slots if s.patrimonio %}
         <form method="post" action="{{ url_for('locacao.vaga_sede', slot_id=s.id) }}" id="sede-{{ s.id }}"><input type="hidden" name="voltar" value="{{ back }}"></form>
@@ -157,7 +170,7 @@
         <div class="card-body d-flex flex-wrap gap-3 align-items-start">
             <form method="post" action="{{ url_for('locacao.aprovar', request_id=req.id) }}">
                 <input type="hidden" name="voltar" value="{{ back }}">
-                <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-check-lg me-1"></i>Aprovar e enviar à EMC</button>
+                <button type="submit" class="btn btn-success btn-sm"{% if can_edit_just %} form="just-form" formaction="{{ url_for('locacao.aprovar', request_id=req.id) }}"{% endif %}><i class="bi bi-check-lg me-1"></i>Aprovar e enviar à EMC</button>
             </form>
             <form method="post" action="{{ url_for('locacao.rejeitar', request_id=req.id) }}" class="flex-grow-1">
                 <input type="hidden" name="voltar" value="{{ back }}">
@@ -203,7 +216,7 @@
     {% if req.status == 'aprovada' %}
     <form method="post" action="{{ url_for('locacao.enviar_emc', request_id=req.id) }}">
         <input type="hidden" name="voltar" value="{{ back }}">
-        <button type="submit" class="btn btn-primary btn-sm"><i class="bi bi-send me-1"></i>Enviar à EMC</button>
+        <button type="submit" class="btn btn-primary btn-sm"{% if can_edit_just %} form="just-form" formaction="{{ url_for('locacao.enviar_emc', request_id=req.id) }}"{% endif %}><i class="bi bi-send me-1"></i>Enviar à EMC</button>
     </form>
     {% endif %}
     {% else %}<span class="me-auto"></span>{% endif %}

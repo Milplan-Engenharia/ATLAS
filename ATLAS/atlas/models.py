@@ -3264,6 +3264,7 @@ class RentalRequestEvent(db.Model):
         "aprovada": "Aprovada",
         "rejeitada": "Rejeitada",
         "reenviada": "Reenviada",
+        "justificativa": "Justificativa editada",
         "email": "E-mail à EMC",
         "email_erro": "Falha no e-mail à EMC",
         "vinculo": "Patrimônio vinculado",
