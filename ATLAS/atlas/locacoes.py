@@ -4,7 +4,8 @@
 Parte 1 — abertura, aprovação e envio à EMC
 - A solicitação tem linhas (tipo + quantidade: desktop, monitor, notebook, tablet) e uma vaga
   (RentalSlot) por unidade: colaborador (matrícula/nome, opcionais), motivo (Aquisição/Troca) e,
-  na Troca, o patrimônio a substituir (obrigatório, tem de ser item de contrato da EMC da filial).
+  na Troca, o patrimônio a substituir (obrigatório, tem de ser item de contrato da EMC da filial e do
+  mesmo tipo da vaga, pelo modelo: notebook só troca por notebook).
   Vaga sem colaborador torna a Observação obrigatória.
 - Cada desktop gera 1 monitor, a menos que o solicitante desmarque "Enviar monitor junto" na vaga
   do desktop (vem marcado): os monitores gerados viram uma linha automática, cada um
@@ -285,9 +286,8 @@ def validate(filial: str, data: RequestInput, user, allowed_filiais) -> list[str
             errors.append(f"{label}: na Troca, a justificativa é obrigatória.")
         if s.patrimonio_substituir:
             key = normalize_patrimonio(s.patrimonio_substituir)
-            if key not in by_pat:
-                errors.append(f"{label}: o patrimônio {s.patrimonio_substituir} não é um item de contrato da EMC "
-                              f"da filial {filial}.")
+            if problem := _patrimonio_problem(s.patrimonio_substituir, s.tipo, filial, by_pat):
+                errors.append(f"{label}: {problem}")
             elif key in seen:
                 errors.append(f"{label}: o patrimônio {s.patrimonio_substituir} já está em outra vaga ({seen[key]}).")
             else:
@@ -304,6 +304,20 @@ def validate(filial: str, data: RequestInput, user, allowed_filiais) -> list[str
         errors.append("Há vaga sem matrícula ou sem nome do colaborador: explique na Observação (por exemplo, "
                       "colaborador ainda não contratado ou equipamento de uso comum).")
     return errors
+
+
+def _patrimonio_problem(patrimonio: str, tipo: str, filial: str, by_pat: dict) -> str | None:
+    """Patrimônio a substituir na Troca: item de contrato da EMC da filial e do mesmo tipo da vaga
+    (pelo modelo do item). None = ok."""
+    item = by_pat.get(normalize_patrimonio(patrimonio))
+    if item is None:
+        return f"o patrimônio {patrimonio} não é um item de contrato da EMC da filial {filial}."
+    tipo_pat = device_type.rental_tipo(item.modelo)
+    if tipo_pat == tipo:
+        return None
+    return (f"o patrimônio {patrimonio} "
+            + (f"é um {TIPO_LABELS.get(tipo_pat, tipo_pat).lower()}" if tipo_pat else "não tem o tipo identificado")
+            + f" ({item.modelo or 'sem modelo'}); informe um patrimônio de {TIPO_LABELS.get(tipo, tipo).lower()}.")
 
 
 def de_acordo_required(data: RequestInput) -> bool:
@@ -503,6 +517,56 @@ def edit_justificativas(req: RentalRequest, values: dict[int, str], user) -> int
         slot.justificativa = new
         changed += 1
     return changed
+
+
+def can_edit_patrimonio_substituir(req: RentalRequest, user) -> bool:
+    """Sede corrige o patrimônio a substituir das vagas de Troca, em qualquer etapa (o e-mail à EMC
+    já saiu: o acerto com ela é feito por fora; a devolução usa o patrimônio corrigido)."""
+    return (not user.is_obra) and req.deleted_at is None and any(s.motivo == S.MOTIVO_TROCA for s in req.slots)
+
+
+def edit_patrimonios_substituir(req: RentalRequest, values: dict[int, str], user) -> int:
+    """Sede corrige o patrimônio a substituir: `values` = {id da vaga de Troca: patrimônio}. Mesmas
+    regras da solicitação (item de contrato da filial, mesmo tipo da vaga, sem repetir); o
+    anterior não pode estar numa devolução aberta. O anterior fica no histórico. Devolve quantas mudaram."""
+    if not values:
+        return 0
+    if not can_edit_patrimonio_substituir(req, user):
+        raise LocacaoError("Só a sede corrige o patrimônio a substituir, nas vagas de Troca.")
+    slots = {s.id: s for s in req.slots if s.motivo == S.MOTIVO_TROCA}
+    if any(sid not in slots for sid in values):
+        raise LocacaoError("Vaga de outra solicitação ou que não é de Troca.")
+    changes = {}
+    for sid, value in values.items():
+        slot, new = slots[sid], (value or "").strip()[:50]
+        if not new:
+            raise LocacaoError(f"{slot_name(slot)}: na Troca, informe o patrimônio a substituir.")
+        if normalize_patrimonio(new) != normalize_patrimonio(slot.patrimonio_substituir or ""):
+            changes[sid] = new
+    if not changes:
+        return 0
+    by_pat = contract_patrimonios(req.filial)
+    final = {s.id: changes.get(s.id, s.patrimonio_substituir) for s in slots.values()}
+    returns = _open_returns_by_patrimonio()
+    errors = []
+    for sid, new in changes.items():
+        slot = slots[sid]
+        if problem := _patrimonio_problem(new, slot.tipo, req.filial, by_pat):
+            errors.append(f"{slot_name(slot)}: {problem}")
+        elif any(o != sid and p and normalize_patrimonio(p) == normalize_patrimonio(new) for o, p in final.items()):
+            errors.append(f"{slot_name(slot)}: o patrimônio {new} já está em outra vaga desta solicitação.")
+        elif ret := returns.get(normalize_patrimonio(slot.patrimonio_substituir or "")):
+            errors.append(f"{slot_name(slot)}: o patrimônio {slot.patrimonio_substituir} já está na devolução "
+                          f"{ret.numero}; exclua essa devolução antes de corrigir.")
+    if errors:
+        raise LocacaoError(errors)
+    now = datetime.utcnow()
+    for sid, new in changes.items():
+        slot = slots[sid]
+        _event(req, "patrimonio_substituir", f"{slot_name(slot)}: de {slot.patrimonio_substituir} para {new}, "
+               f"por {user.full_name or user.username}.", user.username, slot=slot, at=now)
+        slot.patrimonio_substituir = new
+    return len(changes)
 
 
 def reject(req: RentalRequest, user, reason: str) -> None:

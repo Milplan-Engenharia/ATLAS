@@ -16,6 +16,7 @@ demais vagas, "De Acordo", histórico e as ações de cada perfil).
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 
+from atlas import device_type
 from atlas import locacoes as L
 from atlas.emc_lookup import branch_names
 from atlas.extensions import db
@@ -135,7 +136,8 @@ def _form_context(filial: str, req: RentalRequest | None = None, data: L.Request
         filiais=_filiais(), filial=filial, req=req, lines=lines, values=values, observacao=observacao, modalidade=modalidade,
         tipos=L.TIPOS, tipo_labels=L.TIPO_LABELS, motivos=RentalSlot.MOTIVO_LABELS,
         perfis=RentalSlot.PERFIL_LABELS, perfis_justificativa=list(RentalSlot.PERFIS_COM_JUSTIFICATIVA),
-        patrimonios=patrimonios, accept=L.DE_ACORDO_ACCEPT, max_mb=L.DE_ACORDO_MAX_BYTES // (1024 * 1024),
+        patrimonios=patrimonios, patrimonio_tipos={p.imobilizado: device_type.rental_tipo(p.modelo) for p in patrimonios},
+        accept=L.DE_ACORDO_ACCEPT, max_mb=L.DE_ACORDO_MAX_BYTES // (1024 * 1024),
         needs_approval=L.needs_approval(current_user), reposted=data is not None,
     )
 
@@ -209,6 +211,11 @@ def detalhe(request_id):
     for s in req.slots:
         if s.patrimonio:
             by_tipo.setdefault(s.tipo, []).append(s.patrimonio)
+    can_edit_pat = L.can_edit_patrimonio_substituir(req, current_user)
+    contrato_by_tipo = {}  # sugestões da correção do patrimônio a substituir, por tipo
+    if can_edit_pat:
+        for i in sorted(L.contract_patrimonios(req.filial).values(), key=lambda i: i.imobilizado):
+            contrato_by_tipo.setdefault(device_type.rental_tipo(i.modelo), []).append(i)
     return render_template(
         "_locacao_detalhe.html", req=req, slot=slot, timeline=L.slot_timeline(slot) if slot else None,
         tipo_labels=L.TIPO_LABELS, items=items, absolute=L.absolute_by_slot(req.slots),
@@ -216,6 +223,7 @@ def detalhe(request_id):
         children=L.children_by_parent(req), patrimonios_by_tipo=by_tipo,
         can_approve=L.can_approve(req, current_user), can_edit=L.can_edit(req, current_user),
         can_edit_just=L.can_edit_justificativa(req, current_user),
+        can_edit_pat=can_edit_pat, contrato_by_tipo=contrato_by_tipo,
         can_delete=L.can_delete(req, current_user), can_confirm=L.can_confirm_receipt(req, current_user),
         is_sede=not current_user.is_obra, slot_label=L.slot_label, slot_name=L.slot_name,
     )
@@ -251,6 +259,24 @@ def justificativas(request_id):
         _flash_error(exc)
         return _back(req)
     flash(f"Justificativa de {n} vaga(s) atualizada." if n else "Nenhuma mudança nas justificativas.", "success")
+    return _back(req)
+
+
+@bp.route("/<int:request_id>/patrimonios-substituir", methods=["POST"])
+@login_required
+def patrimonios_substituir(request_id):
+    """Sede: corrige o patrimônio a substituir das vagas de Troca (em qualquer etapa)."""
+    req = _request_or_404(request_id)
+    values = {int(k[4:]): v for k, v in request.form.items() if k.startswith("pat_") and k[4:].isdigit()}
+    try:
+        n = L.edit_patrimonios_substituir(req, values, current_user)
+        db.session.commit()
+    except L.LocacaoError as exc:
+        db.session.rollback()
+        _flash_error(exc)
+        return _back(req)
+    flash(f"Patrimônio a substituir corrigido em {n} vaga(s)." if n else "Nenhuma mudança no patrimônio a substituir.",
+          "success")
     return _back(req)
 
 

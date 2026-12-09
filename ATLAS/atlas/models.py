@@ -3283,6 +3283,7 @@ class RentalRequestEvent(db.Model):
         "rejeitada": "Rejeitada",
         "reenviada": "Reenviada",
         "justificativa": "Justificativa editada",
+        "patrimonio_substituir": "Patrimônio a substituir corrigido",
         "email": "E-mail à EMC",
         "email_erro": "Falha no e-mail à EMC",
         "vinculo": "Patrimônio vinculado",

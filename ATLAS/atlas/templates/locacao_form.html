@@ -85,14 +85,17 @@
         <div class="card-footer small text-secondary">
             Ao digitar a matrícula, o nome vem do cadastro de colaboradores (Protheus).
             Matrícula e nome não são obrigatórios; se alguma vaga ficar sem eles, explique na Observação.
-            Na <strong>Troca</strong>, a justificativa e o patrimônio a substituir são obrigatórios, e o patrimônio precisa ser um item de contrato da EMC desta filial.
+            Na <strong>Troca</strong>, a justificativa e o patrimônio a substituir são obrigatórios, e o patrimônio precisa ser um item de contrato da EMC desta filial do mesmo tipo da vaga (notebook troca por notebook).
             Na <strong>Aquisição</strong> de notebook, escolha o perfil; <strong>Intermediário</strong> e <strong>Alto Desempenho</strong> exigem a justificativa
             (na Troca não há perfil).
         </div>
     </div>
-    <datalist id="patrimonios-filial">
-        {% for p in patrimonios %}<option value="{{ p.imobilizado }}">{{ p.modelo or '' }}</option>{% endfor %}
+    {# Uma lista por tipo: a vaga de notebook só sugere notebooks (o servidor também confere). #}
+    {% for t in tipos %}
+    <datalist id="patrimonios-{{ t }}">
+        {% for p in patrimonios if patrimonio_tipos[p.imobilizado] == t %}<option value="{{ p.imobilizado }}">{{ p.modelo or '' }}</option>{% endfor %}
     </datalist>
+    {% endfor %}
 
     <div class="card mb-3">
         <div class="card-header"><h3 class="card-title fw-semibold">3. "De Acordo" e observação</h3></div>
@@ -212,7 +215,7 @@
                     <td>${field(`${key}__matricula`, 'maxlength="20" aria-label="Matrícula" inputmode="numeric" autocomplete="off" data-matricula-lookup')}</td>
                     <td>${field(`${key}__nome`, 'maxlength="200" aria-label="Nome" autocomplete="off" data-matricula-nome')}</td>
                     ${troca ? '' : `<td>${perfilCell}</td>`}
-                    ${troca ? `<td>${field(`${key}__patrimonio`, 'list="patrimonios-filial" maxlength="50" aria-label="Patrimônio a substituir" required')}</td>` : ''}
+                    ${troca ? `<td>${field(`${key}__patrimonio`, `list="patrimonios-${tipo}" maxlength="50" aria-label="Patrimônio a substituir" required`)}</td>` : ''}
                     <td>${field(`${key}__justificativa`, `maxlength="500" aria-label="Justificativa" data-justificativa ${precisaJust ? `required placeholder="${troca ? 'obrigatória na Troca' : 'obrigatória neste perfil'}"` : 'placeholder="opcional"'}`)}</td>
                 </tr>`);
                 if (comMonitor) {
@@ -220,7 +223,7 @@
                     rows.push(`<tr class="bg-body-tertiary" data-parent="${key}">
                         <td class="ps-4 small text-nowrap"><i class="bi bi-arrow-return-right me-1"></i>Monitor do desktop ${n}</td>
                         <td colspan="${troca ? 2 : 3}" class="small text-secondary">Mesmo colaborador do desktop ${n} (gerado automaticamente).</td>
-                        ${troca ? `<td>${field(`${key}-monitor__patrimonio`, 'list="patrimonios-filial" maxlength="50" placeholder="opcional: trocar o monitor" aria-label="Monitor a substituir"')}</td>` : ''}
+                        ${troca ? `<td>${field(`${key}-monitor__patrimonio`, 'list="patrimonios-monitor" maxlength="50" placeholder="opcional: trocar o monitor" aria-label="Monitor a substituir"')}</td>` : ''}
                         <td></td>
                     </tr>`);
                 }

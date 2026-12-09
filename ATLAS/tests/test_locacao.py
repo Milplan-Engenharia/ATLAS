@@ -903,6 +903,82 @@ class PerfilDeAcordoTests(LocacaoTestCase):
         self.assertEqual(L.validate("M.450", self._data([("notebook", 1)], slots), self.sede, ["M.450"]),
                          ["Notebook 1: na Troca, a justificativa é obrigatória."])
 
+    def test_troca_exige_patrimonio_do_mesmo_tipo(self):
+        db.session.add_all([
+            EmcContractItem(serie="SERIE0150003", serial_key="E0150003", numero_contrato="23240", imobilizado="150003",
+                            modelo="MONITOR DELL 24", nf_remessa="90001", data_inicio="2025-01-10"),
+            EmcContractItem(serie="SERIE0150004", serial_key="E0150004", numero_contrato="23240", imobilizado="150004",
+                            modelo="NOBREAK SMS 1200VA", nf_remessa="90001", data_inicio="2025-01-10"),
+            EmcContractItem(serie="SERIE0150005", serial_key="E0150005", numero_contrato="23240", imobilizado="150005",
+                            modelo="WS MOBILE DELL PRECISION 3591T", nf_remessa="90001", data_inicio="2025-01-10"),
+        ])
+        db.session.commit()
+
+        def errors(patrimonio, tipo="notebook", extra=None):
+            slots = {f"{tipo}-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca",
+                                   "patrimonio": patrimonio, "justificativa": "Tela quebrada."}, **(extra or {})}
+            return L.validate("M.450", self._data([(tipo, 1)], slots), self.sede, ["M.450"])
+
+        self.assertEqual(errors("150003"), ["Notebook 1: o patrimônio 150003 é um monitor (MONITOR DELL 24); "
+                                            "informe um patrimônio de notebook."])
+        self.assertIn("não tem o tipo identificado", errors("150004")[0])
+        self.assertEqual(errors("150005"), [])  # workstation móvel é notebook
+        self.assertEqual(errors("150001"), [])
+        # Monitor do desktop na Troca: só patrimônio de monitor.
+        self.assertTrue(any("Monitor 1 (monitor do desktop): o patrimônio 150001 é um notebook" in e
+                            for e in errors("150003", "desktop", {"desktop-1-monitor": {"patrimonio": "150001"}})))
+
+    def test_sede_corrige_patrimonio_a_substituir(self):
+        # Troca de notebook já enviada à EMC com o patrimônio de um monitor (antes da validação por tipo).
+        db.session.add_all([
+            EmcContractItem(serie="SERIE0150003", serial_key="E0150003", numero_contrato="23240", imobilizado="150003",
+                            modelo="MONITOR DELL 24", nf_remessa="90001", data_inicio="2025-01-10"),
+            EmcContractItem(serie="SERIE0150006", serial_key="E0150006", numero_contrato="23240", imobilizado="150006",
+                            modelo="NOTEBOOK DELL LATITUDE", nf_remessa="90001", data_inicio="2025-01-10"),
+        ])
+        db.session.commit()
+        req = self.create(self.sede, [("notebook", 1)], slots={"notebook-1": {
+            "matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca", "patrimonio": "150001",
+            "justificativa": "Tela quebrada."}})
+        self.assertTrue(L.send_to_emc(req, "teste").ok)
+        slot = req.slots[0]
+        slot.patrimonio_substituir = "150003"
+        db.session.commit()
+        url, campo = f"/locacao/{req.id}/patrimonios-substituir", f"pat_{slot.id}"
+
+        obra, sede = app.test_client(), app.test_client()
+        self.login(obra, self.obra)
+        self.login(sede, self.sede)
+        self.assertNotIn(campo, obra.get(f"/locacao/{req.id}/detalhe").get_data(as_text=True))
+        obra.post(url, data={campo: "150006"})
+        db.session.refresh(slot)
+        self.assertEqual(slot.patrimonio_substituir, "150003")
+        self.assertIn(campo, sede.get(f"/locacao/{req.id}/detalhe").get_data(as_text=True))
+
+        self.assertEqual(L.edit_patrimonios_substituir(req, {slot.id: "150003 "}, self.sede), 0)  # sem mudança
+        with self.assertRaises(L.LocacaoError) as ctx:  # mesmas regras da solicitação
+            L.edit_patrimonios_substituir(req, {slot.id: "150002"}, self.sede)
+        self.assertIn("não é um item de contrato", ctx.exception.errors[0])
+
+        # Patrimônio antigo numa devolução aberta: exclua a devolução antes.
+        ret = ReturnRequest(filial="M.450", filial_codigo="0450", requested_by="obra1", requested_at=datetime.utcnow())
+        ret.items.append(ReturnRequestItem(patrimonio="150003"))
+        db.session.add(ret)
+        db.session.commit()
+        sede.post(url, data={campo: "150006"})
+        db.session.refresh(slot)
+        self.assertEqual(slot.patrimonio_substituir, "150003")
+        ret.deleted_at = datetime.utcnow()
+        db.session.commit()
+
+        sede.post(url, data={campo: "150006"})
+        db.session.refresh(slot)
+        self.assertEqual(slot.patrimonio_substituir, "150006")
+        evento = req.events[-1]
+        self.assertEqual((evento.status, evento.slot_id), ("patrimonio_substituir", slot.id))
+        self.assertIn("de 150003 para 150006", evento.note)
+        self.assertEqual(L.edit_patrimonios_substituir(req, {slot.id: "150006"}, self.sede), 0)
+
     def test_sede_edita_justificativa_da_troca(self):
         slots = {"notebook-1": {"matricula": "90001", "nome": "Colaborador Teste", "motivo": "troca",
                                 "patrimonio": "150001", "justificativa": "Ruim."}}

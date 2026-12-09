@@ -57,6 +57,7 @@ SEDE_ONLY_ENDPOINTS = {
     "locacao.aprovar",
     "locacao.rejeitar",
     "locacao.justificativas",
+    "locacao.patrimonios_substituir",
     "locacao.enviar_emc",
     "locacao.email_preview",
     "locacao.encerrar_saldo",

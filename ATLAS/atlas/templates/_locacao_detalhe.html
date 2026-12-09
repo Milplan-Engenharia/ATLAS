@@ -153,6 +153,33 @@
         <span class="small text-secondary">A sede pode editar até o envio à EMC; o texto anterior fica no histórico.</span>
     </form>
     {% endif %}
+    {# Correção do patrimônio a substituir (sede, vagas de Troca, qualquer etapa). #}
+    {% if can_edit_pat %}
+    <details class="mb-3" id="corrigir-substituir">
+        <summary class="small fw-semibold">Corrigir patrimônio a substituir (Troca)</summary>
+        <form method="post" action="{{ url_for('locacao.patrimonios_substituir', request_id=req.id) }}" class="mt-2">
+            <input type="hidden" name="voltar" value="{{ back }}">
+            <table class="table table-sm align-middle mb-2" style="max-width:720px">
+                <thead class="table-light"><tr><th>Vaga</th><th>Atual</th><th>Correto</th></tr></thead>
+                <tbody>
+                {% for s in req.slots if s.motivo == 'troca' %}
+                <tr><td class="text-nowrap">{{ slot_name(s) }}</td>
+                    <td class="fw-semibold">{{ s.patrimonio_substituir or '—' }}</td>
+                    <td><input type="text" class="form-control form-control-sm" name="pat_{{ s.id }}" value="{{ s.patrimonio_substituir or '' }}"
+                               list="pat-sub-{{ s.tipo }}" maxlength="50" required aria-label="Patrimônio a substituir de {{ slot_name(s) }}"></td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            {% for t, itens in contrato_by_tipo.items() if t %}
+            <datalist id="pat-sub-{{ t }}">{% for i in itens %}<option value="{{ i.imobilizado }}">{{ i.modelo or '' }}</option>{% endfor %}</datalist>
+            {% endfor %}
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                <button type="submit" class="btn btn-outline-primary btn-sm"><i class="bi bi-save me-1"></i>Salvar patrimônios</button>
+                <span class="small text-secondary">Item de contrato da EMC desta filial, do mesmo tipo da vaga. O anterior fica no histórico; a devolução pendente passa a pedir o corrigido.</span>
+            </div>
+        </form>
+    </details>
+    {% endif %}
     {% if is_sede %}
         {% for s in req.slots if s.patrimonio %}
         <form method="post" action="{{ url_for('locacao.vaga_sede', slot_id=s.id) }}" id="sede-{{ s.id }}"><input type="hidden" name="voltar" value="{{ back }}"></form>
