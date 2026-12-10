@@ -15,10 +15,9 @@
 
 {% call filter_card(url_for('registro.solicitacoes'), url_for('registro.solicitacoes'), filters,
                     extra_active=[date_from, date_to]|select|list|length) %}
-    {{ choice_filter('event', 'Evento', filter_options.event, filters.event) }}
     {{ text_filter('patrimonio', 'Patrimônio', filters.patrimonio) }}
     {{ text_filter('serie', 'Número de série', filters.serie) }}
-    {{ text_filter('device_name', 'Máquina', filters.device_name) }}
+    {{ choice_filter('event', 'Evento', filter_options.event, filters.event) }}
     {{ text_filter('submitted_by', 'Enviada por', filters.submitted_by) }}
     {{ text_filter('performed_by', 'Responsável', filters.performed_by) }}
     {{ date_filter('date_from', 'Data de', date_from) }}

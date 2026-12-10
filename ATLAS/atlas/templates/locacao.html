@@ -54,11 +54,11 @@
 
 {% if reqs %}
     {% call filter_card(url_for('locacao.index'), url_for('locacao.index'), filters, hidden={'filtrado': 1}) %}
-        {{ text_filter('solicitacao', 'Solicitação (LOC-...)', filters.solicitacao) }}
-        {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
-        {{ choice_filter('tipo', 'Tipo', filter_options.tipo, filters.tipo) }}
-        {{ text_filter('colaborador', 'Colaborador (matrícula ou nome)', filters.colaborador) }}
         {{ text_filter('patrimonio', 'Patrimônio (recebido ou a substituir)', filters.patrimonio) }}
+        {{ text_filter('colaborador', 'Usuário (matrícula ou nome)', filters.colaborador) }}
+        {{ choice_filter('filial', 'Filial / Obra', filter_options.filial, filters.filial) }}
+        {{ text_filter('solicitacao', 'Solicitação (LOC-...)', filters.solicitacao) }}
+        {{ choice_filter('tipo', 'Tipo', filter_options.tipo, filters.tipo) }}
         {{ text_filter('solicitante', 'Solicitante', filters.solicitante) }}
         {{ choice_filter('status', 'Status da vaga', filter_options.status, filters.status) }}
         {{ choice_filter('situacao', 'Situação da solicitação', filter_options.situacao, filters.situacao) }}

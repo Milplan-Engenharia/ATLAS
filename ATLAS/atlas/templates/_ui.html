@@ -40,15 +40,36 @@
     </div>
 {% endmacro %}
 
-{# Selo da última ação de bloqueio/desbloqueio de uma máquina. #}
-{# show_module: mostra em qual tela do ATLAS foi a ação (Dispositivos > Geral, que reúne todas). #}
-{% macro last_action(audit, label, show_module=False) %}
+{# Coluna "Última ação": a última ação executada sobre a máquina em qualquer módulo do ATLAS
+   (block_actions.latest_audit_by_device) — "Bloqueio" ou "Desbloqueio", com a data embaixo.
+   Quem fez e em qual módulo ficam na dica e nos detalhes da linha (last_action_detail). #}
+{% macro last_action(audit, label) %}
     {% if audit %}
-        <span class="badge {{ 'text-bg-success' if audit.status == 'success' else 'text-bg-danger' }}"
-              title="{{ audit.error_message or ('por ' ~ audit.performed_by ~ ' em ' ~ module_label(audit.module)) }}">{{ label }}</span>
-        <div class="small text-secondary">{{ audit.created_at|brt('%d/%m %H:%M') }}{% if show_module %} · {{ module_label(audit.module) }}{% endif %}</div>
+        <span class="badge {{ 'text-bg-danger' if audit.action == 'freeze' else 'text-bg-success' }}"
+              title="{{ label }} por {{ audit.performed_by }} em {{ module_label(audit.module) }}, {{ audit.created_at|brt('%d/%m/%Y %H:%M') }}">
+            <i class="bi {{ 'bi-lock-fill' if audit.action == 'freeze' else 'bi-unlock' }} me-1"></i>{{ label }}</span>
+        <div class="small text-secondary text-nowrap">{{ audit.created_at|brt('%d/%m/%Y') }}</div>
     {% else %}
         <span class="text-secondary">—</span>
+    {% endif %}
+{% endmacro %}
+
+{# Bloco "Última ação" das linhas expandidas: quem bloqueou/desbloqueou, em qual módulo, data e hora. #}
+{% macro last_action_detail(audit, label) %}
+    <div class="fw-semibold mb-1"><i class="bi bi-lock me-1"></i>Última ação</div>
+    {% if audit %}
+    <dl class="row mb-0">
+        <dt class="col-5 text-secondary fw-normal">Ação</dt>
+        <dd class="col-7 mb-1"><span class="badge {{ 'text-bg-danger' if audit.action == 'freeze' else 'text-bg-success' }}">{{ label }}</span></dd>
+        <dt class="col-5 text-secondary fw-normal">{{ 'Bloqueada por' if audit.action == 'freeze' else 'Desbloqueada por' }}</dt>
+        <dd class="col-7 mb-1">{{ audit.performed_by or '—' }}</dd>
+        <dt class="col-5 text-secondary fw-normal">Módulo</dt>
+        <dd class="col-7 mb-1">{{ module_label(audit.module) }}</dd>
+        <dt class="col-5 text-secondary fw-normal">Data e hora</dt>
+        <dd class="col-7 mb-1">{{ audit.created_at|brt('%d/%m/%Y %H:%M') }}</dd>
+    </dl>
+    {% else %}
+    <div class="text-secondary">Nenhum bloqueio ou desbloqueio feito pelo ATLAS.</div>
     {% endif %}
 {% endmacro %}
 

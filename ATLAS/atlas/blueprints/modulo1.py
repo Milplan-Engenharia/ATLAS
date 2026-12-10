@@ -36,7 +36,6 @@ NAME_PATTERN = re.compile(r"^EMC-?\d+$")
 
 # Colunas filtráveis na listagem (mesmo padrão a repetir nos módulos 2 e 3).
 FILTER_COLUMNS = [
-    "device_name",
     "serial_number",
     "current_username",
     "filial",
@@ -84,7 +83,7 @@ def index():
     emc_sync_state = SyncState.query.filter_by(source="emc").first()
 
     devices = _listed_devices(visao)
-    latest_audit = latest_audit_by_device("modulo1")
+    latest_audit = latest_audit_by_device()
     total_count = len(devices)
     situacao_by_device = {d.device_uid: _situacao(d) for d in devices}
     nonconforming_count = sum(1 for v in situacao_by_device.values() if v == SITUACAO_INCONFORME)
@@ -103,7 +102,6 @@ def index():
         "last_action": choice_options(LAST_ACTION_LABELS, none_label="Nenhuma ação"),
     }
     getters = {
-        "device_name": lambda d: d.device_name,
         "serial_number": lambda d: d.serial_number,
         "current_username": lambda d: d.current_username,
         "filial": lambda d: filial_by_device.get(d.device_uid),

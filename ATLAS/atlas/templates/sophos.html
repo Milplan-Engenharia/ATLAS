@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_filters.html" import text_filter, choice_filter %}
-{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state, visao_switch, last_action with context %}
+{% from "_ui.html" import absolute_hint, info_box, filter_card, empty_state, visao_switch, last_action, last_action_detail with context %}
 {% from "_listagem.html" import sync_info with context %}
 {% block title %}Endpoint de Segurança{% endblock %}
 {% block page_subtitle %}
@@ -34,17 +34,18 @@
 </div>
 {% endif %}
 
-{% macro counter(situacao, icon, note='') %}
+{% macro counter(situacao, icon, note='', color=None) %}
     {% set args = {'visao': 'todos', 'f_situacao': situacao} if situacao in ('Protegida', 'Sem inventário') else {'f_situacao': situacao} %}
     <a href="{{ url_for('sophos.index', **args) }}" class="text-reset text-decoration-none d-block h-100" title="Filtrar: {{ situacao }}">
-        {{ info_box(icon, sophos_mod.SITUACAO_COLORS[situacao], situacao, counts[situacao] if sophos_state and sophos_state.last_synced_at else '—', note) }}
+        {{ info_box(icon, color or sophos_mod.SITUACAO_COLORS[situacao], situacao, counts[situacao] if sophos_state and sophos_state.last_synced_at else '—', note) }}
     </a>
 {% endmacro %}
-<div class="row g-3 mb-3">
-    <div class="col-6 col-lg-3">{{ counter('Sem Sophos', 'bi-shield-x', 'No Easy Inventory, sem Sophos') }}</div>
-    <div class="col-6 col-lg-3">{{ counter('Sophos com problema', 'bi-shield-exclamation', 'Saúde, serviço, adulteração ou sem comunicar há +' ~ cfg.stale_days ~ ' dias') }}</div>
-    <div class="col-6 col-lg-3">{{ counter('Sem inventário', 'bi-question-circle', 'Sem Easy Inventory e sem Sophos') }}</div>
-    <div class="col-6 col-lg-3">{{ counter('Protegida', 'bi-shield-check') }}</div>
+<div class="row row-cols-2 row-cols-lg-5 g-3 mb-3">
+    <div class="col">{{ counter('Sem Sophos', 'bi-shield-x', 'No Easy Inventory, sem Sophos') }}</div>
+    <div class="col">{{ counter('Sophos com problema', 'bi-shield-exclamation', 'Saúde, serviço, adulteração ou sem comunicar há +' ~ cfg.stale_days ~ ' dias') }}</div>
+    <div class="col">{{ counter(sem_contrato_emc, 'bi-file-earmark-x', 'Série não encontrada na API da EMC', 'info') }}</div>
+    <div class="col">{{ counter('Sem inventário', 'bi-question-circle', 'Sem Easy Inventory e sem Sophos') }}</div>
+    <div class="col">{{ counter('Protegida', 'bi-shield-check') }}</div>
 </div>
 
 <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
@@ -61,16 +62,15 @@
         </div>
     </div>
     {{ visao_switch(visao, switch_url_inconformidades, switch_url_todos,
-                    'Máquinas sem Sophos ou com o Sophos com problema.', 'Todas as máquinas com agente ativo, com a situação de cada uma.') }}
+                    'Máquinas sem Sophos, com o Sophos com problema ou sem contrato EMC.', 'Todas as máquinas com agente ativo, com a situação de cada uma.') }}
 </div>
 
 {% if sophos_state and sophos_state.last_synced_at %}
     {% call filter_card(url_for('sophos.index'), url_for('sophos.index', **visao_hidden), filters, hidden=visao_hidden) %}
-        {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
+        {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
         {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
         {{ text_filter('current_username', 'Usuário', filters.current_username) }}
-        {{ choice_filter('filial', 'Filial / obra', filter_options.filial, filters.filial) }}
-        {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+        {{ choice_filter('filial', 'Filial / Obra', filter_options.filial, filters.filial) }}
         {{ choice_filter('situacao', 'Situação', filter_options.situacao, filters.situacao) }}
         {{ choice_filter('motivo', 'Problema', filter_options.motivo, filters.motivo) }}
         {{ choice_filter('last_action', 'Última ação', filter_options.last_action, filters.last_action) }}
@@ -84,7 +84,7 @@
     <div class="card mb-0">
         <div class="card-header">
             <h3 class="card-title fw-semibold">Máquinas</h3>
-            <div class="card-tools small text-secondary">{{ devices|length }} de {{ total_count }} máquina(s){{ ' sem Sophos ou com problema' if visao == 'inconformidades' }} · clique na linha para ver os detalhes</div>
+            <div class="card-tools small text-secondary">{{ devices|length }} de {{ total_count }} máquina(s){{ ' sem Sophos, com problema ou sem contrato EMC' if visao == 'inconformidades' }} · clique na linha para ver os detalhes</div>
         </div>
         <div class="card-body p-0 table-scroll">
             <table class="table table-hover table-sm align-middle mb-0 table-atlas">
@@ -98,7 +98,6 @@
                         <th>Filial</th>
                         <th>Patrimônio</th>
                         <th>Situação</th>
-                        <th>Desde</th>
                         <th>Último contato (Sophos)</th>
                         <th>Última ação</th>
                     </tr>
@@ -119,17 +118,18 @@
                         <td>
                             {% if s %}
                             <span class="badge text-bg-{{ sophos_mod.SITUACAO_COLORS[s.situacao] }}">{{ s.situacao }}</span>
-                            {% if s.motivos %}<div class="small text-secondary">{{ s.motivos_text }}</div>{% endif %}
-                            {% else %}<span class="text-secondary">—</span>{% endif %}
-                        </td>
-                        <td class="small text-nowrap" title="{{ 'Histórico desde ' ~ first_history_at|brt('%d/%m/%Y') if first_history_at }}">
-                            {% if d.device_uid in since %}{{ 'desde pelo menos ' if first_history_at and since[d.device_uid] <= first_history_at }}{{ since[d.device_uid]|brt('%d/%m/%Y') }}{% else %}—{% endif %}
+                            {% endif %}
+                            {% if d.device_uid in no_emc %}
+                            <span class="badge text-bg-info" title="A série desta máquina não aparece em nenhum item de contrato da API da EMC">{{ sem_contrato_emc }}</span>
+                            {% endif %}
+                            {% if s and s.motivos %}<div class="small text-secondary">{{ s.motivos_text }}</div>{% endif %}
+                            {% if not s and d.device_uid not in no_emc %}<span class="text-secondary">—</span>{% endif %}
                         </td>
                         <td class="small text-nowrap">{{ e.last_seen_at|brt if e and e.last_seen_at else '—' }}</td>
                         <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
                     </tr>
                     <tr class="device-detail-row d-none" id="sophos-detail-{{ loop.index }}">
-                        <td colspan="{{ 10 if readonly else 11 }}" class="p-0 td-detalhe">
+                        <td colspan="{{ 9 if readonly else 10 }}" class="p-0 td-detalhe">
                             {% set p = parsed(e) %}
                             <div class="device-detail bg-body-tertiary px-3 py-2 small">
                                 <div class="row g-3">
@@ -145,8 +145,13 @@
                                                 <span class="text-secondary">· ameaças: {{ sophos_mod.HEALTH_LABELS.get(e.health_threats, e.health_threats or '—') }} · serviços: {{ sophos_mod.HEALTH_LABELS.get(e.health_services, e.health_services or '—') }}</span></dd>
                                             <dt class="col-5 text-secondary fw-normal">Proteção contra adulteração</dt><dd class="col-7 mb-1">{% if e.tamper_protection is none %}—{% elif e.tamper_protection %}Ligada{% else %}<span class="text-danger fw-semibold">Desligada</span>{% endif %}</dd>
                                             <dt class="col-5 text-secondary fw-normal">Grupo</dt><dd class="col-7 mb-1">{{ e.group_name or '—' }}</dd>
+                                            {# Políticas compactas: as específicas como selos (tipo na dica); as base numa linha só. #}
+                                            {% set specific = p.policies|rejectattr('base')|list %}
+                                            {% set base = p.policies|selectattr('base')|list %}
                                             <dt class="col-5 text-secondary fw-normal">Política(s)</dt><dd class="col-7 mb-1">
-                                                {% for pol in p.policies %}<div>{{ pol.name }} <span class="text-secondary">({{ pol.type }}{{ ', base' if pol.base }})</span></div>{% else %}—{% endfor %}</dd>
+                                                {% for pol in specific %}<span class="badge text-bg-light border fw-normal me-1" title="{{ pol.type }}">{{ pol.name }}</span>{% endfor %}
+                                                {% if base %}<span class="text-secondary" title="{{ base|map(attribute='type')|join(', ') }}">{{ 'demais: ' if specific }}base ({{ base|length }} tipo(s))</span>{% endif %}
+                                                {% if not p.policies %}—{% endif %}</dd>
                                             <dt class="col-5 text-secondary fw-normal">S.O. / IP</dt><dd class="col-7 mb-1">{{ e.os_name or '—' }}{% if e.ipv4 %} · {{ e.ipv4 }}{% endif %}</dd>
                                         </dl>
                                         {% elif s and s.situacao == 'Sem Sophos' %}
@@ -157,11 +162,11 @@
                                     </div>
                                     <div class="col-12 col-lg-4">
                                         {% if e %}
-                                        <div class="fw-semibold mb-1"><i class="bi bi-box-seam me-1"></i>Produtos</div>
-                                        {% for prod in p.products %}<div>{{ sophos_mod.PRODUCT_LABELS.get(prod.code, prod.code) }} <span class="text-secondary">{{ prod.version or '' }}{{ ' · ' ~ prod.status if prod.status and prod.status != 'installed' }}</span></div>{% else %}<div class="text-secondary">—</div>{% endfor %}
-                                        <div class="fw-semibold mt-2 mb-1"><i class="bi bi-gear me-1"></i>Serviços</div>
+                                        <div class="fw-semibold mb-1"><i class="bi bi-gear me-1"></i>Serviços</div>
                                         {% for svc in p.services %}<div>{{ svc.name }} — <span class="{{ 'text-danger fw-semibold' if svc.status in ('stopped', 'missing') else 'text-secondary' }}">{{ sophos_mod.SERVICE_LABELS.get(svc.status, svc.status) }}</span></div>{% else %}<div class="text-secondary">—</div>{% endfor %}
+                                        <div class="mt-2"></div>
                                         {% endif %}
+                                        {{ last_action_detail(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}
                                     </div>
                                     <div class="col-12 col-lg-3">
                                         <div class="fw-semibold mb-1"><i class="bi bi-clock-history me-1"></i>Histórico da situação</div>

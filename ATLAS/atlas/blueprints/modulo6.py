@@ -74,7 +74,6 @@ VISAO_TODOS = "todos"
 
 # Colunas filtráveis (as do Módulo 1 + software; "situacao" só na visão "todos").
 FILTER_COLUMNS = [
-    "device_name",
     "serial_number",
     "current_username",
     "filial",
@@ -172,7 +171,7 @@ def _build_listing(visao: str):
         devices = [d for d in devices if summaries[d.device_uid].blacklisted]
     total_count = len(devices)
 
-    latest_audit = latest_audit_by_device(MODULE_ID)
+    latest_audit = latest_audit_by_device()
     filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
     last_action_by_device = {uid: last_action_label(audit) for uid, audit in latest_audit.items()}
 
@@ -192,7 +191,6 @@ def _build_listing(visao: str):
         return "\n".join(summary.visible_names)
 
     getters = {
-        "device_name": lambda d: d.device_name,
         "serial_number": lambda d: d.serial_number,
         "current_username": lambda d: d.current_username,
         "filial": lambda d: filial_by_device.get(d.device_uid),

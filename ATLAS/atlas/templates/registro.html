@@ -15,11 +15,10 @@
 {{ registro_tabs('bloqueios') }}
 {% call filter_card(url_for('registro.index'), url_for('registro.index'), filters,
                     extra_active=[date_from, date_to]|select|list|length) %}
-    {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
-    {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
-    {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
-    {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
     {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+    {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
+    {{ text_filter('current_username', 'Usuário', filters.current_username) }}
+    {{ choice_filter('filial', 'Filial / Obra', filter_options.filial, filters.filial) }}
     {{ choice_filter('module', 'Módulo', filter_options.module, filters.module) }}
     {{ choice_filter('action', 'Ação', filter_options.action, filters.action) }}
     {{ choice_filter('status', 'Status', filter_options.status, filters.status) }}

@@ -137,8 +137,7 @@
         {% call filter_card(url_for('geral.index'), url_for('geral.index', visao='solicitacoes'), filters, hidden={'visao': 'solicitacoes'}) %}
             {{ text_filter('patrimonio', 'Patrimônio', filters.patrimonio) }}
             {{ text_filter('serie', 'Número de série', filters.serie) }}
-            {{ text_filter('device_name', 'Máquina', filters.device_name) }}
-            {{ text_filter('colaborador', 'Colaborador (nome ou matrícula)', filters.colaborador) }}
+            {{ text_filter('colaborador', 'Usuário (nome ou matrícula)', filters.colaborador) }}
             {{ text_filter('submitted_by', 'Enviada por', filters.submitted_by) }}
             {{ choice_filter('origem', 'Origem', filter_options.origem, filters.origem) }}
             {{ choice_filter('status', 'Situação', filter_options.status, filters.status) }}
@@ -161,12 +160,11 @@
 {% else %}
     {% if total_count %}
         {% call filter_card(url_for('geral.index'), url_for('geral.index'), filters) %}
-            {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
-            {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
-            {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
-            {{ choice_filter('os_name', 'S.O.', filter_options.os_name, filters.os_name) }}
-            {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
             {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+            {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
+            {{ text_filter('current_username', 'Usuário', filters.current_username) }}
+            {{ choice_filter('filial', 'Filial / Obra', filter_options.filial, filters.filial) }}
+            {{ choice_filter('os_name', 'S.O.', filter_options.os_name, filters.os_name) }}
             {{ text_filter('ip', 'IP (local ou público)', filters.ip) }}
             {{ choice_filter('last_action', 'Última ação', filter_options.last_action, filters.last_action) }}
         {% endcall %}

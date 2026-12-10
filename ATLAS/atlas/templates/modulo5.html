@@ -276,12 +276,11 @@
             {% if total_count %}
                 {% call filter_card(url_for('modulo5.index'), url_for('modulo5.index', **form_hidden), filters,
                                     hidden=form_hidden) %}
-                    {{ text_filter('device_name', 'Nome da máquina', filters.device_name) }}
-                    {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
-                    {{ text_filter('current_username', 'Usuário logado', filters.current_username) }}
-                    {{ choice_filter('tipo', 'Tipo', filter_options.tipo, filters.tipo) }}
-                    {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
                     {{ text_filter('imobilizado', 'Patrimônio', filters.imobilizado) }}
+                    {{ text_filter('serial_number', 'Número de série', filters.serial_number) }}
+                    {{ text_filter('current_username', 'Usuário', filters.current_username) }}
+                    {{ choice_filter('filial', 'Filial / Obra', filter_options.filial, filters.filial) }}
+                    {{ choice_filter('tipo', 'Tipo', filter_options.tipo, filters.tipo) }}
                     {{ choice_filter('last_action', 'Última ação', filter_options.last_action, filters.last_action) }}
                 {% endcall %}
             {% endif %}

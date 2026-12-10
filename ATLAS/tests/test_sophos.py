@@ -45,7 +45,7 @@ from atlas.extensions import db  # noqa: E402
 from atlas.mac_address import is_virtual_mac, macs_from, normalize_mac  # noqa: E402
 from atlas.models import (  # noqa: E402
     Device, EasyInventoryComputer, EmcContractBranch, EmcContractItem, InconformityReportBranch, SophosEndpoint,
-    SophosStatusPeriod, SophosSyncLog, SyncState, User,
+    AuditLog, SophosStatusPeriod, SophosSyncLog, SyncState, User,
 )
 from atlas.sophos_client import SophosApiError, SophosClient  # noqa: E402
 
@@ -69,7 +69,7 @@ class SophosTests(unittest.TestCase):
         self.ctx = app.app_context()
         self.ctx.push()
         for model in (SophosEndpoint, SophosStatusPeriod, SophosSyncLog, EasyInventoryComputer, Device, SyncState,
-                      EmcContractItem, EmcContractBranch, InconformityReportBranch):
+                      EmcContractItem, EmcContractBranch, InconformityReportBranch, AuditLog):
             model.query.delete()
         db.session.commit()
         cfg = S.get_config()
@@ -233,8 +233,33 @@ class SophosTests(unittest.TestCase):
 
     # --- tela ----------------------------------------------------------------------------
 
+    def test_last_action_any_module_success_only(self):
+        from atlas.block_actions import last_action_label, latest_audit_by_device
+
+        now = datetime.utcnow()
+        db.session.add(AuditLog(module="modulo4", action="freeze", device_uid="uid1", performed_by="ana", status="success",
+                                created_at=now - timedelta(hours=2)))
+        # Falha posterior em outro módulo: não muda a máquina, então não vira a "última ação".
+        db.session.add(AuditLog(module="sophos", action="remove-freeze", device_uid="uid1", performed_by="bia",
+                                status="failed", created_at=now - timedelta(hours=1)))
+        db.session.add(AuditLog(module="modulo1", action="freeze", device_uid="uid2", performed_by="ana", status="success",
+                                created_at=now - timedelta(hours=3)))
+        db.session.add(AuditLog(module="sophos", action="remove-freeze", device_uid="uid2", performed_by="caio",
+                                status="success", created_at=now - timedelta(hours=1)))
+        db.session.commit()
+        latest = latest_audit_by_device()
+        self.assertEqual((latest["uid1"].module, last_action_label(latest["uid1"])), ("modulo4", "Bloqueio"))
+        self.assertEqual((latest["uid2"].performed_by, last_action_label(latest["uid2"])), ("caio", "Desbloqueio"))
+        self.assertNotIn("uid3", latest)
+
     def test_screen_and_csv(self):
         self._sync([endpoint("e1", "NB-OBRA-01", [MAC_A])])
+        # Só NB-SEM-NADA (SER005) fica fora da EMC.
+        for serial in ("SER001", "SER002", "SER003", "SER004"):
+            db.session.add(EmcContractItem(serie="XX" + serial, serial_key=serial[-8:], numero_contrato="C1"))
+        db.session.add(AuditLog(module="modulo4", action="freeze", device_uid="uid3", performed_by="ana.analista",
+                                status="success"))
+        db.session.commit()
         user = User.query.filter_by(username="sophos-admin").first()
         if user is None:
             user = User(username="sophos-admin", is_admin=True)
@@ -252,6 +277,28 @@ class SophosTests(unittest.TestCase):
         html = page.get_data(as_text=True)
         self.assertIn("NB-OBRA-01", html)
         self.assertIn("Sem Sophos", html)
+        self.assertIn("Sem contrato EMC", html)
+        self.assertNotIn("<th>Desde</th>", html)
+        self.assertNotIn("Produtos", html)
+        self.assertNotIn("f_device_name", html)
+        filtros = html[html.index("atlas-filterbar"):]
+        self.assertLess(filtros.index("Patrimônio"), filtros.index("Número de série"))
+        self.assertLess(filtros.index("Número de série"), filtros.index("Usuário"))
+        self.assertLess(filtros.index("Usuário"), filtros.index("Filial / Obra"))
+        # Última ação feita em outro módulo aparece aqui, com quem fez e o módulo nos detalhes.
+        self.assertIn("ana.analista", html)
+        self.assertIn("Bloqueada por", html)
+        sem_emc = client.get("/sophos/?visao=todos&f_situacao=Sem+contrato+EMC").get_data(as_text=True)
+        self.assertIn("NB-SEM-NADA", sem_emc)
+        self.assertNotIn("DT-SEDE-03", sem_emc)
+        self.assertIn("NB-SEM-NADA", client.get("/sophos/").get_data(as_text=True))  # entra na visão inconformidades
+        geral = client.get("/geral/").get_data(as_text=True)
+        self.assertIn("Bloqueada por", geral)
+        self.assertNotIn("f_device_name", geral)
+        for url in ("/modulo1/?visao=todos", "/modulo4/?visao=todos", "/registro/", "/registro/solicitacoes"):
+            resp = client.get(url)
+            self.assertEqual(resp.status_code, 200, url)
+            self.assertNotIn("f_device_name", resp.get_data(as_text=True), url)
         csv_text = client.get("/sophos/exportar.csv").get_data(as_text=True)
         self.assertIn("DT-SEDE-03", csv_text)
         self.assertNotIn("NB-OBRA-01;", csv_text)  # protegida não entra na visão inconformidades

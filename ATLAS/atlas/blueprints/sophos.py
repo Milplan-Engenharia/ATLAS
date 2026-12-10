@@ -10,9 +10,9 @@ from flask_login import current_user, login_required
 
 from atlas import sophos
 from atlas.block_actions import LAST_ACTION_LABELS, freeze_devices, last_action_label, latest_audit_by_device, remove_freeze
-from atlas.emc_lookup import branch_names, build_emc_columns_by_device
+from atlas.emc_lookup import branch_names, build_emc_columns_by_device, build_emc_info_by_serial, normalize_serial_key
 from atlas.extensions import db
-from atlas.models import AbsoluteCredential, Device, SophosEndpoint
+from atlas.models import AbsoluteCredential, Device, EmcContractItem, SophosEndpoint
 from atlas.obras import devices_for_user, filial_choices
 from atlas.table_filters import apply_filters, choice_options, read_filters_from_args
 from atlas.visao import VISAO_INCONFORMIDADES, VISAO_TODOS, switch_url, visao_args, visao_from
@@ -20,9 +20,21 @@ from atlas.visao import VISAO_INCONFORMIDADES, VISAO_TODOS, switch_url, visao_ar
 MODULE = "sophos"
 bp = Blueprint(MODULE, __name__, url_prefix="/sophos")
 
-FILTER_COLUMNS = ["device_name", "serial_number", "current_username", "filial", "imobilizado", "situacao", "motivo",
-                  "last_action"]
+# Ordem padrão dos filtros do ATLAS: Patrimônio, Número de série, Usuário, Filial/Obra; depois os do módulo.
+FILTER_COLUMNS = ["imobilizado", "serial_number", "current_username", "filial", "situacao", "motivo", "last_action"]
 CHOICE_COLUMNS = ("filial", "situacao", "motivo", "last_action")
+
+# Situação extra (além da do Sophos): a série da máquina não aparece em nenhum item de contrato da EMC.
+SEM_CONTRATO_EMC = "Sem contrato EMC"
+
+
+def _without_emc_contract(devices) -> set[str]:
+    """device_uid das máquinas cuja série (últimos 8 dígitos) não está no cache da API da EMC.
+    Vazio enquanto a EMC nunca foi atualizada, para não marcar todas as máquinas."""
+    if not EmcContractItem.query.first():
+        return set()
+    emc = build_emc_info_by_serial()
+    return {d.device_uid for d in devices if normalize_serial_key(d.serial_number) not in emc}
 
 
 def _index_url(visao: str) -> str:
@@ -30,12 +42,24 @@ def _index_url(visao: str) -> str:
 
 
 def _rows(visao: str):
-    """(máquinas visíveis ao usuário, situação de cada uma), na visão pedida."""
+    """(máquinas visíveis ao usuário, situação de cada uma, sem contrato EMC), na visão pedida."""
     devices = devices_for_user(Device.active_query().order_by(Device.device_name.asc()).all())
     current = sophos.situations(devices)
+    no_emc = _without_emc_contract(devices)
     if visao == VISAO_INCONFORMIDADES:
-        devices = [d for d in devices if current.get(d.device_uid) and current[d.device_uid].situacao in sophos.INCONFORMES]
-    return devices, current
+        devices = [d for d in devices if _inconforme(d, current, no_emc)]
+    return devices, current, no_emc
+
+
+def _inconforme(d, current, no_emc) -> bool:
+    """Entra na visão "inconformidades": sem Sophos, Sophos com problema ou sem contrato EMC."""
+    s = current.get(d.device_uid)
+    return bool((s and s.situacao in sophos.INCONFORMES) or d.device_uid in no_emc)
+
+
+def _situacoes_of(d, current, no_emc) -> list[str]:
+    s = current.get(d.device_uid)
+    return [*([s.situacao] if s else []), *([SEM_CONTRATO_EMC] if d.device_uid in no_emc else [])]
 
 
 @bp.route("/")
@@ -44,42 +68,45 @@ def index():
     visao = visao_from(request.args)
     cfg = sophos.get_config()
     state = sophos.last_sync()
-    all_devices, current = _rows(VISAO_TODOS)
-    devices = all_devices if visao == VISAO_TODOS else [
-        d for d in all_devices if current.get(d.device_uid) and current[d.device_uid].situacao in sophos.INCONFORMES]
+    all_devices, current, no_emc = _rows(VISAO_TODOS)
+    devices = all_devices if visao == VISAO_TODOS else [d for d in all_devices if _inconforme(d, current, no_emc)]
     total_count = len(devices)
-    counts = {s: 0 for s in sophos.SITUACOES}
+    counts = {s: 0 for s in (*sophos.SITUACOES, SEM_CONTRATO_EMC)}
     for d in all_devices:
         if d.device_uid in current:
             counts[current[d.device_uid].situacao] += 1
+    counts[SEM_CONTRATO_EMC] = len(no_emc)
 
     filial_by_device, imobilizado_by_device = build_emc_columns_by_device(all_devices)
-    latest_audit = latest_audit_by_device(MODULE)
+    latest_audit = latest_audit_by_device()
     last_action_by_device = {uid: last_action_label(a) for uid, a in latest_audit.items()}
 
     filters = read_filters_from_args(FILTER_COLUMNS, CHOICE_COLUMNS)
     filter_options = {
         "filial": choice_options([*filial_choices(branch_names()), *filial_by_device.values()], none_label="Sem filial mapeada"),
-        "situacao": [(s, s) for s in sophos.SITUACOES if visao == VISAO_TODOS or s in sophos.INCONFORMES],
+        "situacao": [(s, s) for s in (*sophos.SITUACOES, SEM_CONTRATO_EMC)
+                     if visao == VISAO_TODOS or s in (*sophos.INCONFORMES, SEM_CONTRATO_EMC)],
         "motivo": [(m, m) for m in sophos.MOTIVOS],
         "last_action": choice_options(LAST_ACTION_LABELS, none_label="Nenhuma ação"),
     }
     sit = lambda d: current.get(d.device_uid)  # noqa: E731
     getters = {
-        "device_name": lambda d: " ".join(filter(None, (d.device_name, d.absolute_device_name,
-                                                        sit(d).endpoint.hostname if sit(d) and sit(d).endpoint else None))),
         "serial_number": lambda d: d.serial_number,
         "current_username": lambda d: " ".join(filter(None, (d.current_username,
                                                              sit(d).endpoint.person_name if sit(d) and sit(d).endpoint else None))),
         "filial": lambda d: filial_by_device.get(d.device_uid),
         "imobilizado": lambda d: imobilizado_by_device.get(d.device_uid),
-        "situacao": lambda d: sit(d).situacao if sit(d) else None,
         "last_action": lambda d: last_action_by_device.get(d.device_uid),
     }
+    # Situação e Problema podem ter mais de um valor por máquina: filtrados à parte.
     motivos_wanted = filters.pop("motivo")
+    situacoes_wanted = filters.pop("situacao")
     devices = apply_filters(devices, filters, getters)
     if motivos_wanted:
         devices = [d for d in devices if sit(d) and set(sit(d).motivos) & set(motivos_wanted)]
+    if situacoes_wanted:
+        devices = [d for d in devices if set(_situacoes_of(d, current, no_emc)) & set(situacoes_wanted)]
+    filters["situacao"] = situacoes_wanted
     filters["motivo"] = motivos_wanted
 
     absolute_cred = db.session.get(AbsoluteCredential, 1)
@@ -93,9 +120,9 @@ def index():
         total_count=total_count,
         counts=counts,
         current=current,
-        since=sophos.since_by_device(current),
+        no_emc=no_emc,
+        sem_contrato_emc=SEM_CONTRATO_EMC,
         history=sophos.history_by_device([d.device_uid for d in devices]),
-        first_history_at=sophos.first_history_at(),
         parsed=sophos.parsed,
         filters=filters,
         filter_options=filter_options,
@@ -200,21 +227,22 @@ def desbloquear():
 @login_required
 def exportar_csv():
     visao = visao_from(request.args)
-    devices, current = _rows(visao)
+    devices, current, no_emc = _rows(visao)
     since = sophos.since_by_device(current)
     filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
 
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
     writer.writerow(["device_uid", "device_name", "serial_number", "current_username", "filial", "imobilizado", "situacao",
-                     "motivos", "desde", "sophos_hostname", "sophos_usuario", "sophos_ultimo_contato", "sophos_saude",
+                     "sem_contrato_emc", "motivos", "desde", "sophos_hostname", "sophos_usuario", "sophos_ultimo_contato", "sophos_saude",
                      "protecao_adulteracao", "sophos_grupo", "ligacao"])
     for d in devices:
         s = current.get(d.device_uid)
         e = s.endpoint if s else None
         writer.writerow([
             d.device_uid, d.device_name, d.serial_number, d.current_username, filial_by_device.get(d.device_uid),
-            imobilizado_by_device.get(d.device_uid), s.situacao if s else "", s.motivos_text if s else "",
+            imobilizado_by_device.get(d.device_uid), s.situacao if s else "",
+            "sim" if d.device_uid in no_emc else "não", s.motivos_text if s else "",
             since[d.device_uid].strftime("%Y-%m-%d") if d.device_uid in since else "",
             e.hostname if e else "", e.person_name if e else "",
             e.last_seen_at.strftime("%Y-%m-%d %H:%M") if e and e.last_seen_at else "",

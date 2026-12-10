@@ -34,10 +34,9 @@
 
 {% if requests_all %}
     {% call filter_card(url_for('devolucao.index'), url_for('devolucao.index'), filters, hidden={'filtrado': 1}) %}
-        {{ text_filter('dispositivo', 'Dispositivo (nome da máquina)', filters.dispositivo) }}
-        {{ text_filter('serie', 'Número de série', filters.serie) }}
         {{ text_filter('patrimonio', 'Patrimônio', filters.patrimonio) }}
-        {{ choice_filter('filial', 'Filial', filter_options.filial, filters.filial) }}
+        {{ text_filter('serie', 'Número de série', filters.serie) }}
+        {{ choice_filter('filial', 'Filial / Obra', filter_options.filial, filters.filial) }}
         {{ text_filter('solicitante', 'Solicitante', filters.solicitante) }}
         {{ choice_filter('status', 'Status', filter_options.status, filters.status) }}
     {% endcall %}

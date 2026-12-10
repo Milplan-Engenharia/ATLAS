@@ -33,10 +33,9 @@ bp = Blueprint("registro", __name__, url_prefix="/registro")
 ACTION_LABELS = {"freeze": "Bloqueio", "remove-freeze": "Desbloqueio"}
 STATUS_LABELS = {"success": "Sucesso", "failed": "Falha"}
 
-# Mesmas colunas filtráveis dos módulos (nome, série, usuário, filial, patrimônio),
+# Mesmas colunas filtráveis dos módulos (patrimônio, série, usuário, filial),
 # mais as colunas próprias do log (módulo de origem, ação, status, analista).
 FILTER_COLUMNS = [
-    "device_name",
     "serial_number",
     "current_username",
     "filial",
@@ -191,7 +190,6 @@ def _filtered_logs():
     # Colunas de opção comparam o valor bruto gravado no log (ex.: "modulo1",
     # "freeze"), que é o `value` das caixas de marcar; o rótulo é só exibição.
     getters = {
-        "device_name": lambda log: log.device_name,
         "serial_number": lambda log: log.serial_number,
         "current_username": lambda log: username_by_log.get(log.id),
         "filial": lambda log: filial_by_log.get(log.id),
@@ -517,7 +515,7 @@ def exportar_softwares_csv():
 # Solicitações de desbloqueio (formulário das filiais): log separado, em /registro/solicitacoes.
 # ---------------------------------------------------------------------------
 
-REQUEST_FILTER_COLUMNS = ["event", "patrimonio", "serie", "device_name", "submitted_by", "performed_by"]
+REQUEST_FILTER_COLUMNS = ["event", "patrimonio", "serie", "submitted_by", "performed_by"]
 REQUEST_CHOICE_COLUMNS = ("event",)
 
 

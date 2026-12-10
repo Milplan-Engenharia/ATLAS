@@ -1,6 +1,6 @@
 {# Partes comuns das listagens de máquinas dos módulos (1, 4, 5 e 6).
    Importar "with context": usam as variáveis passadas pela view (filial_by_device etc.). #}
-{% from "_ui.html" import last_action %}
+{% from "_ui.html" import last_action, last_action_detail %}
 
 {# Linha de "última atualização" do Absolute/EMC. #}
 {% macro sync_info() %}
@@ -46,7 +46,6 @@
                 {{ item('Filial', filial_by_device.get(d.device_uid)) }}
                 {{ item('Patrimônio', imobilizado_by_device.get(d.device_uid)) }}
                 {{ item('Última conexão', d.last_connected_at|brt) }}
-                {{ item('Última ação', last_action_by_device.get(d.device_uid)) }}
             </dl>
         </div>
         <div class="col-12 col-lg-6">
@@ -78,6 +77,7 @@
                 {{ item('Memória RAM', (('%.1f'|format(d.ram_bytes / 1073741824))|replace('.', ',') ~ ' GB') if d.ram_bytes else None) }}
             </dl>
         </div>
+        <div class="col-12 col-lg-6">{{ last_action_detail(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</div>
         {% if emc_moves_by_device is defined %}
         {% set moves = emc_moves_by_device.get(d.device_uid) or [] %}
         {% set loc = emc_loc_by_device.get(d.device_uid) %}
@@ -195,7 +195,7 @@
                         {% set situacao = situacao_by_device.get(d.device_uid) %}
                         <td><span class="badge {{ 'text-bg-success' if situacao == 'Conforme' else 'text-bg-danger' }}">{{ situacao }}</span></td>
                         {% endif %}
-                        <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid), show_module=(module == 'geral')) }}</td>
+                        <td>{{ last_action(latest_audit.get(d.device_uid), last_action_by_device.get(d.device_uid)) }}</td>
                     </tr>
                     {% if details %}
                     <tr class="device-detail-row d-none" id="device-detail-{{ loop.index }}">

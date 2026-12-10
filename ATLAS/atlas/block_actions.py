@@ -14,18 +14,21 @@ from atlas.security import decrypt_secret
 from atlas.timezone import now_brasilia
 
 
-LAST_ACTION_FREEZE = "Bloqueio solicitado"
-LAST_ACTION_REMOVE = "Desbloqueio solicitado"
-LAST_ACTION_FAILED = "Falha — repetir"
+LAST_ACTION_FREEZE = "Bloqueio"
+LAST_ACTION_REMOVE = "Desbloqueio"
 # Opções do filtro "Última ação" nas listagens (a ausência de ação = NONE_CHOICE).
-LAST_ACTION_LABELS = (LAST_ACTION_FREEZE, LAST_ACTION_REMOVE, LAST_ACTION_FAILED)
+LAST_ACTION_LABELS = (LAST_ACTION_FREEZE, LAST_ACTION_REMOVE)
 
 
-def latest_audit_by_device(module: str | None = None) -> dict:
-    """Última linha do audit_log de cada dispositivo: só do módulo informado ou, sem módulo,
-    de qualquer tela do ATLAS (Dispositivos > Geral mostra a última ação feita em qualquer lugar)."""
-    query = AuditLog.query if module is None else AuditLog.query.filter_by(module=module)
-    rows = query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).all()
+def latest_audit_by_device() -> dict:
+    """Última ação *executada* (bloqueio ou desbloqueio bem-sucedido) de cada dispositivo, feita
+    em qualquer módulo do ATLAS: é a mesma em todas as telas com a coluna "Última ação".
+    Tentativas com falha não mudam a máquina e ficam só na tela Registro."""
+    rows = (
+        AuditLog.query.filter(AuditLog.status == "success")
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .all()
+    )
     latest = {}
     for row in rows:
         latest.setdefault(row.device_uid, row)
@@ -35,8 +38,6 @@ def latest_audit_by_device(module: str | None = None) -> dict:
 def last_action_label(audit) -> str:
     if not audit:
         return ""
-    if audit.status != "success":
-        return LAST_ACTION_FAILED
     return LAST_ACTION_FREEZE if audit.action == "freeze" else LAST_ACTION_REMOVE
 
 

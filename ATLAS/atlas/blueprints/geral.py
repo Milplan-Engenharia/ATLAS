@@ -54,7 +54,6 @@ bp = Blueprint("geral", __name__, url_prefix="/geral")
 MODULE_ID = "geral"
 
 FILTER_COLUMNS = [
-    "device_name",
     "serial_number",
     "current_username",
     "os_name",
@@ -69,7 +68,7 @@ VISAO_DISPOSITIVOS = "dispositivos"
 VISAO_SOLICITACOES = "solicitacoes"
 
 # Filtros da visão "solicitações via formulário".
-REQUEST_FILTER_COLUMNS = ["patrimonio", "serie", "device_name", "colaborador", "submitted_by", "origem", "status"]
+REQUEST_FILTER_COLUMNS = ["patrimonio", "serie", "colaborador", "submitted_by", "origem", "status"]
 REQUEST_CHOICE_COLUMNS = ("origem", "status")
 
 
@@ -92,7 +91,6 @@ def _requests_listing():
     getters = {
         "patrimonio": lambda r: r.patrimonio,
         "serie": lambda r: r.serie,
-        "device_name": lambda r: r.device_name,
         "colaborador": lambda r: f"{r.matricula or ''}\n{r.colaborador_nome or ''}",
         "submitted_by": lambda r: r.submitted_by,
         "origem": lambda r: r.origem_label,
@@ -159,7 +157,6 @@ def index():
         "last_action": choice_options(LAST_ACTION_LABELS, none_label="Nenhuma ação"),
     }
     getters = {
-        "device_name": lambda d: d.device_name,
         "serial_number": lambda d: d.serial_number,
         "current_username": lambda d: d.current_username,
         "os_name": lambda d: d.os_name,

@@ -43,7 +43,7 @@ from atlas.table_filters import apply_filters, choice_options, read_filters_from
 
 bp = Blueprint("devolucao", __name__, url_prefix="/devolucao")
 
-FILTER_COLUMNS = ["dispositivo", "serie", "patrimonio", "filial", "solicitante", "status"]
+FILTER_COLUMNS = ["patrimonio", "serie", "filial", "solicitante", "status"]
 CHOICE_COLUMNS = ("filial", "status")
 # Filtro de Status ao abrir a tela: tudo o que ainda não foi concluído.
 DEFAULT_STATUS = [s for s in ReturnRequest.STATUS_ORDER if s != ReturnRequest.STATUS_CONCLUIDA]
@@ -81,7 +81,6 @@ def index():
     if not request.args.get("filtrado"):
         filters["status"] = list(DEFAULT_STATUS)
     getters = {
-        "dispositivo": lambda i: i.device_name,
         "serie": lambda i: i.numero_serie,
         "patrimonio": lambda i: i.patrimonio,
         "filial": lambda i: i.request.filial,

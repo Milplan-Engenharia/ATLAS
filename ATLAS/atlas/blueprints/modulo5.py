@@ -59,7 +59,6 @@ MODULE_ID = "modulo5"
 # Mesmas colunas/filtros do Módulo 1.
 FILTER_COLUMNS = [
     "tipo",
-    "device_name",
     "serial_number",
     "current_username",
     "filial",
@@ -351,7 +350,7 @@ def index():
 
     devices, mapa_by_device, unmatched = _devices_for_day(selected, busca)
     total_count = len(devices)
-    latest_audit = latest_audit_by_device(MODULE_ID)
+    latest_audit = latest_audit_by_device()
     filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
     last_action_by_device = {uid: last_action_label(audit) for uid, audit in latest_audit.items()}
     tipo_by_device, tipo_by_item = _types_for(devices, unmatched)
@@ -364,7 +363,6 @@ def index():
     }
     getters = {
         "tipo": lambda d: tipo_by_device[d.device_uid].label,
-        "device_name": lambda d: d.device_name,
         "serial_number": lambda d: d.serial_number,
         "current_username": lambda d: d.current_username,
         "filial": lambda d: filial_by_device.get(d.device_uid),
