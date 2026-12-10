@@ -407,7 +407,7 @@ class VinculoTests(LocacaoTestCase):
         self.assertEqual(slot.patrimonio, "162101")
         self.assertEqual(slot.status, S.STATUS_RECEBIDO_SEDE)  # o comprovante é a chegada à sede
         self.assertIn("comprovante de entrega", slot.received_sede_by)
-        self.assertEqual(req.status, R.STATUS_ATENDIDA)
+        self.assertEqual(req.status, R.STATUS_EM_ENTREGA)  # sem saldo, mas ainda não chegou à obra
         self.assertEqual((item.vinculo, item.chamado), (I.VINCULO_AUTO, f"CHAMADO: {req.numero}"))
         rem = EmcRemessa.query.one()
         self.assertEqual((rem.filial, rem.os_numero, rem.movimentacao), ("M.450", "130266", "130311"))
@@ -600,6 +600,8 @@ class VinculoTests(LocacaoTestCase):
         with self.assertRaises(L.LocacaoError):
             L.close_saldo(req, self.sede, "")
         self.assertEqual(L.close_saldo(req, self.sede, "EMC informou que não vai atender."), 2)
+        self.assertEqual(req.status, R.STATUS_EM_ENTREGA)  # o notebook entregue ainda não chegou à obra
+        L.confirm_receipt(req, [req.slots[0].id], self.obra)
         self.assertEqual(req.status, R.STATUS_ENCERRADA)
         _remessa("200011", patrimonios=("170002",))
         _comprovante(["170002"], ticket=req.numero, os_numero="300009")
@@ -609,6 +611,34 @@ class VinculoTests(LocacaoTestCase):
 
 
 class VagaTests(LocacaoTestCase):
+    def test_atendida_so_com_todas_as_vagas_concluidas(self):
+        req = self.sent(lines=(("notebook", 2),))
+        _remessa("200030", patrimonios=("170021", "170022"))
+        _comprovante(["170021", "170022"], ticket=req.numero)
+        a, b = req.slots
+        self.assertEqual(req.status, R.STATUS_EM_ENTREGA)
+        L.confirm_receipt(req, [a.id], self.obra)
+        self.assertEqual(req.status, R.STATUS_EM_ENTREGA)
+        L.confirm_receipt(req, [b.id], self.obra)
+        self.assertEqual(req.status, R.STATUS_ATENDIDA)
+
+        # Já gravada como "Atendida" pela regra antiga, com vaga a caminho: o ajuste único corrige.
+        from atlas import db_migrations
+
+        outra = self.sent()
+        _remessa("200031", patrimonios=("170023",))
+        _comprovante(["170023"], ticket=outra.numero)
+        outra.status = R.STATUS_ATENDIDA
+        db.session.commit()
+        db_migrations._recompute_rental_requests()
+        self.assertEqual((outra.status, req.status), (R.STATUS_EM_ENTREGA, R.STATUS_ATENDIDA))
+        # E aparece no filtro padrão da lista (que esconde só as terminadas).
+        client = app.test_client()
+        self.login(client, self.sede)
+        html = client.get("/locacao/").get_data(as_text=True)
+        self.assertIn(outra.numero, html)
+        self.assertNotIn(f">{req.numero}<", html)
+
     def test_troca_de_patrimonios_entre_vagas_e_recebimento(self):
         req = self.sent(lines=(("notebook", 2),))
         _remessa("200020", patrimonios=("170011", "170012"))

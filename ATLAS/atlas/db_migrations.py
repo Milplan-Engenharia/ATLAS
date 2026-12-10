@@ -177,6 +177,7 @@ def run_light_migrations():
     _run_once_if("envio_obra_mapas_historico_2026_12", _import_maps_history)
     _run_once_if("m365_contas_historico_2026_12", _import_m365_accounts_history)
     _run_once("sophos_relatorio_inconformidades_2026_12", _add_sophos_to_reports)
+    _run_once("locacao_em_entrega_2026_12", _recompute_rental_requests)
 
 
 def _run_once_if(name: str, fn) -> None:
@@ -282,6 +283,17 @@ def _add_sophos_to_reports() -> None:
         modules = branch.module_list
         if "modulo4" in modules and "sophos" not in modules:
             branch.modules = ",".join(m for m in order if m in modules or m == "sophos")
+
+
+def _recompute_rental_requests() -> None:
+    """Dez/2026: "Atendida"/"Encerrada com saldo" passaram a exigir todas as vagas concluídas; as
+    que ainda têm equipamento a caminho da obra viram "Em entrega à obra"."""
+    from atlas import locacoes
+    from atlas.models import RentalRequest
+
+    for req in RentalRequest.query.filter(RentalRequest.status.in_(
+            (RentalRequest.STATUS_ATENDIDA, RentalRequest.STATUS_ENCERRADA)), RentalRequest.deleted_at.is_(None)).all():
+        locacoes.recompute_status(req)
 
 
 def _run_once(name: str, fn) -> None:

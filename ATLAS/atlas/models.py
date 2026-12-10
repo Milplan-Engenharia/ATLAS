@@ -3011,10 +3011,11 @@ class RentalRequest(db.Model):
     STATUS_APROVADA = "aprovada"  # aprovada, e-mail para a EMC ainda não enviado (falha/configuração)
     STATUS_ENVIADA = "enviada_emc"
     STATUS_PARCIAL = "parcial"
-    STATUS_ATENDIDA = "atendida"
-    STATUS_ENCERRADA = "encerrada"  # saldo restante encerrado pela sede
+    STATUS_EM_ENTREGA = "em_entrega"  # a EMC entregou tudo (sem saldo), mas há vaga que não chegou à obra
+    STATUS_ATENDIDA = "atendida"  # todas as vagas concluídas (recebidas na obra)
+    STATUS_ENCERRADA = "encerrada"  # saldo restante encerrado pela sede e o resto concluído
     STATUS_ORDER = (STATUS_AGUARDANDO, STATUS_REJEITADA, STATUS_REENVIADA, STATUS_APROVADA, STATUS_ENVIADA,
-                    STATUS_PARCIAL, STATUS_ATENDIDA, STATUS_ENCERRADA)
+                    STATUS_PARCIAL, STATUS_EM_ENTREGA, STATUS_ATENDIDA, STATUS_ENCERRADA)
     STATUS_LABELS = {
         STATUS_AGUARDANDO: "Aguardando aprovação",
         STATUS_REJEITADA: "Rejeitada",
@@ -3022,6 +3023,7 @@ class RentalRequest(db.Model):
         STATUS_APROVADA: "Aprovada — envio à EMC pendente",
         STATUS_ENVIADA: "Enviada à EMC",
         STATUS_PARCIAL: "Parcialmente atendida",
+        STATUS_EM_ENTREGA: "Em entrega à obra",
         STATUS_ATENDIDA: "Atendida",
         STATUS_ENCERRADA: "Encerrada com saldo",
     }
@@ -3032,6 +3034,7 @@ class RentalRequest(db.Model):
         STATUS_APROVADA: "secondary",
         STATUS_ENVIADA: "info",
         STATUS_PARCIAL: "primary",
+        STATUS_EM_ENTREGA: "primary",
         STATUS_ATENDIDA: "success",
         STATUS_ENCERRADA: "dark",
     }

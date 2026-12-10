@@ -1057,13 +1057,17 @@ def close_saldo(req: RentalRequest, user, reason: str) -> int:
 
 
 def recompute_status(req: RentalRequest, now=None) -> None:
-    """Enviada -> Parcialmente atendida -> Atendida / Encerrada com saldo, pelo saldo das vagas."""
-    if req.status not in (*R.OPEN_AT_EMC, R.STATUS_ATENDIDA, R.STATUS_ENCERRADA) or req.deleted_at:
+    """Enviada -> Parcialmente atendida -> Em entrega à obra -> Atendida / Encerrada com saldo.
+    Enquanto há saldo, vale o que a EMC entregou; sem saldo, a solicitação só termina quando todas
+    as vagas com patrimônio forem concluídas (recebidas na obra)."""
+    if req.status not in (*R.OPEN_AT_EMC, R.STATUS_EM_ENTREGA, R.STATUS_ATENDIDA, R.STATUS_ENCERRADA) or req.deleted_at:
         return
     linked = [s for s in req.slots if s.patrimonio]
     open_slots = [s for s in req.slots if s.is_open]
     if open_slots:
         status = R.STATUS_PARCIAL if linked else R.STATUS_ENVIADA
+    elif any(s.status != S.STATUS_CONCLUIDO for s in linked):
+        status = R.STATUS_EM_ENTREGA
     elif any(s.is_cancelled for s in req.slots):
         status = R.STATUS_ENCERRADA
     else:
@@ -1717,6 +1721,7 @@ def confirm_receipt(req: RentalRequest, slot_ids: list[int], user) -> int:
             done += 1
     if not done:
         raise LocacaoError("Marque ao menos uma vaga com patrimônio recebido.")
+    recompute_status(req, now)
     return done
 
 

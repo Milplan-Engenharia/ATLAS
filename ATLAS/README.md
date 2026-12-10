@@ -1286,7 +1286,8 @@ que só avança). Número sequencial `LOC-000123` (`rental_requests.id`).
   avisando).
 
 Situação da solicitação: Aguardando aprovação → Rejeitada ↔ Reenviada → (Aprovada — envio
-pendente) → Enviada à EMC → Parcialmente atendida → Atendida / Encerrada com saldo.
+pendente) → Enviada à EMC → Parcialmente atendida → Em entrega à obra (a EMC entregou tudo, falta chegar à
+obra) → Atendida / Encerrada com saldo (só com todas as vagas concluídas).
 
 ### Parte 2 — recebimento (remessas da EMC)
 
