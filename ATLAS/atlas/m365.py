@@ -166,7 +166,14 @@ class RefreshResult:
 
 
 def refresh() -> RefreshResult:
-    """Lê o Graph agora e grava as quantidades (e o histórico do que mudou). Faz commit."""
+    """Lê o Graph agora e grava as quantidades (e o histórico do que mudou). Faz commit.
+    Banco ocupado: refaz a leitura e a gravação, até 5 tentativas (atlas/db_retry.py)."""
+    from atlas.db_retry import with_lock_retry
+
+    return with_lock_retry(_refresh_once, "Leitura das licenças do Microsoft 365")
+
+
+def _refresh_once() -> RefreshResult:
     config = get_config()
     ensure_default_skus()
     client = client_for(config)
@@ -315,11 +322,20 @@ def ensure_fresh(max_age_seconds: int = MIN_REFRESH_SECONDS) -> None:
     try:
         refresh()
     except Exception as exc:  # cifra corrompida, erro inesperado: o widget mostra a mensagem
+        from atlas.db_atividade import last_holders
+        from atlas.db_retry import is_locked
+
         db.session.rollback()
         config = get_config()
         config.last_checked_at = datetime.utcnow()
-        config.last_error = f"Erro inesperado ao ler as licenças: {exc}"
-        db.session.commit()
+        config.last_error = (("Banco do ATLAS ocupado por outra gravação em 5 tentativas; a leitura das licenças fica "
+                              f"para a próxima vez. Gravando no momento: {last_holders() or '?'} "
+                              "(detalhes em logs/banco_ocupado.log)")[:1000]
+                             if is_locked(exc) else f"Erro inesperado ao ler as licenças: {exc}")
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
     finally:
         _refresh_lock.release()
 

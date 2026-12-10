@@ -25,6 +25,10 @@ def create_app(config_class=Config):
     login_manager.init_app(app)
 
     with app.app_context():
+        # Quem está gravando no banco, para o logs/banco_ocupado.log do "database is locked".
+        from atlas import db_atividade
+
+        db_atividade.install(app, db.engine)
         from atlas import models  # noqa: F401  (registra os models antes do create_all)
         from atlas.db_migrations import run_light_migrations
 

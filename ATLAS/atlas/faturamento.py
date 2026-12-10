@@ -379,6 +379,17 @@ def _site_rows(report: list[dict], sites_by_collection: dict[str, dict]) -> list
 def _save_snapshot(username: str, source: str, collected_on: date | None, storage_date: date | None,
                    skus: list[dict], licenses: list[dict], sites: list[dict], employees: list[dict],
                    protheus_source: str | None, note: str | None) -> M365Snapshot:
+    """Grava o snapshot já lido. Banco ocupado: grava de novo, até 5 tentativas (atlas/db_retry.py),
+    sem ler a Microsoft e o Protheus outra vez."""
+    from atlas.db_retry import with_lock_retry
+
+    return with_lock_retry(lambda: _save_snapshot_once(username, source, collected_on, storage_date, skus, licenses,
+                                                       sites, employees, protheus_source, note),
+                           "Gravação do snapshot do Faturamento Microsoft")
+
+
+def _save_snapshot_once(username, source, collected_on, storage_date, skus, licenses, sites, employees,
+                        protheus_source, note) -> M365Snapshot:
     snap = M365Snapshot(
         taken_by=username, source=source, collected_on=collected_on, storage_report_date=storage_date,
         protheus_source=protheus_source, note=(note or "").strip()[:255] or None,

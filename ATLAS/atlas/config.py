@@ -27,6 +27,12 @@ class Config:
     SECRET_KEY = os.environ.get("ATLAS_FLASK_SECRET_KEY", "dev-only-change-me")
     SQLALCHEMY_DATABASE_URI = "sqlite:///" + os.path.join(INSTANCE_DIR, "sami.db")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Banco ocupado por outra gravação: espera até 30 s (o SQLite tenta de novo nesse tempo) antes do
+    # "database is locked". A leitura das licenças e o snapshot ainda repetem até 5 vezes (atlas/db_retry.py).
+    DB_LOCK_WAIT_SECONDS = 30
+    SQLALCHEMY_ENGINE_OPTIONS = {"connect_args": {"timeout": DB_LOCK_WAIT_SECONDS}}
+    # Cada "database is locked": quem tentou gravar e quais tarefas/telas gravavam (atlas/db_atividade.py).
+    DB_LOCK_LOG = os.path.join(BASE_DIR, "logs", "banco_ocupado.log")
     ENCRYPTION_KEY_PATH = os.path.join(INSTANCE_DIR, "secret.key")
 
     # Regra de negócio (Documentação/Abertura de Projeto - SAMI: seção 7.1): intervalo

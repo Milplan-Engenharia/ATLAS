@@ -6,6 +6,16 @@
 
 Aplicação Flask + SQLite. Baseada em `Documentação/Abertura de Projeto - SAMI.docx`.
 
+**Banco ocupado ("database is locked")** — o SQLite grava uma coisa por vez. Quem chega durante outra
+gravação espera até 30 s (`DB_LOCK_WAIT_SECONDS` em `atlas/config.py`). A leitura das licenças do
+Microsoft 365 e a gravação do snapshot do Faturamento Microsoft repetem até 5 vezes antes de desistir
+(`atlas/db_retry.py`, ~2,5 min no total; o snapshot não lê a Microsoft de novo, só regrava).
+Cada "database is locked" vai para `logs/banco_ocupado.log`: quem tentou gravar (tarefa ou tela, com o
+usuário), o comando, e as gravações do ATLAS em andamento naquele momento (tarefa/tela, tabelas, desde
+quando, processo). Cada processo anota as próprias gravações em `instance/db_atividade/` enquanto elas
+duram (`atlas/db_atividade.py`). "Nenhuma gravação do ATLAS em andamento" = quem segurava era uma leitura
+longa, o backup ou um programa externo com o banco aberto.
+
 > **v1.2** = mesma aplicação da v1.0 com a interface refeita sobre o template
 > **AdminLTE 4.10** (Bootstrap 5.3). A pasta `../v1.0` continua utilizável como versão
 > anterior (com o próprio `instance\`, congelado no momento da troca) — ver
