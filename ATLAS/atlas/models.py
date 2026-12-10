@@ -1077,6 +1077,9 @@ class EasyInventoryComputer(db.Model):
     host_name = db.Column(db.String(255), nullable=True)  # host: nome da máquina na rede (nome exibido)
     asset_name = db.Column(db.String(255), nullable=True)  # name: nome do ativo no cadastro do Easy Inventory
     logon_name = db.Column(db.String(255), nullable=True)  # usuário logado (API.015 pelo idLogon), "usuário@DOMÍNIO"
+    # MACs das placas de rede (`mac` + `adapters[].mac`), "AA:BB:CC:DD:EE:FF" separados por vírgula:
+    # ligam o computador à máquina do Sophos (atlas/sophos.py).
+    macs = db.Column(db.Text, nullable=True)
     device_uid = db.Column(db.String(64), nullable=True, index=True)  # máquina do Absolute (pelo número de série)
     last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -3434,3 +3437,103 @@ class EmcNfMessage(db.Model):
     @property
     def status_label(self) -> str:
         return self.STATUS_LABELS.get(self.status, self.status)
+
+
+# ---------------------------------------------------------------------------------------
+# Dispositivos > Endpoint de Segurança (Sophos Central). Regras em atlas/sophos.py; tela em
+# blueprints/sophos.py; cliente (só leitura) em atlas/sophos_client.py.
+# ---------------------------------------------------------------------------------------
+
+
+class SophosConfig(db.Model):
+    """Acesso à API do Sophos Central e regras do módulo. Linha única (id=1); o client_secret
+    fica sempre cifrado em repouso (padrão das abas Absolute e Easy Inventory)."""
+
+    __tablename__ = "sophos_config"
+
+    id = db.Column(db.Integer, primary_key=True)
+    client_id = db.Column(db.String(255), nullable=False, default="")
+    client_secret_encrypted = db.Column(db.Text, nullable=False, default="")
+    # Preenchidos pelo whoami (Testar conexão / sincronização).
+    tenant_id = db.Column(db.String(64), nullable=True)
+    data_region = db.Column(db.String(255), nullable=True)
+    # Máquina sem comunicar com o Sophos há mais que isso = "Sophos com problema".
+    stale_days = db.Column(db.Integer, nullable=False, default=15)
+    # Relatório de inconformidades: a máquina só entra depois de N dias na situação.
+    report_days = db.Column(db.Integer, nullable=False, default=15)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_by = db.Column(db.String(80), nullable=True)
+
+    def is_configured(self) -> bool:
+        return bool(self.client_id and self.client_secret_encrypted)
+
+
+class SophosEndpoint(db.Model):
+    """Cache das máquinas do Sophos Central (GET /endpoint/v1/endpoints?view=full), regravado a
+    cada sincronização, com a máquina do Absolute ligada (`device_uid`) e como foi ligada."""
+
+    __tablename__ = "sophos_endpoints"
+
+    LINK_MAC = "mac"
+    LINK_SERIAL = "serie"
+    LINK_HOSTNAME = "hostname"
+    LINK_LABELS = {LINK_MAC: "MAC (Easy Inventory)", LINK_SERIAL: "Número de série", LINK_HOSTNAME: "Nome da máquina"}
+
+    id = db.Column(db.String(64), primary_key=True)  # id da máquina no Sophos
+    hostname = db.Column(db.String(255), nullable=True, index=True)
+    endpoint_type = db.Column(db.String(30), nullable=True)  # computer | server
+    os_name = db.Column(db.String(255), nullable=True)
+    serial_number = db.Column(db.String(120), nullable=True)  # só em Mac
+    macs = db.Column(db.Text, nullable=True)  # normalizados, separados por vírgula
+    ipv4 = db.Column(db.String(500), nullable=True)
+    person_name = db.Column(db.String(255), nullable=True)
+    person_login = db.Column(db.String(255), nullable=True)  # associatedPerson.viaLogin
+    health_overall = db.Column(db.String(20), nullable=True)  # good | suspicious | bad | unknown
+    health_threats = db.Column(db.String(20), nullable=True)
+    health_services = db.Column(db.String(20), nullable=True)
+    services_json = db.Column(db.Text, nullable=True)  # [{"name", "status"}]
+    tamper_protection = db.Column(db.Boolean, nullable=True)
+    products_json = db.Column(db.Text, nullable=True)  # [{"code", "version", "status"}]
+    group_name = db.Column(db.String(255), nullable=True)
+    policies_json = db.Column(db.Text, nullable=True)  # [{"name", "type"}] que se aplicam à máquina
+    online = db.Column(db.Boolean, nullable=True)
+    last_seen_at = db.Column(db.DateTime, nullable=True)  # UTC
+    last_agent_update_at = db.Column(db.DateTime, nullable=True)
+    device_uid = db.Column(db.String(64), nullable=True, index=True)  # máquina do Absolute
+    link_method = db.Column(db.String(20), nullable=True)
+    last_synced_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class SophosSyncLog(db.Model):
+    """Cada sincronização com o Sophos (botão "Sincronizar agora" ou tarefa agendada)."""
+
+    __tablename__ = "sophos_sync_log"
+
+    id = db.Column(db.Integer, primary_key=True)
+    started_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    finished_at = db.Column(db.DateTime, nullable=True)
+    performed_by = db.Column(db.String(80), nullable=False)
+    status = db.Column(db.String(10), nullable=False, default="erro")  # "ok" | "erro"
+    test_mode = db.Column(db.Boolean, nullable=False, default=False)  # leu a fixture, não a API
+    endpoints = db.Column(db.Integer, nullable=True)
+    linked = db.Column(db.Integer, nullable=True)
+    linked_mac = db.Column(db.Integer, nullable=True)
+    linked_hostname = db.Column(db.Integer, nullable=True)
+    ignored_macs = db.Column(db.Integer, nullable=True)  # MACs virtuais/compartilhados descartados
+    policies = db.Column(db.Integer, nullable=True)
+    message = db.Column(db.Text, nullable=True)
+
+
+class SophosStatusPeriod(db.Model):
+    """Histórico da situação de cada máquina (Absolute) no módulo: um período por situação,
+    aberto (`ended_at` vazio) enquanto ela continua. Dá o "desde quando" da tela e o prazo
+    do relatório de inconformidades."""
+
+    __tablename__ = "sophos_status_periods"
+
+    id = db.Column(db.Integer, primary_key=True)
+    device_uid = db.Column(db.String(64), nullable=False, index=True)
+    situacao = db.Column(db.String(30), nullable=False)
+    motivos = db.Column(db.String(500), nullable=True)
+    started_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    ended_at = db.Column(db.DateTime, nullable=True, index=True)

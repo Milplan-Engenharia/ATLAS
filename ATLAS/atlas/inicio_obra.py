@@ -49,6 +49,8 @@ QUICK_LINKS: tuple[QuickLink, ...] = (
               "Máquinas com nome fora do padrão EMC + patrimônio.", "primary"),
     QuickLink("modulo4", "Windows 10", "bi-windows", "modulo4.index",
               "Máquinas que ainda estão no Windows 10.", "primary"),
+    QuickLink("sophos", "Endpoint de Segurança", "bi-shield-check", "sophos.index",
+              "Máquinas sem o Sophos ou com o Sophos com problema.", "danger"),
 )
 QUICK_LINKS_BY_ID = {link.id: link for link in QUICK_LINKS}
 DEFAULT_LINKS = ("desbloqueio", "devolucao_nova", "devolucao", "geral")

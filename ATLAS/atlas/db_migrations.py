@@ -128,6 +128,8 @@ _COLUMNS = [
     ("dispatch_items", "envio_id", "INTEGER"),
     ("emc_receipts", "items_saved", "BOOLEAN NOT NULL DEFAULT 0"),
     ("lattine_billings", "storage_rules_json", "TEXT"),
+    # Endpoint de Segurança (Sophos): MACs do Easy Inventory ligam as máquinas do Sophos (dez/2026).
+    ("easy_inventory_computers", "macs", "TEXT"),
 ]
 
 
@@ -174,6 +176,7 @@ def run_light_migrations():
     _run_once("m365_contratados_mapa_2026_11", _seed_m365_product_map)
     _run_once_if("envio_obra_mapas_historico_2026_12", _import_maps_history)
     _run_once_if("m365_contas_historico_2026_12", _import_m365_accounts_history)
+    _run_once("sophos_relatorio_inconformidades_2026_12", _add_sophos_to_reports)
 
 
 def _run_once_if(name: str, fn) -> None:
@@ -267,6 +270,18 @@ def _rename_sami_values(existing_tables):
             continue
         with db.engine.begin() as conn:
             conn.execute(db.text(f"UPDATE {table} SET {column} = :new WHERE {column} = :old"), {"new": new, "old": old})
+
+
+def _add_sophos_to_reports() -> None:
+    """Endpoint de Segurança (dez/2026): entra no relatório de inconformidades das filiais que já
+    recebem o Windows 10 (a máquina só aparece depois do prazo em Conexões > Sophos)."""
+    from atlas.models import InconformityReportBranch
+
+    order = ("modulo1", "modulo4", "sophos", "modulo6", "licencas", "telefonia")
+    for branch in InconformityReportBranch.query.all():
+        modules = branch.module_list
+        if "modulo4" in modules and "sophos" not in modules:
+            branch.modules = ",".join(m for m in order if m in modules or m == "sophos")
 
 
 def _run_once(name: str, fn) -> None:

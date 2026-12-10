@@ -38,7 +38,7 @@ from atlas.models import (
     SyncState,
 )
 from atlas.software_rules import LIST_LABELS, add_rule, clean_rule_name, normalize_name, remove_rule, rule_conflict
-from atlas import emc_snapshots, protheus_api
+from atlas import emc_snapshots, protheus_api, sophos
 from atlas.protheus import FEATURES as PROTHEUS_FEATURES
 from atlas.protheus import ProtheusError, get_views, preview, sql_error, test_connection, view_name_error
 from atlas.security import decrypt_secret, encrypt_secret
@@ -131,6 +131,8 @@ def index():
         **login_settings_context(),
         **patch_notes_settings_context(),
         **_ei_context(),
+        sophos_cfg=sophos.get_config(),
+        sophos_last_log=sophos.recent_logs(1)[0] if sophos.recent_logs(1) else None,
     )
 
 
@@ -166,7 +168,7 @@ def _source_schedule_items() -> dict:
 SOURCE_TABS = {"nfs": "#agenda-nfs", "absolute": "#agenda-absolute", "softwares": "#agenda-softwares", "emc": "#agenda-emc",
                "protheus": "#agenda-protheus", "sharepoint": "#agenda-sharepoint",
                "comprovantes": "#agenda-comprovantes", "despachos": "#agenda-despachos", "colaboradores": "#agenda-colaboradores",
-               "m365": "#agenda-m365", "snapshot": "#agenda-snapshot", "emc_snapshot": "#agenda-emc_snapshot"}
+               "m365": "#agenda-m365", "sophos": "#agenda-sophos", "snapshot": "#agenda-snapshot", "emc_snapshot": "#agenda-emc_snapshot"}
 
 
 @bp.route("/agenda/<source>", methods=["POST"])
@@ -541,6 +543,87 @@ def test_easy_inventory():
               + (". Campos personalizados: " + ", ".join(custom) if custom else ". Nenhum campo personalizado.")
               + " Se o número de série estiver em outro campo, informe-o em \"Campo do número de série\".", "info")
     return redirect(url_for("settings.index") + EI_TAB)
+
+
+# ---------------------------------------------------------------------------
+# Sophos Central (Dispositivos > Endpoint de Segurança) — só leitura
+# ---------------------------------------------------------------------------
+SOPHOS_TAB = "#tab-sophos"
+
+
+def _int_field(name: str, default: int, low: int, high: int) -> int | None:
+    value = request.form.get(name, "").strip()
+    if not value:
+        return default
+    if not value.isdigit() or not low <= int(value) <= high:
+        return None
+    return int(value)
+
+
+@bp.route("/sophos", methods=["POST"])
+@login_required
+def save_sophos():
+    cfg = sophos.get_config()
+    client_id = request.form.get("client_id", "").strip()
+    secret = request.form.get("client_secret", "").strip()
+    if not client_id:
+        flash("Informe o Client ID da credencial do Sophos Central.", "danger")
+        return redirect(url_for("settings.index") + SOPHOS_TAB)
+    if not secret and not cfg.client_secret_encrypted:
+        flash("Informe o Client Secret da credencial do Sophos Central.", "danger")
+        return redirect(url_for("settings.index") + SOPHOS_TAB)
+    stale_days = _int_field("stale_days", cfg.stale_days or 15, 1, 365)
+    report_days = _int_field("report_days", cfg.report_days or 15, 0, 365)
+    if stale_days is None or report_days is None:
+        flash("Os dias devem ser números inteiros (sem comunicar: 1 a 365; prazo do relatório: 0 a 365).", "danger")
+        return redirect(url_for("settings.index") + SOPHOS_TAB)
+    if client_id != cfg.client_id:
+        cfg.tenant_id = cfg.data_region = None  # outra credencial: o whoami preenche de novo
+    cfg.client_id = client_id[:255]
+    # Só sobrescreve o segredo se o analista digitou um novo (o campo é exibido em branco).
+    if secret:
+        cfg.client_secret_encrypted = encrypt_secret(secret)
+    cfg.stale_days = stale_days
+    cfg.report_days = report_days
+    cfg.updated_at = datetime.utcnow()
+    cfg.updated_by = current_user.username
+    db.session.commit()
+    flash("Configuração do Sophos salva.", "success")
+    return redirect(url_for("settings.index") + SOPHOS_TAB)
+
+
+@bp.route("/sophos/testar", methods=["POST"])
+@login_required
+def test_sophos():
+    """Pede o token, lê o whoami (tenant e região) e a 1ª página de máquinas — só leitura.
+    No modo de teste a API do Sophos não é chamada."""
+    from atlas.config import is_test_mode
+    from atlas.sophos_client import SophosApiError
+
+    cfg = sophos.get_config()
+    if is_test_mode():
+        flash("ATLAS em modo de teste: a API do Sophos não é chamada (a sincronização usa a fixture). "
+              "Teste a conexão no ATLAS do servidor.", "warning")
+        return redirect(url_for("settings.index") + SOPHOS_TAB)
+    if not cfg.is_configured():
+        flash("Informe e salve o Client ID e o Client Secret antes de testar.", "warning")
+        return redirect(url_for("settings.index") + SOPHOS_TAB)
+    try:
+        client = sophos.client_for(cfg)
+        client.whoami()
+        body = client._request(f"{client.data_region}/endpoint/v1/endpoints", {"pageSize": 1, "pageTotal": "true"})
+    except SophosApiError as exc:
+        flash(f"Falha ao conectar no Sophos: {exc}", "danger")
+        return redirect(url_for("settings.index") + SOPHOS_TAB)
+    except Exception as exc:  # cifra corrompida etc.
+        flash(f"Erro inesperado ao testar o Sophos: {exc}", "danger")
+        return redirect(url_for("settings.index") + SOPHOS_TAB)
+    cfg.tenant_id, cfg.data_region = client.tenant_id, client.data_region
+    db.session.commit()
+    total = (body.get("pages") or {}).get("items")
+    flash(f"Conexão com o Sophos validada: tenant {client.tenant_id}, região {client.data_region}"
+          f"{f', {total} máquina(s)' if total is not None else ''}.", "success")
+    return redirect(url_for("settings.index") + SOPHOS_TAB)
 
 
 # ---------------------------------------------------------------------------

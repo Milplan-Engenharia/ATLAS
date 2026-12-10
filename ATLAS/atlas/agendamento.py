@@ -7,7 +7,7 @@ Windows rodam a cada poucos minutos e só executam quando está na hora:
 
 - fontes: cada tarefa ("ATLAS - Absolute", "ATLAS - EMC", "ATLAS - Softwares",
   "ATLAS - Solicitacoes", "ATLAS - Comprovantes", "ATLAS - NFs EMC", "ATLAS - Protheus", "ATLAS - Licencas M365",
-  "ATLAS - Snapshot Microsoft", "ATLAS - Snapshot EMC") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
+  "ATLAS - Snapshot Microsoft", "ATLAS - Snapshot EMC", "ATLAS - Sophos") chama seu script com `--agendado`, que pede `claim(fonte)` antes de
   trabalhar. Rodado à mão (sem `--agendado`), o script executa na hora, como sempre;
 - e-mails: "ATLAS - E-mails" (scripts/enviar_emails.py -> notifications.run_scheduled).
 
@@ -199,6 +199,15 @@ SOURCES: dict[str, Source] = {
             60,
             {"enabled": True, "frequency": SourceSchedule.FREQ_DAILY, "weekdays": "0,1,2,3,4,5,6", "send_time": "03:00"},
             help="Pesado (dezenas de milhares de linhas): prefira um horário fora do expediente.",
+        ),
+        Source(
+            "sophos",
+            "Máquinas do Sophos Central (Endpoint de Segurança)",
+            "ATLAS - Sophos",
+            60,
+            {"enabled": True, "frequency": SourceSchedule.FREQ_DAILY, "weekdays": "0,1,2,3,4,5,6", "send_time": "04:00"},
+            help="Só leitura: máquinas, saúde e políticas do Sophos, ligadas às do Absolute pelo MAC do Easy Inventory "
+            "(e pelo nome). Depois da atualização dos softwares, que também lê os MACs.",
         ),
         Source(
             "emc",

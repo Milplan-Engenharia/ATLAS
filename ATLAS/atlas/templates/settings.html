@@ -41,6 +41,7 @@
                     <div class="settings-menu-group"><i class="bi bi-plug"></i>Conexões</div>
                     {{ menu_item('tab-absolute', 'bi-shield-lock', 'Absolute') }}
                     {{ menu_item('tab-easy-inventory', 'bi-pc-display', 'Easy Inventory') }}
+                    {{ menu_item('tab-sophos', 'bi-shield-check', 'Sophos') }}
                     {{ menu_item('tab-emc', 'bi-file-earmark-text', 'EMC') }}
                     {{ menu_item('tab-protheus', 'bi-database', 'Protheus') }}
                     {{ menu_item('tab-sharepoint', 'bi-microsoft', 'SharePoint') }}
@@ -114,6 +115,69 @@
 
         {{ source_schedule_card(source_schedules['absolute']) }}
 
+    </div>
+
+    {# ---------------- Sophos Central ---------------- #}
+    <div class="tab-pane fade" id="tab-sophos" role="tabpanel">
+        {{ pane_title('Conexões', 'Sophos') }}
+        <div class="card card-primary card-outline">
+            <div class="card-header">
+                <h3 class="card-title fw-semibold">Sophos Central (API)</h3>
+                <div class="card-tools">{{ configured_note(sophos_cfg) }}</div>
+            </div>
+            <form method="post" action="{{ url_for('settings.save_sophos') }}" autocomplete="off">
+                <div class="card-body">
+                    <p class="small text-secondary">
+                        Fonte do módulo <strong>Dispositivos › Endpoint de Segurança</strong>. O ATLAS só <strong>lê</strong> o Sophos
+                        (máquinas, saúde, serviços, proteção contra adulteração, grupo e políticas) e liga cada máquina à do Absolute
+                        pelo MAC do Easy Inventory e, sem ele, pelo nome. Nenhuma alteração é feita no Sophos.
+                        Crie a credencial em Sophos Central › Configurações gerais › Credenciais da API com a função
+                        <strong>somente leitura</strong> (Service Principal Read-Only) — confira o nome exato na lista de funções.
+                    </p>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="sophos_client_id" class="form-label">Client ID</label>
+                            <input type="text" class="form-control" id="sophos_client_id" name="client_id" value="{{ sophos_cfg.client_id }}" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="sophos_client_secret" class="form-label">Client Secret</label>
+                            <input type="password" class="form-control" id="sophos_client_secret" name="client_secret"
+                                   placeholder="{{ keep_placeholder if sophos_cfg.is_configured() else '' }}" {{ '' if sophos_cfg.is_configured() else 'required' }}>
+                            <div class="form-text">Guardado cifrado; o campo fica em branco depois de salvo.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="sophos_stale_days" class="form-label">Sem comunicar com o Sophos há mais de (dias)</label>
+                            <input type="number" class="form-control" id="sophos_stale_days" name="stale_days" min="1" max="365" value="{{ sophos_cfg.stale_days }}">
+                            <div class="form-text">Acima disso a máquina fica como "Sophos com problema".</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="sophos_report_days" class="form-label">Prazo para entrar no relatório de inconformidades (dias)</label>
+                            <input type="number" class="form-control" id="sophos_report_days" name="report_days" min="0" max="365" value="{{ sophos_cfg.report_days }}">
+                            <div class="form-text">A máquina sem Sophos ou com problema só entra no relatório por filial depois de N dias nessa situação.</div>
+                        </div>
+                    </div>
+                    {% if sophos_cfg.tenant_id %}
+                    <p class="small mb-0 mt-3"><i class="bi bi-building me-1"></i>Tenant <code>{{ sophos_cfg.tenant_id }}</code> · região <code>{{ sophos_cfg.data_region }}</code></p>
+                    {% endif %}
+                    {% if sophos_last_log %}
+                    <p class="small mb-0 mt-1"><i class="bi bi-journal-text me-1"></i>Última sincronização: {{ sophos_last_log.started_at|brt }} —
+                        {% if sophos_last_log.status == 'ok' %}{{ sophos_last_log.endpoints }} máquina(s), {{ sophos_last_log.linked }} ligada(s) ao Absolute{% else %}<span class="text-danger">{{ sophos_last_log.message }}</span>{% endif %}.
+                        <a href="{{ url_for('sophos.index') }}#sincronizacoes">Ver o registro</a></p>
+                    {% endif %}
+                </div>
+                <div class="card-footer d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar configuração do Sophos</button>
+                    {% if sophos_cfg.is_configured() %}
+                        <button type="submit" form="test-sophos" class="btn btn-outline-secondary"><i class="bi bi-plug me-1"></i>Testar conexão</button>
+                    {% endif %}
+                </div>
+            </form>
+            {% if sophos_cfg.is_configured() %}
+                <form method="post" action="{{ url_for('settings.test_sophos') }}" id="test-sophos"></form>
+            {% endif %}
+        </div>
+
+        {{ source_schedule_card(source_schedules['sophos']) }}
     </div>
 
     {# ---------------- Easy Inventory ---------------- #}

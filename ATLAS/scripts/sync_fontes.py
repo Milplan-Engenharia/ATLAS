@@ -20,6 +20,7 @@ Uso:
     venv\\Scripts\\python.exe scripts\\sync_fontes.py nfs                 (NF-e de remessa de locação)
     venv\\Scripts\\python.exe scripts\\sync_fontes.py m365
     venv\\Scripts\\python.exe scripts\\sync_fontes.py snapshot
+    venv\\Scripts\\python.exe scripts\\sync_fontes.py sophos              (Endpoint de Segurança)
 
 Registro em logs/sync_fontes.log (só as execuções que atualizaram algo ou deram erro).
 Códigos de saída: 0 ok (ou fora da hora); 1 erro; 2 fonte inválida.
@@ -46,7 +47,7 @@ from atlas.m365 import refresh as refresh_m365  # noqa: E402
 from atlas.timezone import BRASILIA  # noqa: E402
 
 LOG_PATH = os.path.join(BASE_DIR, "logs", "sync_fontes.log")
-FONTES = ("absolute", "emc", "comprovantes", "nfs", "m365", "snapshot", "emc_snapshot")
+FONTES = ("absolute", "emc", "comprovantes", "nfs", "m365", "snapshot", "emc_snapshot", "sophos")
 
 log = logging.getLogger("sync_fontes")
 
@@ -109,6 +110,16 @@ def sync(fonte: str) -> tuple[bool, str]:
         except EmcSnapshotError as exc:
             db.session.rollback()
             return False, str(exc)
+    if fonte == "sophos":
+        # Endpoint de Segurança: só lê o Sophos Central (atlas/sophos.py).
+        from atlas.sophos import sync as sync_sophos
+
+        log_row = sync_sophos(performed_by)
+        if log_row.status != "ok":
+            return False, log_row.message or "falha ao sincronizar com o Sophos."
+        return True, (f"{log_row.endpoints} máquina(s) no Sophos, {log_row.linked} ligada(s) ao Absolute "
+                      f"({log_row.linked_mac} pelo MAC, {log_row.linked_hostname} pelo nome)"
+                      + (f"; {log_row.message}" if log_row.message else "") + ".")
     if fonte == "absolute":
         count, _inactive, removed, error = sync_absolute(performed_by)
         message = error or f"{count} dispositivo(s) com agente ativo atualizados, {removed} removido(s) do cache."

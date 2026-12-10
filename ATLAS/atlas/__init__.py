@@ -61,6 +61,7 @@ def create_app(config_class=Config):
         novidades,
         registro,
         settings,
+        sophos,
         telefonia,
         usuarios,
     )
@@ -72,6 +73,7 @@ def create_app(config_class=Config):
     app.register_blueprint(geral.bp)
     app.register_blueprint(modulo1.bp)
     app.register_blueprint(modulo4.bp)
+    app.register_blueprint(sophos.bp)
     app.register_blueprint(modulo5.bp)
     app.register_blueprint(devolucao.bp)
     app.register_blueprint(locacao.bp)

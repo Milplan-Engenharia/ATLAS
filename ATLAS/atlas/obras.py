@@ -6,7 +6,7 @@ Obra, as obras (filiais do de-para de contratos da EMC, ex.: "M.450") que o usu�
 Usuário de obra (`User.is_obra`; administrador nunca é):
 - tem uma tela Início própria (atlas/inicio_obra.py): acesso rápido configurável e os
   números de cada obra;
-- só vê a seção Dispositivos — Geral, Nome do Dispositivo, Windows 10, Solicitar Devolução,
+- só vê a seção Dispositivos — Geral, Nome do Dispositivo, Windows 10, Endpoint de Segurança, Solicitar Devolução,
   Solicitar Locação e Bloqueio/Desbloqueio — e Acompanhamentos > EMC, sem Registro e sem nada
   administrativo;
 - nunca bloqueia/desbloqueia máquinas direto nem dispara "Atualizar dados" (o desbloqueio é
@@ -35,6 +35,8 @@ OBRA_ENDPOINTS = {
     "modulo1.exportar_csv",
     "modulo4.index",
     "modulo4.exportar_csv",
+    "sophos.index",
+    "sophos.exportar_csv",
     "devolucao.*",
     "locacao.*",
     "desbloqueio.*",
@@ -47,7 +49,7 @@ OBRA_ENDPOINTS = {
     "acompanhamento_emc.*",
 }
 # Módulos de atlas/catalog.py visíveis no menu para o perfil Obra.
-OBRA_MODULES = {"geral", "modulo1", "modulo4", "devolucao", "locacao", "desbloqueio", "acompanhamento_emc"}
+OBRA_MODULES = {"geral", "modulo1", "modulo4", "sophos", "devolucao", "locacao", "desbloqueio", "acompanhamento_emc"}
 OBRA_CATEGORIES = {"pc_lock", "acompanhamentos"}
 # Rotas de devolução que só a sede faz (conferência manual dos status). A exclusão
 # (devolucao.excluir) é liberada para a obra só na primeira etapa — regra em devolucoes.can_delete.

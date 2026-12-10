@@ -32,7 +32,7 @@ if ($svc) {
     Write-Host "Serviço '$ServiceName' não existe."
 }
 
-foreach ($t in @("ATLAS - Despachos notebooks", "ATLAS - Backup", "ATLAS - Softwares", "ATLAS - Solicitacoes", "ATLAS - E-mails", "ATLAS - Absolute", "ATLAS - EMC", "ATLAS - Comprovantes", "ATLAS - NFs EMC", "ATLAS - Protheus", "ATLAS - Licencas M365", "ATLAS - Snapshot Microsoft", "ATLAS - Snapshot EMC")) {
+foreach ($t in @("ATLAS - Despachos notebooks", "ATLAS - Backup", "ATLAS - Softwares", "ATLAS - Solicitacoes", "ATLAS - E-mails", "ATLAS - Absolute", "ATLAS - EMC", "ATLAS - Comprovantes", "ATLAS - NFs EMC", "ATLAS - Protheus", "ATLAS - Licencas M365", "ATLAS - Snapshot Microsoft", "ATLAS - Snapshot EMC", "ATLAS - Sophos")) {
     if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $t -Confirm:$false
         Write-Host "Tarefa '$t' removida."

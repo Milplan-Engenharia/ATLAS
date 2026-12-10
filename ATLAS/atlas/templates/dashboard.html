@@ -14,7 +14,7 @@
 
 {% block content %}
 {% set module_icons = {'geral': 'bi-pc-display', 'modulo1': 'bi-tag', 'modulo2': 'bi-person-badge',
-                       'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'modulo5': 'bi-truck',
+                       'modulo3': 'bi-journal-check', 'modulo4': 'bi-windows', 'sophos': 'bi-shield-check', 'modulo5': 'bi-truck',
                        'modulo6': 'bi-app-indicator', 'contratados': 'bi-key', 'm365': 'bi-arrow-left-right',
                        'devolucao': 'bi-box-arrow-in-left', 'desbloqueio': 'bi-unlock'} %}
 {% macro configured_badge(ok) %}
@@ -48,6 +48,13 @@
         <a href="{{ url_for('geral.index') }}#bloqueios-pendentes" class="text-reset text-decoration-none d-block h-100"
            title="Abrir as solicitações de bloqueio (tela Dispositivos)">
             {{ info_box('bi-lock', 'danger' if pending_blocks else 'secondary', 'Bloqueios a aprovar', pending_blocks|length) }}
+        </a>
+    </div>
+    <div class="col">
+        <a href="{{ url_for('sophos.index') }}" class="text-reset text-decoration-none d-block h-100"
+           title="Abrir Dispositivos > Endpoint de Segurança">
+            {{ info_box('bi-shield-exclamation', 'danger' if sophos_inconformes else 'secondary', 'Sem Sophos ou com problema',
+                        sophos_inconformes if sophos_inconformes is not none else '—') }}
         </a>
     </div>
     <div class="col">
@@ -251,6 +258,10 @@
                         <tr>
                             <td class="ps-3"><div class="fw-semibold">Softwares instalados (Easy Inventory)</div><div class="small text-secondary">{{ synced_at(softwares_sync) }}{% if softwares_sync and softwares_sync.last_synced_at %} — {{ softwares_sync.device_count }} instalação(ões){% endif %} · atualização automática de madrugada</div></td>
                             <td class="text-end pe-3">{{ configured_badge(ei_configured) }}</td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3"><div class="fw-semibold">Sophos Central (API)</div><div class="small text-secondary">{{ synced_at(sophos_sync) }}{% if sophos_sync and sophos_sync.last_synced_at %} — {{ sophos_sync.device_count }} máquina(s){% endif %} · só leitura, de madrugada</div></td>
+                            <td class="text-end pe-3">{{ configured_badge(sophos_configured) }}</td>
                         </tr>
                         <tr>
                             <td class="ps-3"><div class="fw-semibold">EMC (API Itens Contrato)</div><div class="small text-secondary">{{ synced_at(emc_sync) }}</div></td>

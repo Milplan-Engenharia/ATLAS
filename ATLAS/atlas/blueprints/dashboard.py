@@ -25,6 +25,7 @@ def index():
     emc_cred = db.session.get(EmcCredential, 1)
     ei_cred = db.session.get(EasyInventoryCredential, 1)
     sync_states = {s.source: s for s in SyncState.query.all()}
+    from atlas import sophos
 
     return render_template(
         "dashboard.html",
@@ -36,6 +37,10 @@ def index():
         emc_sync=sync_states.get("emc"),
         despachos_sync=sync_states.get("despachos"),
         softwares_sync=sync_states.get("softwares"),
+        # Endpoint de Segurança: máquinas sem Sophos ou com o Sophos com problema (None = nunca sincronizado).
+        sophos_inconformes=sophos.nonconforming_count(),
+        sophos_sync=sync_states.get("sophos"),
+        sophos_configured=sophos.get_config().is_configured(),
         next_sync_at=sync_blocked_until(),
         min_sync_minutes=current_app.config["MIN_SYNC_INTERVAL_MINUTES"],
         # Card "Operações nos últimos 30 dias": linhas do log de auditoria (uma por máquina

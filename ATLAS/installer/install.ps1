@@ -87,8 +87,8 @@ param(
     # confere a agenda a cada -FontesIntervalMinutes. (Nome mantido por compatibilidade.)
     [int]$DespachosIntervalHours = 1,
     # Intervalo (minutos) em que as tarefas "ATLAS - Absolute", "ATLAS - EMC", "ATLAS - Softwares",
-    # "ATLAS - Comprovantes", "ATLAS - NFs EMC", "ATLAS - Licencas M365", "ATLAS - Snapshot Microsoft" e "ATLAS - Snapshot EMC"
-    # conferem se está na hora de atualizar (a periodicidade em si fica em Configurações). 0 remove as oito tarefas.
+    # "ATLAS - Comprovantes", "ATLAS - NFs EMC", "ATLAS - Licencas M365", "ATLAS - Snapshot Microsoft", "ATLAS - Snapshot EMC" e "ATLAS - Sophos"
+    # conferem se está na hora de atualizar (a periodicidade em si fica em Configurações). 0 remove as nove tarefas.
     # ("ATLAS - Protheus" é sempre removida: as licenças de software passaram a ser geridas no ATLAS.)
     [int]$FontesIntervalMinutes = 5,
     # Intervalo (minutos) da conferência do formulário de desbloqueio (scripts\processar_solicitacoes.py).
@@ -121,6 +121,7 @@ $TaskProtheus = "ATLAS - Protheus"
 $TaskM365 = "ATLAS - Licencas M365"
 $TaskSnapshot = "ATLAS - Snapshot Microsoft"
 $TaskSnapshotEmc = "ATLAS - Snapshot EMC"
+$TaskSophos = "ATLAS - Sophos"
 $TaskEmails = "ATLAS - E-mails"
 $FirewallRule = "ATLAS-HTTP"
 $LegacyTaskPattern = "SAMI - *"
@@ -622,6 +623,8 @@ Set-SourceTask $TaskProtheus "" 0 $false 0
 Set-SourceTask $TaskM365 "`"$scriptsDir\sync_fontes.py`" m365 --agendado" $FontesIntervalMinutes $fontesGiven 3
 Set-SourceTask $TaskSnapshot "`"$scriptsDir\sync_fontes.py`" snapshot --agendado" $FontesIntervalMinutes $fontesGiven 4
 Set-SourceTask $TaskSnapshotEmc "`"$scriptsDir\sync_fontes.py`" emc_snapshot --agendado" $FontesIntervalMinutes $fontesGiven 4
+# Endpoint de Segurança: só lê o Sophos Central (horário em Configurações > Conexões > Sophos).
+Set-SourceTask $TaskSophos "`"$scriptsDir\sync_fontes.py`" sophos --agendado" $FontesIntervalMinutes $fontesGiven 4
 Set-SourceTask $TaskSolicitacoes "`"$scriptsDir\processar_solicitacoes.py`" --agendado" $SolicitacoesIntervalMinutes `
     $PSBoundParameters.ContainsKey("SolicitacoesIntervalMinutes") 2
 

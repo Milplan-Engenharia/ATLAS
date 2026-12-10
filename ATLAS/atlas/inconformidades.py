@@ -5,7 +5,9 @@ Usa a mesma regra de cada módulo (as funções das próprias telas), as mesmas 
 (só agente ativo no Absolute) e a mesma filial (contrato da EMC -> de-para Filiais x
 contrato). Máquinas sem filial mapeada não entram em nenhum relatório.
 
-Módulos com inconformidade por máquina: Nome do Dispositivo (1), Windows 10 (4) e Softwares (6).
+Módulos com inconformidade por máquina: Nome do Dispositivo (1), Windows 10 (4), Endpoint de
+Segurança (sophos) e Softwares (6). No Endpoint de Segurança a máquina só entra depois de
+`SophosConfig.report_days` dias sem Sophos ou com o Sophos com problema (histórico de situações).
 O Envio à Obra (5) não tem inconformidade — é a liberação das máquinas despachadas.
 
 Além das máquinas, cada filial pode receber (chave por filial, como os módulos):
@@ -29,9 +31,9 @@ from atlas.extensions import db
 from atlas.models import Device, EmcContractItem, InconformityReportConfig
 from atlas.timezone import today_brasilia
 
-REPORT_MODULES = ("modulo1", "modulo4", "modulo6", "licencas", "telefonia")
+REPORT_MODULES = ("modulo1", "modulo4", "sophos", "modulo6", "licencas", "telefonia")
 # Inconformidades por máquina (Absolute + EMC). As outras são listas próprias (TABLE_HEADERS).
-DEVICE_MODULES = ("modulo1", "modulo4", "modulo6")
+DEVICE_MODULES = ("modulo1", "modulo4", "sophos", "modulo6")
 
 # Itens que não são módulos do menu: rótulo da coluna/seção.
 EXTRA_LABELS = {
@@ -43,6 +45,7 @@ EXTRA_LABELS = {
 DETAIL_LABELS = {
     "modulo1": "Nome esperado",
     "modulo4": "Sistema operacional",
+    "sophos": "Situação do Sophos",
     "modulo6": "Softwares não permitidos",
 }
 
@@ -56,6 +59,7 @@ TABLE_HEADERS = {
 DESCRIPTIONS = {
     "modulo1": "Nome da máquina fora do padrão EMC + número de patrimônio",
     "modulo4": "Máquina ainda no Windows 10 (fim do suporte da Microsoft)",
+    "sophos": "Máquina sem o Sophos (antivírus corporativo) ou com o Sophos com problema",
     "modulo6": "Software não permitido (blacklist da TI) instalado",
     "licencas": "Licença de software dos usuários da obra vencendo (softwares com o aviso ligado no Catálogo)",
     "telefonia": "Linha telefônica ainda com colaborador demitido no Protheus (demissão preenchida e sem data de devolução)",
@@ -243,6 +247,7 @@ def _collect_devices(modules: list[str], grace_days: int | None) -> dict[str, di
     devices = Device.active_query().order_by(Device.device_name.asc()).all()
     filial_by_device, imobilizado_by_device = build_emc_columns_by_device(devices)
     software = _summaries(devices, SoftwareClassifier()) if "modulo6" in modules else {}
+    sophos_rows = _sophos_overdue(devices) if "sophos" in modules else {}
     grace_days = configured_grace_days() if grace_days is None else max(grace_days, 0)
     since_by_serial = emc_since_by_serial()
     # Incluída na EMC até esta data = carência cumprida.
@@ -262,12 +267,31 @@ def _collect_devices(modules: list[str], grace_days: int | None) -> dict[str, di
             found.append(("modulo1", f"EMC{imobilizado}" if imobilizado else "EMC + nº do patrimônio"))
         if "modulo4" in modules and _is_windows10(d):
             found.append(("modulo4", d.os_name or "Windows 10"))
+        if "sophos" in modules and d.device_uid in sophos_rows:
+            found.append(("sophos", sophos_rows[d.device_uid]))
         if "modulo6" in modules and software.get(d.device_uid) and software[d.device_uid].blacklisted:
             names = sorted({f"{name} {version}".strip() if version else name for name, version, _ in software[d.device_uid].blacklisted})
             found.append(("modulo6", ", ".join(names)))
         for module_id, detail in found:
             row = Row(d.device_name, d.serial_number, imobilizado, d.current_username, d.last_connected_at, detail, emc_since)
             result.setdefault(filial, {}).setdefault(module_id, []).append(row)
+    return result
+
+
+def _sophos_overdue(devices) -> dict[str, str]:
+    """{device_uid: detalhe} das máquinas sem Sophos ou com problema há pelo menos o prazo de
+    Configurações > Conexões > Sophos (desde quando: histórico de situações)."""
+    from atlas import sophos
+
+    current = sophos.situations(devices)
+    if not current:
+        return {}
+    since = sophos.since_by_device(current)
+    cutoff = datetime.utcnow() - timedelta(days=max(sophos.get_config().report_days or 0, 0))
+    result = {}
+    for uid, sit in current.items():
+        if sit.situacao in sophos.INCONFORMES and uid in since and since[uid] <= cutoff:
+            result[uid] = f"{sit.detail} (desde {since[uid].strftime('%d/%m/%Y')})"
     return result
 
 

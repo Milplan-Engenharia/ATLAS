@@ -107,6 +107,13 @@ _CATEGORIES = (
                 "Máquinas ainda no Windows 10 (fim de suporte).",
             ),
             ToolModule(
+                "sophos",
+                "Endpoint de Segurança",
+                "sophos.index",
+                "Máquinas sem o Sophos ou com o Sophos com problema (saúde, serviço, adulteração, sem comunicar).",
+                log_label="Endpoint de Segurança (Sophos)",
+            ),
+            ToolModule(
                 "devolucao",
                 "Solicitar Devolução",
                 "devolucao.index",

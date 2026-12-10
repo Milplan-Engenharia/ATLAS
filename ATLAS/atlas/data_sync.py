@@ -13,6 +13,7 @@ from datetime import date, datetime, time
 
 from atlas.absolute_client import AbsoluteApiError, AbsoluteClient, parse_absolute_datetime
 from atlas.config import INSTANCE_DIR
+from atlas.mac_address import macs_from
 from atlas.easy_inventory_client import EasyInventoryApiError, EasyInventoryClient, serial_from
 from atlas.emc_client import EmcApiError, EmcClient
 from atlas.emc_lookup import normalize_serial_key
@@ -456,6 +457,7 @@ def _store_ei_computers(computers: list[dict], logons: list[dict], serial_field:
             "host_name": _clip(" ".join(str(item.get("host") or "").split()), 255),
             "asset_name": _clip(" ".join(str(item.get("name") or "").split()), 255),
             "logon_name": _clip(" ".join(str(logon_by_id.get(_int_or_none(item.get("idLogon"))) or "").split()), 255),
+            "macs": ",".join(macs_from(item)) or None,
             "device_uid": find_device(serial),
             "last_synced_at": now,
         }
