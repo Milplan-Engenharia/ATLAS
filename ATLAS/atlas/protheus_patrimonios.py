@@ -20,6 +20,9 @@ JSON de cada equipamento (um por POST, campos da ZZ4 como a API do Protheus espe
 ZZ4_OPERAD (operadora, só para linhas telefônicas) não vai: o Protheus grava vazio.
 Resposta (testada na base de testes em 11/12/2026): HTTP 201 com {"status": "OK", "mensagem":
 "Patrimonio vinculado com sucesso.", "seq": ...}. Um 2xx com "status" diferente de OK é recusa.
+O mesmo item de novo para a mesma matrícula não duplica: HTTP 409 com {"errorCode": 409,
+"errorMessage": "{\"status\":\"ERRO\",\"mensagem\":\"Patrimonio X ja esta vinculado em aberto na
+matricula Y.\"}"} — com Y = a matrícula enviada, o ATLAS dá como registrado; outro 409 é Erro.
 Se o item estiver com outro colaborador sem DTFIM, é o Protheus que grava o DTFIM dele e passa o
 item ao novo, na mesma chamada.
 
@@ -245,29 +248,51 @@ def _retry_at(attempts: int) -> datetime:
     return datetime.utcnow() + timedelta(minutes=minutes)
 
 
-def _response_message(response) -> str:
-    """Mensagem da resposta do Protheus (JSON do REST da TOTVS ou texto), em uma linha."""
+def _response_data(response) -> dict:
+    """JSON da resposta. Na recusa, o REST da TOTVS embrulha o JSON da API como texto em
+    "errorMessage" ({"errorCode": 409, "errorMessage": "{\\"status\\":\\"ERRO\\",\\"mensagem\\":...}"}):
+    ele é aberto e os campos de dentro valem."""
     try:
         data = response.json()
     except ValueError:
-        data = None
-    if isinstance(data, dict):
-        for key in ("message", "mensagem", "errorMessage", "detailedMessage", "erro", "error"):
-            value = data.get(key)
-            if isinstance(value, str) and value.strip():
-                return " ".join(value.split())[:300]
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    inner = data.get("errorMessage")
+    if isinstance(inner, str) and inner.strip().startswith("{"):
+        try:
+            parsed = json.loads(inner)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            data = {key: value for key, value in data.items() if key != "errorMessage"}
+            data.update(parsed)
+    return data
+
+
+def _response_message(response) -> str:
+    """Mensagem da resposta do Protheus (JSON do REST da TOTVS ou texto), em uma linha."""
+    data = _response_data(response)
+    for key in ("mensagem", "message", "errorMessage", "detailedMessage", "erro", "error"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return " ".join(value.split())[:300]
     text = " ".join((response.text or "").split())
     return "" if text.startswith("<") else text[:300]  # página HTML de erro não ajuda
 
 
 def _response_status(response) -> str:
     """O campo "status" do JSON de resposta da API da ZZ4 ("OK" no sucesso), em maiúsculas; "" sem ele."""
-    try:
-        data = response.json()
-    except ValueError:
-        return ""
-    value = data.get("status") if isinstance(data, dict) else None
+    value = _response_data(response).get("status")
     return value.strip().upper() if isinstance(value, str) else ""
+
+
+def _already_linked(detail: str, matricula: str) -> bool:
+    """409 "Patrimonio X ja esta vinculado em aberto na matricula Y." com Y = a matrícula enviada:
+    o item já está com esse colaborador (reenvio, ou registro feito antes à mão) — vale como registrado."""
+    plain = _plain(detail)
+    match = re.search(r"JA ESTA VINCULADO EM ABERTO NA MATRICULA (\w+)", plain)
+    return bool(match and matricula and match.group(1).lstrip("0") == str(matricula).strip().lstrip("0"))
 
 
 def _finish(row: ProtheusAssetSend, request: UnlockRequest, performed_by: str, status: str, message: str,
@@ -339,6 +364,9 @@ def send(row: ProtheusAssetSend, request: UnlockRequest, performed_by: str) -> O
             return _finish(row, request, performed_by, S.STATUS_ERROR,
                            f"o Protheus recusou o registro (status {status}){suffix}")
         return _finish(row, request, performed_by, S.STATUS_SENT, item_summary(payload))
+    if code == 409 and _already_linked(detail, payload.get("ZZ4_MAT")):
+        return _finish(row, request, performed_by, S.STATUS_SENT,
+                       f"{item_summary(payload)} (já estava vinculado em aberto no Protheus)")
     if code in RETRY_HTTP or code >= 500:
         return _finish(row, request, performed_by, S.STATUS_PENDING,
                        f"o Protheus respondeu HTTP {code}{suffix}; o ATLAS tenta de novo sozinho")

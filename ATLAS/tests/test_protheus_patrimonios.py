@@ -323,6 +323,34 @@ class ProtheusZZ4Tests(unittest.TestCase):
         self.assertIn("status ERRO", outcome.message)
         self.assertIn("Patrimonio nao encontrado", outcome.message)
 
+    @staticmethod
+    def conflict(matricula):
+        inner = json.dumps({"status": "ERRO", "mensagem":
+                            f"Patrimonio 145228 ja esta vinculado em aberto na matricula {matricula}."})
+        return response(409, {"errorCode": 409, "errorMessage": inner})
+
+    def test_409_same_matricula_counts_as_registered(self):
+        self.enable()
+        req = self.unlock_request()
+        with live(), colaboradores(FULANO), \
+                mock.patch("atlas.protheus_api.requests.post", return_value=self.conflict("900100")):
+            outcome = approve(req, "ana.analista")
+        self.assertEqual(outcome.status, S.STATUS_SENT)
+        row = P.send_for(req.id)
+        self.assertEqual((row.status, row.response_status), (S.STATUS_SENT, 409))
+        self.assertIn("já estava vinculado", row.message)
+
+    def test_409_other_matricula_is_error_with_inner_message(self):
+        self.enable()
+        req = self.unlock_request()
+        with live(), colaboradores(FULANO), \
+                mock.patch("atlas.protheus_api.requests.post", return_value=self.conflict("900999")):
+            outcome = approve(req, "ana.analista")
+        self.assertEqual(outcome.status, S.STATUS_ERROR)
+        self.assertIn("HTTP 409", outcome.message)
+        self.assertIn("vinculado em aberto na matricula 900999", outcome.message)
+        self.assertNotIn("errorCode", outcome.message)
+
     def test_data_error_does_not_call_protheus(self):
         self.enable()
         req = self.unlock_request("300001", "MON0001", "uid-mon")

@@ -306,8 +306,11 @@ sucesso: **HTTP 201** com `{"status": "OK", "mensagem": "Patrimonio vinculado co
   AAAA-MM-DD; **ZZ4_LOCADO** — sempre `S` (locados da EMC). **ZZ4_OPERAD** (operadora, só para
   linhas telefônicas) não vai: o Protheus grava vazio.
 - **Troca de colaborador** — se o item estiver com outro colaborador sem DTFIM, o Protheus grava o
-  DTFIM dele e passa o item ao novo, na mesma chamada. O mesmo colaborador de novo não pode duplicar
-  (o ATLAS pode reenviar).
+  DTFIM dele e passa o item ao novo, na mesma chamada. O mesmo item de novo para a mesma matrícula
+  não duplica: a API responde **HTTP 409** com o JSON dela embrulhado em `errorMessage`
+  (`"Patrimonio X ja esta vinculado em aberto na matricula Y."`). Com Y = a matrícula enviada, o
+  ATLAS dá como **Registrado** ("já estava vinculado"); qualquer outro 409 é Erro, com a mensagem
+  de dentro.
 - **Fila** (`protheus_asset_sends`, uma linha por solicitação) — o envio é tentado na hora da
   aprovação; se não der, pela tarefa **"ATLAS - Solicitações"** (`retry_pending`, com espera de 5,
   10, 20... até 240 min). A aprovação nunca falha por causa do Protheus, e nenhuma transação do
