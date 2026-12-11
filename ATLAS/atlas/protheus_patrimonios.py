@@ -16,8 +16,10 @@ JSON de cada equipamento (um por POST, campos da ZZ4 como a API do Protheus espe
 - ZZ4_NUMSER: os 8 últimos dígitos do número de série (regra da EMC em todo o ATLAS);
 - ZZ4_NUMPAT: o imobilizado da EMC;
 - ZZ4_DTINI: o dia (Brasília) do envio do formulário, AAAA-MM-DD — a entrega com o termo assinado;
-- ZZ4_LOCADO: "S" (todo equipamento daqui é locado da EMC);
-- ZZ4_OPERAD: vazio (operadora, só para linhas telefônicas).
+- ZZ4_LOCADO: "S" (todo equipamento daqui é locado da EMC).
+ZZ4_OPERAD (operadora, só para linhas telefônicas) não vai: o Protheus grava vazio.
+Resposta (testada na base de testes em 11/12/2026): HTTP 201 com {"status": "OK", "mensagem":
+"Patrimonio vinculado com sucesso.", "seq": ...}. Um 2xx com "status" diferente de OK é recusa.
 Se o item estiver com outro colaborador sem DTFIM, é o Protheus que grava o DTFIM dele e passa o
 item ao novo, na mesma chamada.
 
@@ -179,7 +181,6 @@ def build_payload(request: UnlockRequest, performed_by: str) -> dict:
         "ZZ4_NUMSER": item.serial_key,
         "ZZ4_TPEQPT": tipo,
         "ZZ4_LOCADO": "S",
-        "ZZ4_OPERAD": "",
     }
 
 
@@ -259,6 +260,16 @@ def _response_message(response) -> str:
     return "" if text.startswith("<") else text[:300]  # página HTML de erro não ajuda
 
 
+def _response_status(response) -> str:
+    """O campo "status" do JSON de resposta da API da ZZ4 ("OK" no sucesso), em maiúsculas; "" sem ele."""
+    try:
+        data = response.json()
+    except ValueError:
+        return ""
+    value = data.get("status") if isinstance(data, dict) else None
+    return value.strip().upper() if isinstance(value, str) else ""
+
+
 def _finish(row: ProtheusAssetSend, request: UnlockRequest, performed_by: str, status: str, message: str,
             retry_at: datetime | None = None, unreachable: bool = False) -> Outcome:
     """Grava o resultado, registra no log das solicitações (só o que mudou) e faz commit."""
@@ -320,10 +331,14 @@ def send(row: ProtheusAssetSend, request: UnlockRequest, performed_by: str) -> O
     code = response.status_code
     row.response_status = code
     row.response_body = (response.text or "")[:BODY_MAX]
-    if 200 <= code < 300:
-        return _finish(row, request, performed_by, S.STATUS_SENT, item_summary(payload))
     detail = _response_message(response)
     suffix = f": {detail}" if detail else ""
+    if 200 <= code < 300:
+        status = _response_status(response)
+        if status and status != "OK":
+            return _finish(row, request, performed_by, S.STATUS_ERROR,
+                           f"o Protheus recusou o registro (status {status}){suffix}")
+        return _finish(row, request, performed_by, S.STATUS_SENT, item_summary(payload))
     if code in RETRY_HTTP or code >= 500:
         return _finish(row, request, performed_by, S.STATUS_PENDING,
                        f"o Protheus respondeu HTTP {code}{suffix}; o ATLAS tenta de novo sozinho")

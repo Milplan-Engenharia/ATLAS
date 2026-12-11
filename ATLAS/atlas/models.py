@@ -217,7 +217,7 @@ class ProtheusApiConfig(db.Model):
     AUTH_BASIC = "basic"
     AUTH_OAUTH2 = "oauth2"
     AUTH_LABELS = {AUTH_BASIC: "Basic (usuário e senha)", AUTH_OAUTH2: "OAuth2 (token do REST do Protheus)"}
-    DEFAULT_ENDPOINT = "/api/atlas/v1/patrimonio"
+    DEFAULT_ENDPOINT = "/api/v1/patrimonio"
 
     id = db.Column(db.Integer, primary_key=True)
     enabled = db.Column(db.Boolean, nullable=False, default=False)  # envio ligado

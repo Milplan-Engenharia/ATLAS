@@ -179,6 +179,7 @@ def run_light_migrations():
     _run_once("sophos_relatorio_inconformidades_2026_12", _add_sophos_to_reports)
     _run_once("locacao_em_entrega_2026_12", _recompute_rental_requests)
     _run_once("protheus_api_patrimonios_2026_12", _protheus_api_to_assets)
+    _run_once("protheus_api_rota_v1_2026_12", _protheus_api_to_assets)
 
 
 def _run_once_if(name: str, fn) -> None:
@@ -300,11 +301,13 @@ def _recompute_rental_requests() -> None:
 def _protheus_api_to_assets() -> None:
     """Dez/2026: a API REST do Protheus deixou de ser para as licenças (ZZY) e passou a registrar os
     patrimônios na ZZ4 (atlas/protheus_patrimonios.py). A rota padrão das licenças, que nunca existiu
-    no Protheus, vira a rota padrão dos patrimônios; uma rota já trocada pelo usuário fica como está."""
+    no Protheus, vira a rota padrão dos patrimônios; uma rota já trocada pelo usuário fica como está.
+    Também corrige a primeira rota padrão dos patrimônios (/api/atlas/v1/...), que não existe: a da
+    API é /api/v1/patrimonio (testada em 11/12/2026)."""
     from atlas.models import ProtheusApiConfig
 
     for cfg in ProtheusApiConfig.query.all():
-        if cfg.endpoint_path in ("/api/atlas/v1/softwares", "/api/sami/v1/softwares"):
+        if cfg.endpoint_path in ("/api/atlas/v1/softwares", "/api/sami/v1/softwares", "/api/atlas/v1/patrimonio"):
             cfg.endpoint_path = ProtheusApiConfig.DEFAULT_ENDPOINT
 
 

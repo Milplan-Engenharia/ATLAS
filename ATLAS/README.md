@@ -286,8 +286,13 @@ API do Protheus espera (dez/2026):
 
 ```json
 {"ZZ4_MAT": "900100", "ZZ4_NUMPAT": "137747", "ZZ4_DESCPT": "NOTEBOOK DELL LATITUDE 3420",
- "ZZ4_DTINI": "2026-12-10", "ZZ4_NUMSER": "JXMHVP3", "ZZ4_TPEQPT": "N", "ZZ4_LOCADO": "S", "ZZ4_OPERAD": ""}
+ "ZZ4_DTINI": "2026-12-10", "ZZ4_NUMSER": "JXMHVP3", "ZZ4_TPEQPT": "N", "ZZ4_LOCADO": "S"}
 ```
+
+Endpoint: `<URL do REST>/api/v1/patrimonio`, com URL do REST
+`https://<servidor>:4050/rest04/WSZZ4PAT` (testado na base de testes em 11/12/2026). Resposta de
+sucesso: **HTTP 201** com `{"status": "OK", "mensagem": "Patrimonio vinculado com sucesso.",
+"matricula": ..., "patrimonio": ..., "seq": ...}`; um 2xx com `status` diferente de `OK` vira Erro.
 
 - **ZZ4_MAT** — a matrícula, conferida no cadastro **ativo** da view de colaboradores
   (`colaboradores.find_by_matricula`). A mesma matrícula pode estar em mais de uma filial
@@ -298,8 +303,8 @@ API do Protheus espera (dez/2026):
   "WS MOBILE"). Sem tipo (ex.: monitor), erro.
 - **ZZ4_DESCPT** — o modelo do item na EMC; **ZZ4_NUMSER** — os 8 últimos dígitos da série;
   **ZZ4_NUMPAT** — o imobilizado da EMC; **ZZ4_DTINI** — dia (Brasília) do envio do formulário,
-  AAAA-MM-DD; **ZZ4_LOCADO** — sempre `S` (locados da EMC); **ZZ4_OPERAD** — vazio (operadora, só
-  para linhas telefônicas).
+  AAAA-MM-DD; **ZZ4_LOCADO** — sempre `S` (locados da EMC). **ZZ4_OPERAD** (operadora, só para
+  linhas telefônicas) não vai: o Protheus grava vazio.
 - **Troca de colaborador** — se o item estiver com outro colaborador sem DTFIM, o Protheus grava o
   DTFIM dele e passa o item ao novo, na mesma chamada. O mesmo colaborador de novo não pode duplicar
   (o ATLAS pode reenviar).

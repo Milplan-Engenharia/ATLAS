@@ -103,7 +103,7 @@ class ProtheusZZ4Tests(unittest.TestCase):
                    chassis_type=10),
             Device(device_uid="uid-mon", device_name="MON-04", serial_number="MON0001", agent_status="A"),
             ProtheusApiConfig(id=1, enabled=False, base_url="https://protheus.test/rest04/WSZZ4PAT",
-                              endpoint_path="/api/atlas/v1/patrimonio", username="luis.kara",
+                              endpoint_path="/api/v1/patrimonio", username="luis.kara",
                               password_encrypted=encrypt_secret("segredo"), tenant_id="04,0001"),
         ])
         db.session.commit()
@@ -150,7 +150,6 @@ class ProtheusZZ4Tests(unittest.TestCase):
             "ZZ4_NUMSER": "PE09L698",
             "ZZ4_TPEQPT": "N",
             "ZZ4_LOCADO": "S",
-            "ZZ4_OPERAD": "",
         })
 
     def test_tipo_desktop_workstation_and_unknown(self):
@@ -233,13 +232,15 @@ class ProtheusZZ4Tests(unittest.TestCase):
         self.enable()
         req = self.unlock_request()
         with live(), colaboradores(FULANO), \
-                mock.patch("atlas.protheus_api.requests.post", return_value=response(201, {"message": "Incluido"})) as post:
+                mock.patch("atlas.protheus_api.requests.post", return_value=response(201, {
+                    "status": "OK", "mensagem": "Patrimonio vinculado com sucesso.", "matricula": "900100",
+                    "patrimonio": "145228", "seq": "010", "tpeqpt": "N", "operad": ""})) as post:
             outcome = approve(req, "ana.analista")
         self.assertEqual(outcome.status, S.STATUS_SENT)
         self.assertEqual(outcome.category, "success")
         self.assertIn("Notebook 145228 (série PE09L698) para a matrícula 900100", outcome.text)
         (url,), kwargs = post.call_args
-        self.assertEqual(url, "https://protheus.test/rest04/WSZZ4PAT/api/atlas/v1/patrimonio")
+        self.assertEqual(url, "https://protheus.test/rest04/WSZZ4PAT/api/v1/patrimonio")
         self.assertEqual(kwargs["headers"]["tenantId"], "04,0001")
         self.assertTrue(kwargs["headers"]["Authorization"].startswith("Basic "))
         sent = json.loads(kwargs["data"].decode("utf-8"))
@@ -311,6 +312,17 @@ class ProtheusZZ4Tests(unittest.TestCase):
         self.assertEqual(self.events(req), [UnlockRequestLog.EVENT_APPROVED, UnlockRequestLog.EVENT_PROTHEUS_ERROR,
                                             UnlockRequestLog.EVENT_PROTHEUS_SENT])
 
+    def test_2xx_with_status_not_ok_is_error(self):
+        self.enable()
+        req = self.unlock_request()
+        with live(), colaboradores(FULANO), mock.patch(
+                "atlas.protheus_api.requests.post",
+                return_value=response(200, {"status": "ERRO", "mensagem": "Patrimonio nao encontrado"})):
+            outcome = approve(req, "ana.analista")
+        self.assertEqual(outcome.status, S.STATUS_ERROR)
+        self.assertIn("status ERRO", outcome.message)
+        self.assertIn("Patrimonio nao encontrado", outcome.message)
+
     def test_data_error_does_not_call_protheus(self):
         self.enable()
         req = self.unlock_request("300001", "MON0001", "uid-mon")
@@ -366,6 +378,12 @@ class ProtheusZZ4Tests(unittest.TestCase):
         db_migrations._protheus_api_to_assets()
         db.session.commit()
         self.assertEqual(protheus_api.get_config().endpoint_path, ProtheusApiConfig.DEFAULT_ENDPOINT)
+        self.assertEqual(ProtheusApiConfig.DEFAULT_ENDPOINT, "/api/v1/patrimonio")
+        cfg.endpoint_path = "/api/atlas/v1/patrimonio"  # primeira rota padrão, que não existe
+        db.session.commit()
+        db_migrations._protheus_api_to_assets()
+        db.session.commit()
+        self.assertEqual(protheus_api.get_config().endpoint_path, "/api/v1/patrimonio")
         cfg.endpoint_path = "/api/outra/rota"
         db.session.commit()
         db_migrations._protheus_api_to_assets()
@@ -431,14 +449,14 @@ class ProtheusZZ4Tests(unittest.TestCase):
         P.enqueue(req, "ana.analista")
         client = self.client()
         resp = client.post("/configuracoes/protheus/api", data={
-            "api_base_url": "https://protheus.test/rest04/", "api_endpoint_path": "api/atlas/v1/patrimonio",
+            "api_base_url": "https://protheus.test/rest04/", "api_endpoint_path": "api/v1/patrimonio",
             "api_auth_type": "basic", "api_username": "luis.kara", "api_password": "", "api_tenant_id": "04, 0001",
             "api_timeout": "30", "api_verify_tls": "1", "api_enabled": "1",
         }, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         cfg = protheus_api.get_config()
         self.assertEqual((cfg.base_url, cfg.endpoint_path, cfg.tenant_id, cfg.enabled),
-                         ("https://protheus.test/rest04", "/api/atlas/v1/patrimonio", "04,0001", True))
+                         ("https://protheus.test/rest04", "/api/v1/patrimonio", "04,0001", True))
         self.assertIn("1 registro(s) pendente(s)", resp.get_data(as_text=True))
 
 
