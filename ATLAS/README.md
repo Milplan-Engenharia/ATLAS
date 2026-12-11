@@ -96,8 +96,8 @@ longa, o backup ou um programa externo com o banco aberto.
 - [x] Módulo 6 — Softwares: inventário de softwares do Absolute x blacklist/whitelist
       (Configurações → Absolute → Softwares); chave "apenas inconformidades" x todas as máquinas
 - [x] Registro no Protheus (ZZ4) dos notebooks (N) e desktops (D) com termo de desbloqueio
-      aprovado, pela API REST do Protheus, com fila e novas tentativas — fase 1; o formato do
-      JSON e a URL ainda dependem da equipe do Protheus (seção em Dispositivos > Geral)
+      aprovado, pela API REST do Protheus (campos ZZ4_*), com fila e novas tentativas; a URL do
+      POST ainda depende da equipe do Protheus (seção em Dispositivos > Geral)
 - [ ] Módulo 2 — User Login (usuário logado x colaborador, Protheus)
 - [ ] Módulo 3 — Active Register (máquina sem registro ativo, Protheus)
 - [ ] Usar "máquina ainda contratada" (presença/ausência no cache da EMC) como critério de
@@ -281,26 +281,25 @@ solicitações agora** na tela Geral.
 REST). Quando a TI aprova o termo (**Termo OK**) de uma solicitação feita pelo **formulário do
 ATLAS**, o equipamento é registrado na tabela **ZZ4** do Protheus para o colaborador da matrícula
 informada. As do SharePoint ficam de fora (não trazem a matrícula); as aprovadas antes de dez/2026
-também. Um equipamento por POST no endpoint configurado, com o JSON abaixo — proposta do ATLAS
-(`versaoLayout` 1.0), a confirmar com a equipe do Protheus:
+também. Um equipamento por POST no endpoint configurado, com os campos da ZZ4 no formato que a
+API do Protheus espera (dez/2026):
 
 ```json
-{"origem": "ATLAS", "versaoLayout": "1.0", "enviadoEm": "2026-12-11T14:00:00Z", "enviadoPor": "luis",
- "itens": [{"matricula": "900100", "filial": "0447", "nome": "NOME DO COLABORADOR", "tipo": "N",
-            "descricao": "NOTEBOOK DELL LATITUDE 3420", "serie": "JXMHVP3", "patrimonio": "137747",
-            "dtini": "20261210",
-            "atlas": {"solicitacao": 123, "termoAprovadoPor": "luis", "termoAprovadoEm": "2026-12-11T13:58:00Z"}}]}
+{"ZZ4_MAT": "900100", "ZZ4_NUMPAT": "137747", "ZZ4_DESCPT": "NOTEBOOK DELL LATITUDE 3420",
+ "ZZ4_DTINI": "2026-12-10", "ZZ4_NUMSER": "JXMHVP3", "ZZ4_TPEQPT": "N", "ZZ4_LOCADO": "S", "ZZ4_OPERAD": ""}
 ```
 
-- **Matrícula e filial** — cadastro **ativo** na view de colaboradores (`colaboradores.find_by_matricula`,
-  com a matrícula e o código da filial como estão no Protheus). A mesma matrícula pode estar em mais
-  de uma filial (transferências): com mais de um cadastro ativo vale o de nome igual ao da
-  solicitação (sem acento e pontuação); senão, erro. O nome vai só para conferência.
-- **Tipo** — `N` (notebook) ou `D` (desktop), pela regra da coluna Tipo do Envio à Obra
+- **ZZ4_MAT** — a matrícula, conferida no cadastro **ativo** da view de colaboradores
+  (`colaboradores.find_by_matricula`). A mesma matrícula pode estar em mais de uma filial
+  (transferências): com mais de um cadastro ativo, o nome da solicitação (sem acento e pontuação)
+  precisa apontar um deles; senão, erro. A filial e o nome não vão no JSON.
+- **ZZ4_TPEQPT** — `N` (notebook) ou `D` (desktop), pela regra da coluna Tipo do Envio à Obra
   (`atlas/device_type.py`: descrição da EMC; o gabinete do Absolute quando ela não decide, ex.:
   "WS MOBILE"). Sem tipo (ex.: monitor), erro.
-- **Descrição** — o modelo do item na EMC; **série** — os 8 últimos dígitos; **patrimônio** — o
-  imobilizado da EMC; **dtini** — dia (Brasília) do envio do formulário, AAAAMMDD.
+- **ZZ4_DESCPT** — o modelo do item na EMC; **ZZ4_NUMSER** — os 8 últimos dígitos da série;
+  **ZZ4_NUMPAT** — o imobilizado da EMC; **ZZ4_DTINI** — dia (Brasília) do envio do formulário,
+  AAAA-MM-DD; **ZZ4_LOCADO** — sempre `S` (locados da EMC); **ZZ4_OPERAD** — vazio (operadora, só
+  para linhas telefônicas).
 - **Troca de colaborador** — se o item estiver com outro colaborador sem DTFIM, o Protheus grava o
   DTFIM dele e passa o item ao novo, na mesma chamada. O mesmo colaborador de novo não pode duplicar
   (o ATLAS pode reenviar).

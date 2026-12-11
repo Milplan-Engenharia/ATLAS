@@ -704,14 +704,14 @@ class ProtheusAssetSend(db.Model):
 
     @property
     def item(self) -> dict:
-        """Equipamento do último JSON montado ({} enquanto não foi montado)."""
+        """Último JSON montado (campos ZZ4_*; {} enquanto não foi montado)."""
         import json
 
         try:
-            itens = json.loads(self.payload_json or "{}").get("itens") or []
-        except (ValueError, AttributeError):
+            payload = json.loads(self.payload_json or "{}")
+        except ValueError:
             return {}
-        return itens[0] if itens and isinstance(itens[0], dict) else {}
+        return payload if isinstance(payload, dict) else {}
 
 
 class EmcContractBranch(db.Model):

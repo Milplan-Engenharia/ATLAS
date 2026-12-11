@@ -118,7 +118,7 @@
         {% set colors = {'enviado': 'text-bg-success', 'pendente': 'text-bg-warning', 'erro': 'text-bg-danger'} %}
         <span class="badge {{ colors.get(send.status, 'text-bg-secondary') }}" title="{{ send.message or '' }}">{{ send.status_label }}</span>
         {% if send.status == 'enviado' %}
-            <div class="small text-secondary text-nowrap">{{ send.sent_at|brt('%d/%m %H:%M') }}{% if send.item.tipo %} · tipo {{ send.item.tipo }}{% endif %}</div>
+            <div class="small text-secondary text-nowrap">{{ send.sent_at|brt('%d/%m %H:%M') }}{% if send.item.ZZ4_TPEQPT %} · tipo {{ send.item.ZZ4_TPEQPT }}{% endif %}</div>
         {% else %}
             <div class="small text-wrap {{ 'text-danger' if send.status == 'erro' else 'text-secondary' }}" style="min-width: 12rem; max-width: 20rem;">{{ send.message or '' }}</div>
             {% if actions %}

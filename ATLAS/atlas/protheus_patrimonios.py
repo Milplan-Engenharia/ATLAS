@@ -6,19 +6,20 @@ registrado na ZZ4 para o colaborador da matrícula informada, pela API REST do P
 (atlas/protheus_api.py; Configurações > Conexões > Protheus > "API REST do Protheus — Patrimônios").
 As solicitações do SharePoint ficam de fora: não trazem a matrícula.
 
-Dados de cada equipamento (um por POST):
-- matrícula e filial: cadastro ATIVO do colaborador na view de colaboradores (VIEW_BI_TI_SRA). A
-  mesma matrícula pode existir em mais de uma filial (transferências); com mais de um cadastro
-  ativo, vale o de nome igual ao da solicitação. O nome vai só para conferência;
-- tipo: N (notebook) ou D (desktop), pela mesma regra da coluna Tipo do Envio à Obra
+JSON de cada equipamento (um por POST, campos da ZZ4 como a API do Protheus espera):
+- ZZ4_MAT: a matrícula da solicitação, conferida no cadastro ATIVO da view de colaboradores
+  (VIEW_BI_TI_SRA). A mesma matrícula pode existir em mais de uma filial (transferências); com
+  mais de um cadastro ativo, o nome da solicitação precisa apontar um deles (senão, erro);
+- ZZ4_TPEQPT: N (notebook) ou D (desktop), pela mesma regra da coluna Tipo do Envio à Obra
   (atlas/device_type.py: descrição da EMC; o Absolute quando ela não decide, ex.: "WS MOBILE");
-- descrição: o modelo do item na EMC (ex.: "NOTEBOOK DELL LATITUDE 3420");
-- número de série: os 8 últimos dígitos (regra da EMC em todo o ATLAS, como na ZZ4_NUMSER);
-- patrimônio: o imobilizado da EMC;
-- data de início: o dia (Brasília) do envio do formulário — a entrega com o termo assinado.
+- ZZ4_DESCPT: o modelo do item na EMC (ex.: "NOTEBOOK DELL LATITUDE 3420");
+- ZZ4_NUMSER: os 8 últimos dígitos do número de série (regra da EMC em todo o ATLAS);
+- ZZ4_NUMPAT: o imobilizado da EMC;
+- ZZ4_DTINI: o dia (Brasília) do envio do formulário, AAAA-MM-DD — a entrega com o termo assinado;
+- ZZ4_LOCADO: "S" (todo equipamento daqui é locado da EMC);
+- ZZ4_OPERAD: vazio (operadora, só para linhas telefônicas).
 Se o item estiver com outro colaborador sem DTFIM, é o Protheus que grava o DTFIM dele e passa o
-item ao novo, na mesma chamada. O JSON (LAYOUT_VERSION) é a proposta do ATLAS, a confirmar com a
-equipe do Protheus.
+item ao novo, na mesma chamada.
 
 Fila (`protheus_asset_sends`, uma linha por solicitação): o envio é tentado na hora da aprovação e,
 se não der, pela tarefa "ATLAS - Solicitações" (scripts/processar_solicitacoes.py), com espera
@@ -46,7 +47,6 @@ from atlas.timezone import format_brasilia
 
 log = logging.getLogger(__name__)
 
-LAYOUT_VERSION = "1.0"  # versão do formato do JSON (proposta do ATLAS à equipe do Protheus)
 TIPOS = {device_type.NOTEBOOK: "N", device_type.COMPUTADOR: "D"}
 TIPO_LABELS = {"N": "notebook", "D": "desktop"}
 # Espera (minutos) antes da tentativa seguinte: 1ª falha -> 5 min, 2ª -> 10 min... depois, sempre 4 h.
@@ -136,7 +136,7 @@ def _tipo(request: UnlockRequest, item: EmcContractItem) -> str:
 
 
 def _colaborador(request: UnlockRequest) -> dict:
-    """Cadastro ativo da matrícula no Protheus ({"matricula", "codigo_filial", "nome", ...})."""
+    """Cadastro ativo da matrícula no Protheus ({"matricula", "nome", "filial", ...})."""
     from atlas.colaboradores import ColaboradoresError, find_by_matricula  # lê o Protheus (pymssql)
 
     matricula = (request.matricula or "").strip()
@@ -157,17 +157,13 @@ def _colaborador(request: UnlockRequest) -> dict:
                               "solicitação não decide qual — confira o cadastro no Protheus")
         ativos = same_name
     colaborador = ativos[0]
-    if not colaborador.get("matricula") or not colaborador.get("codigo_filial"):
-        raise RecordError(f"o cadastro da matrícula {matricula} no Protheus veio sem matrícula ou filial")
+    if not colaborador.get("matricula"):
+        raise RecordError(f"o cadastro da matrícula {matricula} no Protheus veio sem a matrícula")
     return colaborador
 
 
-def _iso(value: datetime | None) -> str | None:
-    return value.strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
-
-
 def build_payload(request: UnlockRequest, performed_by: str) -> dict:
-    """JSON do POST (um equipamento). RecordError quando algum dado não pode ser montado."""
+    """JSON do POST (um equipamento, campos da ZZ4). RecordError quando algum dado não pode ser montado."""
     item = _emc_item(request)
     descricao = (item.modelo or "").strip()
     if not descricao:
@@ -176,35 +172,24 @@ def build_payload(request: UnlockRequest, performed_by: str) -> dict:
     colaborador = _colaborador(request)  # por último: é o único que consulta o Protheus
     inicio = request.submitted_at or request.unlocked_at or request.decided_at or datetime.utcnow()
     return {
-        "origem": "ATLAS",
-        "versaoLayout": LAYOUT_VERSION,
-        "enviadoEm": _iso(datetime.utcnow()),
-        "enviadoPor": performed_by,
-        "itens": [{
-            "matricula": colaborador["matricula"],
-            "filial": colaborador["codigo_filial"],
-            "nome": colaborador.get("nome") or "",
-            "tipo": tipo,
-            "descricao": descricao,
-            "serie": item.serial_key,
-            "patrimonio": (item.imobilizado or "").strip(),
-            "dtini": format_brasilia(inicio, "%Y%m%d"),
-            "atlas": {
-                "solicitacao": request.id,
-                "termoAprovadoPor": request.decided_by,
-                "termoAprovadoEm": _iso(request.decided_at),
-            },
-        }],
+        "ZZ4_MAT": colaborador["matricula"],
+        "ZZ4_NUMPAT": (item.imobilizado or "").strip(),
+        "ZZ4_DESCPT": descricao,
+        "ZZ4_DTINI": format_brasilia(inicio, "%Y-%m-%d"),
+        "ZZ4_NUMSER": item.serial_key,
+        "ZZ4_TPEQPT": tipo,
+        "ZZ4_LOCADO": "S",
+        "ZZ4_OPERAD": "",
     }
 
 
 def item_summary(item: dict) -> str:
-    """"Notebook 137747 (série JXMHVP3) para a matrícula 900100, filial 0447" — log e mensagens."""
+    """"Notebook 137747 (série JXMHVP3) para a matrícula 900100" — log e mensagens."""
     if not item:
         return ""
-    return (f"{TIPO_LABELS.get(item.get('tipo'), item.get('tipo') or 'equipamento').capitalize()} "
-            f"{item.get('patrimonio') or '—'} (série {item.get('serie') or '—'}) para a matrícula "
-            f"{item.get('matricula') or '—'}, filial {item.get('filial') or '—'}")
+    tipo = item.get("ZZ4_TPEQPT")
+    return (f"{TIPO_LABELS.get(tipo, tipo or 'equipamento').capitalize()} {item.get('ZZ4_NUMPAT') or '—'} "
+            f"(série {item.get('ZZ4_NUMSER') or '—'}) para a matrícula {item.get('ZZ4_MAT') or '—'}")
 
 
 # --- fila --------------------------------------------------------------------------------------
@@ -336,7 +321,7 @@ def send(row: ProtheusAssetSend, request: UnlockRequest, performed_by: str) -> O
     row.response_status = code
     row.response_body = (response.text or "")[:BODY_MAX]
     if 200 <= code < 300:
-        return _finish(row, request, performed_by, S.STATUS_SENT, item_summary(payload["itens"][0]))
+        return _finish(row, request, performed_by, S.STATUS_SENT, item_summary(payload))
     detail = _response_message(response)
     suffix = f": {detail}" if detail else ""
     if code in RETRY_HTTP or code >= 500:

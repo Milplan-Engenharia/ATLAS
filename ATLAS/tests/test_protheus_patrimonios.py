@@ -141,29 +141,25 @@ class ProtheusZZ4Tests(unittest.TestCase):
         req.decided_by, req.decided_at = "ana.analista", datetime(2026, 12, 11, 12, 0)
         with colaboradores(FULANO):
             payload = P.build_payload(req, "ana.analista")
-        self.assertEqual(payload["origem"], "ATLAS")
-        self.assertEqual(payload["versaoLayout"], P.LAYOUT_VERSION)
-        self.assertEqual(payload["enviadoPor"], "ana.analista")
-        self.assertEqual(len(payload["itens"]), 1)
-        item = payload["itens"][0]
-        self.assertEqual(item["matricula"], "900100")
-        self.assertEqual(item["filial"], "0447")
-        self.assertEqual(item["nome"], "FULANO DE TAL D ABREU")
-        self.assertEqual(item["tipo"], "N")
-        self.assertEqual(item["descricao"], "NOTEBOOK LENOVO E14")
-        self.assertEqual(item["serie"], "PE09L698")
-        self.assertEqual(item["patrimonio"], "145228")
-        self.assertEqual(item["dtini"], "20261210")
-        self.assertEqual(item["atlas"], {"solicitacao": req.id, "termoAprovadoPor": "ana.analista",
-                                         "termoAprovadoEm": "2026-12-11T12:00:00Z"})
+        # Formato que a API do Protheus espera: só os campos da ZZ4, nesta forma.
+        self.assertEqual(payload, {
+            "ZZ4_MAT": "900100",
+            "ZZ4_NUMPAT": "145228",
+            "ZZ4_DESCPT": "NOTEBOOK LENOVO E14",
+            "ZZ4_DTINI": "2026-12-10",
+            "ZZ4_NUMSER": "PE09L698",
+            "ZZ4_TPEQPT": "N",
+            "ZZ4_LOCADO": "S",
+            "ZZ4_OPERAD": "",
+        })
 
     def test_tipo_desktop_workstation_and_unknown(self):
         with colaboradores(FULANO):
-            desktop = P.build_payload(self.unlock_request("127720", "7XK34G3", "uid-dt"), "x")["itens"][0]
-            self.assertEqual(desktop["tipo"], "D")
-            self.assertEqual(desktop["descricao"], "COMPUTADOR DELL OPTIPLEX 7070SFF")
+            desktop = P.build_payload(self.unlock_request("127720", "7XK34G3", "uid-dt"), "x")
+            self.assertEqual(desktop["ZZ4_TPEQPT"], "D")
+            self.assertEqual(desktop["ZZ4_DESCPT"], "COMPUTADOR DELL OPTIPLEX 7070SFF")
             # "WS MOBILE" não decide pela descrição: vale o Absolute (gabinete 10 = notebook).
-            self.assertEqual(P.build_payload(self.unlock_request("200001", "9WSMOB1", "uid-ws"), "x")["itens"][0]["tipo"], "N")
+            self.assertEqual(P.build_payload(self.unlock_request("200001", "9WSMOB1", "uid-ws"), "x")["ZZ4_TPEQPT"], "N")
             with self.assertRaises(P.RecordError) as err:
                 P.build_payload(self.unlock_request("300001", "MON0001", "uid-mon"), "x")
             self.assertFalse(err.exception.retry)
@@ -184,12 +180,12 @@ class ProtheusZZ4Tests(unittest.TestCase):
         self.assertIn("não foi encontrada", str(err.exception))
         # Transferido: o cadastro desligado fica de fora, vale o ativo.
         with colaboradores(FULANO, desligado):
-            self.assertEqual(P.build_payload(req, "x")["itens"][0]["filial"], "0447")
+            self.assertEqual(P.build_payload(req, "x")["ZZ4_MAT"], "900100")
         # Mesma matrícula ativa em duas filiais: decide o nome da solicitação (sem acento e caixa).
         outro = {"nome": "BELTRANO DE SOUZA", "filial": "M.002", "demitido": False, "matricula": "900100",
                  "codigo_filial": "0002"}
         with colaboradores(outro, FULANO):
-            self.assertEqual(P.build_payload(req, "x")["itens"][0]["filial"], "0447")
+            self.assertEqual(P.build_payload(req, "x")["ZZ4_MAT"], "900100")
         req.colaborador_nome = "Outra Pessoa"
         with colaboradores(outro, FULANO), self.assertRaises(P.RecordError) as err:
             P.build_payload(req, "x")
@@ -241,23 +237,23 @@ class ProtheusZZ4Tests(unittest.TestCase):
             outcome = approve(req, "ana.analista")
         self.assertEqual(outcome.status, S.STATUS_SENT)
         self.assertEqual(outcome.category, "success")
-        self.assertIn("Notebook 145228 (série PE09L698) para a matrícula 900100, filial 0447", outcome.text)
+        self.assertIn("Notebook 145228 (série PE09L698) para a matrícula 900100", outcome.text)
         (url,), kwargs = post.call_args
         self.assertEqual(url, "https://protheus.test/rest04/WSZZ4PAT/api/atlas/v1/patrimonio")
         self.assertEqual(kwargs["headers"]["tenantId"], "04,0001")
         self.assertTrue(kwargs["headers"]["Authorization"].startswith("Basic "))
         sent = json.loads(kwargs["data"].decode("utf-8"))
-        self.assertEqual(sent["itens"][0]["matricula"], "900100")
-        self.assertEqual(sent["itens"][0]["atlas"]["termoAprovadoPor"], "ana.analista")
+        self.assertEqual(sent["ZZ4_MAT"], "900100")
+        self.assertEqual(sent["ZZ4_TPEQPT"], "N")
         row = P.send_for(req.id)
         self.assertEqual((row.status, row.attempts, row.response_status), (S.STATUS_SENT, 1, 201))
         self.assertIsNotNone(row.sent_at)
         self.assertIsNone(row.next_attempt_at)
-        self.assertEqual(row.item["tipo"], "N")
+        self.assertEqual(row.item["ZZ4_TPEQPT"], "N")
         self.assertEqual(self.events(req), [UnlockRequestLog.EVENT_APPROVED, UnlockRequestLog.EVENT_PROTHEUS_SENT])
         log = UnlockRequestLog.query.filter_by(request_id=req.id, event=UnlockRequestLog.EVENT_PROTHEUS_SENT).one()
         self.assertEqual(log.performed_by, "ana.analista")
-        self.assertIn("filial 0447", log.details)
+        self.assertIn("matrícula 900100", log.details)
 
     def test_sharepoint_request_is_not_registered(self):
         self.enable()
