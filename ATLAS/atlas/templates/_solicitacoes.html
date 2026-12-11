@@ -111,8 +111,34 @@
 </table>
 {% endmacro %}
 
-{# Todas as solicitações (visão "solicitações via formulário" da tela Geral). #}
-{% macro requests_table(rows) %}
+{# Registro do equipamento na ZZ4 do Protheus depois do termo aprovado (atlas/protheus_patrimonios.py).
+   actions=True: botão para tentar de novo agora (pendente ou erro; rota só da sede). #}
+{% macro protheus_cell(send, actions=True) %}
+    {% if send %}
+        {% set colors = {'enviado': 'text-bg-success', 'pendente': 'text-bg-warning', 'erro': 'text-bg-danger'} %}
+        <span class="badge {{ colors.get(send.status, 'text-bg-secondary') }}" title="{{ send.message or '' }}">{{ send.status_label }}</span>
+        {% if send.status == 'enviado' %}
+            <div class="small text-secondary text-nowrap">{{ send.sent_at|brt('%d/%m %H:%M') }}{% if send.item.tipo %} · tipo {{ send.item.tipo }}{% endif %}</div>
+        {% else %}
+            <div class="small text-wrap {{ 'text-danger' if send.status == 'erro' else 'text-secondary' }}" style="min-width: 12rem; max-width: 20rem;">{{ send.message or '' }}</div>
+            {% if actions %}
+            <form method="post" action="{{ url_for('geral.reenviar_protheus', request_id=send.unlock_request_id) }}" class="mt-1">
+                <input type="hidden" name="voltar" value="{{ request.script_root ~ request.full_path }}">
+                <button type="submit" class="btn btn-outline-primary btn-sm py-0 text-nowrap"
+                        title="Tenta registrar no Protheus agora">
+                    <i class="bi bi-arrow-repeat me-1"></i>{{ 'Reenviar' if send.status == 'erro' else 'Enviar agora' }}
+                </button>
+            </form>
+            {% endif %}
+        {% endif %}
+    {% else %}
+        <span class="text-secondary" title="Só as solicitações do formulário do ATLAS com termo aprovado são registradas no Protheus">—</span>
+    {% endif %}
+{% endmacro %}
+
+{# Todas as solicitações (visão "solicitações via formulário" da tela Geral). `sends`: registro no
+   Protheus por id da solicitação (protheus_patrimonios.sends_by_request). #}
+{% macro requests_table(rows, sends={}) %}
 <table class="table table-hover table-striped table-sm align-middle mb-0 table-atlas">
     <thead class="table-light">
         <tr>
@@ -123,6 +149,7 @@
             <th>Máquina (Absolute)</th>
             <th>Colaborador</th>
             <th>Situação</th>
+            <th>Protheus</th>
             <th data-no-sort>Termo</th>
             <th data-no-sort data-no-export>Código</th>
             <th>Analista</th>
@@ -141,6 +168,7 @@
                 {{ status_badge(r) }}
                 {% if r.reason %}<div class="small text-secondary text-wrap" style="max-width: 22rem;">{{ r.reason }}</div>{% endif %}
             </td>
+            <td>{{ protheus_cell(sends.get(r.id)) }}</td>
             <td>{{ termo_link(r) }}</td>
             <td>{{ codigo_cell(r) }}</td>
             <td class="small">

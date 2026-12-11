@@ -153,8 +153,10 @@ def _matricula_variants(matricula: str) -> list[str]:
 
 def find_by_matricula(matricula: str) -> list[dict]:
     """Colaboradores com a matrícula informada na view de colaboradores (VIEW_BI_TI_SRA) —
-    preenchimento do nome no formulário de desbloqueio. Uma matrícula pode existir em mais de
-    uma filial; os ativos vêm primeiro. Itens: {"nome", "filial", "demitido"}.
+    preenchimento do nome no formulário de desbloqueio e registro do equipamento no Protheus
+    (atlas/protheus_patrimonios.py). Uma matrícula pode existir em mais de uma filial; os ativos
+    vêm primeiro. Itens: {"nome", "filial" (M.451), "demitido", "matricula" e "codigo_filial" como
+    estão no Protheus (ex.: "061882", "0451")}.
 
     Filtra no SQL Server (consulta da funcionalidade como subconsulta); se a consulta
     personalizada não puder ser subconsulta (ex.: tem ORDER BY), lê tudo e filtra aqui."""
@@ -212,6 +214,8 @@ def find_by_matricula(matricula: str) -> list[dict]:
             "nome": nome,
             "filial": (filial_fmt(codigo) or codigo) if codigo else "",
             "demitido": bool(_date(row.get("DEMISSA"))),
+            "matricula": _clean(row.get("MAT"), 20) or "",
+            "codigo_filial": codigo or "",
         })
     found.sort(key=lambda e: (e["demitido"], e["nome"]))
     return found

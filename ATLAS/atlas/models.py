@@ -200,9 +200,10 @@ class ProtheusCredential(db.Model):
 class ProtheusApiConfig(db.Model):
     """API REST do Protheus para GRAVAR dados no Protheus (Configurações > Conexões > Protheus).
 
-    Primeiro uso previsto: enviar as licenças de software cadastradas no ATLAS
-    (Softwares > Contratados) para a tabela ZZY do Protheus. Separado de ProtheusCredential,
-    que é só leitura direto no SQL Server. Linha única (id=1). Senha cifrada.
+    Uso: registrar na tabela ZZ4 os notebooks e desktops entregues com termo de responsabilidade
+    aprovado (atlas/protheus_patrimonios.py). Até dez/2026 a configuração era para o envio das
+    licenças de software à tabela ZZY, que foi descontinuado sem ter sido ligado. Separado de
+    ProtheusCredential, que é só leitura direto no SQL Server. Linha única (id=1). Senha cifrada.
 
     Autenticação do REST do Protheus (TOTVS):
     - "basic": Authorization: Basic <usuário:senha> em cada requisição;
@@ -216,11 +217,15 @@ class ProtheusApiConfig(db.Model):
     AUTH_BASIC = "basic"
     AUTH_OAUTH2 = "oauth2"
     AUTH_LABELS = {AUTH_BASIC: "Basic (usuário e senha)", AUTH_OAUTH2: "OAuth2 (token do REST do Protheus)"}
+    DEFAULT_ENDPOINT = "/api/atlas/v1/patrimonio"
 
     id = db.Column(db.Integer, primary_key=True)
     enabled = db.Column(db.Boolean, nullable=False, default=False)  # envio ligado
     base_url = db.Column(db.String(500), nullable=False, default="")  # ex.: http://srvprotheus:8181/rest
-    licenses_path = db.Column(db.String(255), nullable=False, default="/api/atlas/v1/softwares")
+    # Rota que recebe o POST de cada equipamento. No banco a coluna mantém o nome da época das
+    # licenças ("licenses_path"): a rota já salva continua valendo e uma versão anterior do ATLAS
+    # ainda abre o banco.
+    endpoint_path = db.Column("licenses_path", db.String(255), nullable=False, default=DEFAULT_ENDPOINT)
     auth_type = db.Column(db.String(10), nullable=False, default=AUTH_BASIC)
     username = db.Column(db.String(255), nullable=False, default="")
     password_encrypted = db.Column(db.Text, nullable=False, default="")
@@ -625,6 +630,10 @@ class UnlockRequestLog(db.Model):
     EVENT_BLOCK_REJECTED = "bloqueio_recusado"
     EVENT_BLOCK_CANCELLED = "bloqueio_cancelado"
     EVENT_BLOCK_ERROR = "bloqueio_erro"
+    # Registro do equipamento na ZZ4 do Protheus depois do termo aprovado (atlas/protheus_patrimonios.py).
+    EVENT_PROTHEUS_SENT = "protheus_registrado"
+    EVENT_PROTHEUS_PENDING = "protheus_pendente"
+    EVENT_PROTHEUS_ERROR = "protheus_erro"
     BLOCK_EVENTS = (EVENT_BLOCK_REQUESTED, EVENT_BLOCK_APPROVED, EVENT_BLOCK_REJECTED, EVENT_BLOCK_CANCELLED,
                     EVENT_BLOCK_ERROR)
     EVENT_LABELS = {
@@ -639,6 +648,9 @@ class UnlockRequestLog(db.Model):
         EVENT_APPROVED: "Termo aprovado",
         EVENT_REBLOCKED: "Rebloqueada (termo inválido)",
         EVENT_CODE_VIEWED: "Código de desbloqueio visualizado",
+        EVENT_PROTHEUS_SENT: "Registrado no Protheus (ZZ4)",
+        EVENT_PROTHEUS_PENDING: "Registro no Protheus pendente",
+        EVENT_PROTHEUS_ERROR: "Erro no registro no Protheus",
     }
 
     id = db.Column(db.Integer, primary_key=True)
@@ -652,6 +664,54 @@ class UnlockRequestLog(db.Model):
     submitted_by = db.Column(db.String(255), nullable=True)
     performed_by = db.Column(db.String(255), nullable=False)
     details = db.Column(db.Text, nullable=True)
+
+
+class ProtheusAssetSend(db.Model):
+    """Registro de um notebook/desktop na tabela ZZ4 do Protheus pela API REST
+    (atlas/protheus_patrimonios.py): um por solicitação de desbloqueio do formulário do ATLAS
+    com o termo de responsabilidade aprovado.
+
+    Situações: "pendente" (aguardando o envio — envio desligado, modo de teste ou falha passageira,
+    com nova tentativa a partir de `next_attempt_at`); "enviado" (o Protheus aceitou); "erro" (dado
+    que o ATLAS não conseguiu montar ou que o Protheus recusou — só sai pelo "Reenviar" da sede).
+    """
+
+    __tablename__ = "protheus_asset_sends"
+
+    STATUS_PENDING = "pendente"
+    STATUS_SENT = "enviado"
+    STATUS_ERROR = "erro"
+    STATUS_LABELS = {STATUS_PENDING: "Pendente", STATUS_SENT: "Registrado", STATUS_ERROR: "Erro"}
+
+    id = db.Column(db.Integer, primary_key=True)
+    unlock_request_id = db.Column(db.Integer, unique=True, nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False, default=STATUS_PENDING, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_by = db.Column(db.String(80), nullable=True)  # quem aprovou o termo
+    attempts = db.Column(db.Integer, nullable=False, default=0)  # POSTs feitos ao Protheus
+    last_attempt_at = db.Column(db.DateTime, nullable=True)
+    next_attempt_at = db.Column(db.DateTime, nullable=True, index=True)  # pendente: quando a tarefa tenta de novo
+    sent_at = db.Column(db.DateTime, nullable=True)
+    message = db.Column(db.Text, nullable=True)  # situação em texto (motivo da pendência ou do erro)
+    # O que foi para o Protheus (último JSON montado) e a resposta dele, para conferência.
+    payload_json = db.Column(db.Text, nullable=True)
+    response_status = db.Column(db.Integer, nullable=True)
+    response_body = db.Column(db.Text, nullable=True)
+
+    @property
+    def status_label(self) -> str:
+        return self.STATUS_LABELS.get(self.status, self.status)
+
+    @property
+    def item(self) -> dict:
+        """Equipamento do último JSON montado ({} enquanto não foi montado)."""
+        import json
+
+        try:
+            itens = json.loads(self.payload_json or "{}").get("itens") or []
+        except (ValueError, AttributeError):
+            return {}
+        return itens[0] if itens and isinstance(itens[0], dict) else {}
 
 
 class EmcContractBranch(db.Model):

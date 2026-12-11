@@ -144,12 +144,12 @@
         {% endcall %}
     {% endif %}
     {% if requests_shown %}
-        <div class="card mb-0">
+        <div class="card mb-0" id="solicitacoes">
             <div class="card-header">
                 <h3 class="card-title fw-semibold">Desbloqueios por formulário</h3>
                 <div class="card-tools small text-secondary">{{ requests_shown|length }} de {{ requests_all|length }} solicitação(ões)</div>
             </div>
-            <div class="card-body p-0 table-scroll">{{ requests_table(requests_shown) }}</div>
+            <div class="card-body p-0 table-scroll">{{ requests_table(requests_shown, protheus_sends) }}</div>
         </div>
     {% elif requests_all %}
         {{ empty_state('bi-search', 'Nenhuma solicitação encontrada com os filtros aplicados.') }}

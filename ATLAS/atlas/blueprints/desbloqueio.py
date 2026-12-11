@@ -24,6 +24,7 @@ from atlas.colaboradores import ColaboradoresError, find_by_matricula
 from atlas.extensions import db
 from atlas.models import BlockRequest, UnlockRequest
 from atlas.obras import user_filiais
+from atlas.protheus_patrimonios import send_for
 from atlas.timezone import format_brasilia
 from atlas.unlock_requests import (
     CODE_WAIT_MINUTES,
@@ -203,6 +204,8 @@ def detalhe(request_id):
         r=req,
         is_requester=req.submitted_by_user_id == current_user.id,
         wait_minutes=CODE_WAIT_MINUTES,
+        # Registro do equipamento na ZZ4 do Protheus: só a sede acompanha.
+        protheus_send=send_for(req.id) if _is_sede() else None,
     )
 
 

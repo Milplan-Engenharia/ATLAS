@@ -32,13 +32,14 @@ from atlas.models import (
     EmcSnapshot,
     InstalledSoftware,
     ProtheusApiConfig,
+    ProtheusAssetSend,
     ProtheusCredential,
     SoftwareRule,
     SoftwareRuleLog,
     SyncState,
 )
 from atlas.software_rules import LIST_LABELS, add_rule, clean_rule_name, normalize_name, remove_rule, rule_conflict
-from atlas import emc_snapshots, protheus_api, sophos
+from atlas import emc_snapshots, protheus_api, protheus_patrimonios, sophos
 from atlas.protheus import FEATURES as PROTHEUS_FEATURES
 from atlas.protheus import ProtheusError, get_views, preview, sql_error, test_connection, view_name_error
 from atlas.security import decrypt_secret, encrypt_secret
@@ -112,6 +113,7 @@ def index():
         protheus_cred=protheus_cred,
         protheus_api=protheus_api.get_config(),
         protheus_api_auth_labels=ProtheusApiConfig.AUTH_LABELS,
+        protheus_fila=protheus_patrimonios.queue_counts(),
         protheus_features=PROTHEUS_FEATURES,
         protheus_views=get_views(),
         emc_cred=emc_cred,
@@ -954,11 +956,12 @@ def test_protheus():
 @bp.route("/protheus/api", methods=["POST"])
 @login_required
 def save_protheus_api():
-    """API REST do Protheus (envio de dados do ATLAS para o Protheus — atlas/protheus_api.py)."""
+    """API REST do Protheus (registro dos patrimônios na ZZ4 — atlas/protheus_api.py e
+    atlas/protheus_patrimonios.py)."""
     cfg = protheus_api.get_config()
     form = request.form
     base_url = form.get("api_base_url", "").strip().rstrip("/")
-    licenses_path = form.get("api_licenses_path", "").strip() or "/api/atlas/v1/softwares"
+    endpoint_path = form.get("api_endpoint_path", "").strip() or ProtheusApiConfig.DEFAULT_ENDPOINT
     token_path = form.get("api_token_path", "").strip() or "/api/oauth2/v1/token"
     auth_type = form.get("api_auth_type", ProtheusApiConfig.AUTH_BASIC)
     username = form.get("api_username", "").strip()
@@ -986,9 +989,10 @@ def save_protheus_api():
         flash(error, "danger")
         return back
 
+    turned_on = enabled and not cfg.enabled
     cfg.enabled = enabled
     cfg.base_url = base_url
-    cfg.licenses_path = "/" + licenses_path.lstrip("/")
+    cfg.endpoint_path = "/" + endpoint_path.lstrip("/")
     cfg.token_path = "/" + token_path.lstrip("/")
     cfg.auth_type = auth_type
     cfg.username = username
@@ -1001,6 +1005,10 @@ def save_protheus_api():
     cfg.updated_by = current_user.username
     db.session.commit()
     flash("Configuração da API REST do Protheus salva.", "success")
+    pendentes = protheus_patrimonios.queue_counts()[ProtheusAssetSend.STATUS_PENDING]
+    if turned_on and pendentes:
+        flash(f"Envio ligado: {pendentes} registro(s) pendente(s) vão ao Protheus na próxima execução da tarefa "
+              "\"ATLAS - Solicitações\" (alguns minutos).", "info")
     return back
 
 

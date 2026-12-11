@@ -20,7 +20,8 @@ Fluxo:
    desbloqueio) e a solicitação fica "Aguardando aprovação".
 3. Um analista abre o termo (link para o item no SharePoint — o ATLAS não guarda o
    arquivo) e aprova (`approve`) ou, se o termo não bater com o formulário, bloqueia de
-   novo (`reblock`, sempre pela tela de confirmação).
+   novo (`reblock`, sempre pela tela de confirmação). Aprovada uma solicitação do formulário
+   do ATLAS, o equipamento é registrado na ZZ4 do Protheus (atlas/protheus_patrimonios.py).
 
 4. Código de desbloqueio: se a máquina não sair do bloqueio (ex.: sem internet, o comando de
    desbloqueio não chega), o código que o Absolute gerou para ela no bloqueio é digitado na
@@ -584,12 +585,18 @@ def reveal_code(request: UnlockRequest, performed_by: str, as_requester: bool) -
     return str(code), "ok"
 
 
-def approve(request: UnlockRequest, performed_by: str) -> None:
+def approve(request: UnlockRequest, performed_by: str):
+    """Termo validado. Depois de gravar a aprovação, registra o equipamento na ZZ4 do Protheus
+    (atlas/protheus_patrimonios.py — só formulário do ATLAS). Devolve o resultado desse registro
+    (`Outcome`, para a mensagem da tela) ou None quando a solicitação não entra nele."""
+    from atlas.protheus_patrimonios import on_approved
+
     request.status = UnlockRequest.STATUS_APPROVED
     request.decided_at = datetime.utcnow()
     request.decided_by = performed_by
     _log(request, UnlockRequestLog.EVENT_APPROVED, performed_by, "Termo de responsabilidade validado")
     db.session.commit()
+    return on_approved(request, performed_by)
 
 
 def reblock(request: UnlockRequest, message: str, reason: str, performed_by: str) -> tuple[bool, str]:

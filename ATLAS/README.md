@@ -95,6 +95,9 @@ longa, o backup ou um programa externo com o banco aberto.
       histórico, e um agente desativado depois da ação não deve apagar o registro dela.
 - [x] Módulo 6 — Softwares: inventário de softwares do Absolute x blacklist/whitelist
       (Configurações → Absolute → Softwares); chave "apenas inconformidades" x todas as máquinas
+- [x] Registro no Protheus (ZZ4) dos notebooks (N) e desktops (D) com termo de desbloqueio
+      aprovado, pela API REST do Protheus, com fila e novas tentativas — fase 1; o formato do
+      JSON e a URL ainda dependem da equipe do Protheus (seção em Dispositivos > Geral)
 - [ ] Módulo 2 — User Login (usuário logado x colaborador, Protheus)
 - [ ] Módulo 3 — Active Register (máquina sem registro ativo, Protheus)
 - [ ] Usar "máquina ainda contratada" (presença/ausência no cache da EMC) como critério de
@@ -271,6 +274,53 @@ solicitações agora** na tela Geral.
 3. Escolher a lista e apontar as colunas de patrimônio e de número de série (e, opcional, a
    do termo); definir a data a partir da qual as respostas valem e **ativar**. Respostas
    anteriores a essa data são ignoradas (sem data, vale a partir do momento da ativação).
+
+### Registro no Protheus (ZZ4) dos equipamentos com termo aprovado
+
+`atlas/protheus_patrimonios.py` (montagem, fila e tentativas) e `atlas/protheus_api.py` (cliente
+REST). Quando a TI aprova o termo (**Termo OK**) de uma solicitação feita pelo **formulário do
+ATLAS**, o equipamento é registrado na tabela **ZZ4** do Protheus para o colaborador da matrícula
+informada. As do SharePoint ficam de fora (não trazem a matrícula); as aprovadas antes de dez/2026
+também. Um equipamento por POST no endpoint configurado, com o JSON abaixo — proposta do ATLAS
+(`versaoLayout` 1.0), a confirmar com a equipe do Protheus:
+
+```json
+{"origem": "ATLAS", "versaoLayout": "1.0", "enviadoEm": "2026-12-11T14:00:00Z", "enviadoPor": "luis",
+ "itens": [{"matricula": "900100", "filial": "0447", "nome": "NOME DO COLABORADOR", "tipo": "N",
+            "descricao": "NOTEBOOK DELL LATITUDE 3420", "serie": "JXMHVP3", "patrimonio": "137747",
+            "dtini": "20261210",
+            "atlas": {"solicitacao": 123, "termoAprovadoPor": "luis", "termoAprovadoEm": "2026-12-11T13:58:00Z"}}]}
+```
+
+- **Matrícula e filial** — cadastro **ativo** na view de colaboradores (`colaboradores.find_by_matricula`,
+  com a matrícula e o código da filial como estão no Protheus). A mesma matrícula pode estar em mais
+  de uma filial (transferências): com mais de um cadastro ativo vale o de nome igual ao da
+  solicitação (sem acento e pontuação); senão, erro. O nome vai só para conferência.
+- **Tipo** — `N` (notebook) ou `D` (desktop), pela regra da coluna Tipo do Envio à Obra
+  (`atlas/device_type.py`: descrição da EMC; o gabinete do Absolute quando ela não decide, ex.:
+  "WS MOBILE"). Sem tipo (ex.: monitor), erro.
+- **Descrição** — o modelo do item na EMC; **série** — os 8 últimos dígitos; **patrimônio** — o
+  imobilizado da EMC; **dtini** — dia (Brasília) do envio do formulário, AAAAMMDD.
+- **Troca de colaborador** — se o item estiver com outro colaborador sem DTFIM, o Protheus grava o
+  DTFIM dele e passa o item ao novo, na mesma chamada. O mesmo colaborador de novo não pode duplicar
+  (o ATLAS pode reenviar).
+- **Fila** (`protheus_asset_sends`, uma linha por solicitação) — o envio é tentado na hora da
+  aprovação; se não der, pela tarefa **"ATLAS - Solicitações"** (`retry_pending`, com espera de 5,
+  10, 20... até 240 min). A aprovação nunca falha por causa do Protheus, e nenhuma transação do
+  SQLite fica aberta durante a consulta da matrícula e o POST. Situações: **Pendente** (envio
+  desligado, modo de teste, falha passageira: sem resposta, 401/403/404/405/408/429 ou 5xx — sai
+  sozinho), **Registrado** (2xx) e **Erro** (outro 4xx, ou dado que o ATLAS não montou — só sai pelo
+  botão **Reenviar**). Sem resposta do Protheus, a tarefa para na primeira falha da rodada.
+- **Telas** — coluna **Protheus** na lista de solicitações da Geral (**Reenviar**/**Enviar agora**),
+  linha "Registro no Protheus" no detalhe da solicitação (só sede), resumo da fila no card da API e
+  eventos `protheus_registrado`/`protheus_pendente`/`protheus_erro` em Registro → Solicitações (a
+  mesma falha não se repete no log a cada tentativa).
+- **Configuração** — Configurações → Conexões → Protheus → **API REST do Protheus — Patrimônios
+  (ZZ4)**: URL do REST, **Endpoint dos patrimônios** (no banco, coluna `licenses_path`, da época das
+  licenças), autenticação, `tenantId`, tempo limite e **Envio ao Protheus ligado**. Desligado, os
+  registros ficam pendentes e vão quando ele for ligado. "Testar conexão" (Basic) faz um GET no
+  endpoint: 405 = rota existe e só aceita POST (ok); 404 = falha (até dez/2026 o 404 contava como
+  ok). Em modo de teste nada é enviado.
 
 ## Módulo 1 — Computer Name
 
@@ -599,8 +649,9 @@ URL `/softwares/contratados/`).
   perpétuas não entram. O e-mail só inclui softwares com "Notificar" ligado no Catálogo (desligado
   por padrão). A sede recebe a lista completa e cada obra, nos Contatos das Filiais, as licenças dos
   usuários cadastrados nela (filial do colaborador no último snapshot do Protheus).
-- **Envio ao Protheus (futuro)** — `protheus_api.license_payload`: `ZZY_CODIGO` = código do
-  ATLAS (único por licença); valor e perpétua no bloco `atlas`. IDENT não é enviado.
+- **Envio ao Protheus (descontinuado em dez/2026)** — as licenças não são gravadas no Protheus
+  (tabela ZZY). A API REST do Protheus, que estava reservada a isso, passou a registrar os
+  patrimônios na ZZ4 (ver "Registro no Protheus (ZZ4)" em Dispositivos > Geral).
 - **Próximo passo de automação** — ler as notas fiscais na caixa automation@milplan.com.br
   (Graph Mail.Read, como os comprovantes da EMC) para preencher valor, fornecedor (pelo CNPJ) e
   vencimento (data de emissão + 12 meses) automaticamente (`LicenseRenewal.SOURCE_EMAIL`).

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_solicitacoes.html" import status_badge, origem_badge with context %}
+{% from "_solicitacoes.html" import status_badge, origem_badge, protheus_cell with context %}
 {% block title %}Solicitação de desbloqueio{% endblock %}
 {% block page_subtitle %}
 <p class="text-secondary mb-0 small">Patrimônio {{ r.patrimonio }} · enviada em {{ r.submitted_at|brt('%d/%m/%Y %H:%M') }} por {{ r.submitted_by or '—' }}</p>
@@ -33,6 +33,7 @@
                         {% else %}—{% endif %}
                     </dd>
                     {% if r.decided_by %}<dt class="col-5">Análise da TI</dt><dd class="col-7">{{ r.decided_by }} em {{ r.decided_at|brt('%d/%m/%Y %H:%M') }}</dd>{% endif %}
+                    {% if protheus_send %}<dt class="col-5">Registro no Protheus</dt><dd class="col-7">{{ protheus_cell(protheus_send, actions=False) }}</dd>{% endif %}
                 </dl>
             </div>
         </div>

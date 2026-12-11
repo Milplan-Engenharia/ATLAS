@@ -7,6 +7,10 @@ validar o termo. O instalador registra a tarefa agendada "ATLAS - Solicitações
 este script com `--agendado` a cada poucos minutos — e ele só lê a lista no intervalo
 configurado em Configurações > Conexões > SharePoint.
 
+A cada execução também tenta de novo o registro no Protheus (tabela ZZ4) dos equipamentos com
+termo aprovado que ficaram pendentes (atlas/protheus_patrimonios.py::retry_pending), com ou sem
+o SharePoint ligado.
+
 Uso:
     venv\\Scripts\\python.exe scripts\\processar_solicitacoes.py              (lê agora)
     venv\\Scripts\\python.exe scripts\\processar_solicitacoes.py --agendado   (só se estiver na hora)
@@ -27,6 +31,7 @@ from atlas import create_app  # noqa: E402
 from atlas.agendamento import claim, finish  # noqa: E402
 from atlas.config import BASE_DIR  # noqa: E402
 from atlas.extensions import db  # noqa: E402
+from atlas.protheus_patrimonios import retry_pending  # noqa: E402
 from atlas.timezone import BRASILIA  # noqa: E402
 from atlas.unlock_requests import get_config, process_requests, retry_form_errors  # noqa: E402
 
@@ -63,6 +68,16 @@ def run(agendado: bool) -> int:
                      retry.read, retry.unlocked, retry.errors)
         for message in retry.messages:
             log.warning(message)
+        # Registro no Protheus (ZZ4) dos equipamentos com termo aprovado que ficaram pendentes.
+        try:
+            protheus = retry_pending()
+        except Exception:
+            db.session.rollback()
+            log.exception("Protheus (ZZ4): erro inesperado ao reenviar os registros pendentes.")
+        else:
+            if protheus["tentados"]:
+                log.info("Protheus (ZZ4): %s tentativa(s): %s registrado(s), %s ainda pendente(s), %s com erro.",
+                         protheus["tentados"], protheus["enviado"], protheus["pendente"], protheus["erro"])
         if not get_config().enabled:
             return 0  # função desativada em Configurações: nada a fazer, sem poluir o log
         if agendado and not claim("sharepoint"):

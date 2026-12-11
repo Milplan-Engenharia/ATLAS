@@ -9,6 +9,8 @@ no cache `devices` pelo mesmo "Atualizar dados" (`data_sync.sync_absolute`).
 Também é a tela oficial das solicitações de desbloqueio enviadas pelo formulário das
 filiais (`atlas/unlock_requests.py`): seção "Pendentes de aprovação" no topo e uma chave
 que troca a lista de dispositivos pela lista de todas as solicitações (`?visao=solicitacoes`).
+Nessa lista, a coluna Protheus mostra o registro do equipamento na ZZ4 depois do termo aprovado
+(atlas/protheus_patrimonios.py), com "Reenviar" para o que ficou pendente ou deu erro.
 As solicitações de bloqueio das obras (`atlas/block_requests.py`) também ficam nessa seção:
 o analista aprova (tela de confirmação -> bloqueio no Absolute) ou recusa.
 
@@ -43,7 +45,8 @@ from atlas.emc_movimentos import (
 )
 from atlas.extensions import db
 from atlas.obras import devices_for_user, filial_choices
-from atlas.models import AbsoluteCredential, BlockRequest, Device, SyncState, UnlockRequest
+from atlas.models import AbsoluteCredential, BlockRequest, Device, ProtheusAssetSend, SyncState, UnlockRequest
+from atlas.protheus_patrimonios import resend, send_for, sends_by_request
 from atlas.sync_ui import flash_sync_wait, run_sync_all, sync_blocked_until
 from atlas.table_filters import apply_filters, choice_options, read_filters_from_args
 from atlas.timezone import format_brasilia
@@ -134,6 +137,7 @@ def index():
             **common,
             requests_all=all_requests,
             requests_shown=shown,
+            protheus_sends=sends_by_request(r.id for r in shown),
             filters=filters,
             filter_options=filter_options,
             devices=[],
@@ -325,9 +329,28 @@ def _pending_request_or_none(request_id: int):
 def aprovar_solicitacao(request_id):
     req = _pending_request_or_none(request_id)
     if req is not None:
-        approve(req, current_user.username)
+        protheus = approve(req, current_user.username)
         flash(f"Termo de {req.device_name or req.patrimonio} aprovado. A máquina continua liberada.", "success")
+        if protheus is not None:
+            flash(protheus.text, protheus.category)
     return _back_to(request.form.get("visao"))
+
+
+@bp.route("/solicitacoes/<int:request_id>/protheus", methods=["POST"])
+@login_required
+def reenviar_protheus(request_id):
+    """"Reenviar" do registro do equipamento no Protheus (ZZ4) — pendente ou com erro."""
+    row = send_for(request_id)
+    if row is None or row.status == ProtheusAssetSend.STATUS_SENT:
+        flash("Esta solicitação não tem registro no Protheus a reenviar.", "warning")
+    else:
+        outcome = resend(row, current_user.username)
+        flash(outcome.text, outcome.category)
+    # Volta para a mesma lista (com os filtros); só caminhos da própria tela.
+    voltar = request.form.get("voltar") or ""
+    if not voltar.startswith(url_for("geral.index") + "?") or "//" in voltar:
+        voltar = url_for("geral.index", visao=VISAO_SOLICITACOES)
+    return redirect(voltar + "#solicitacoes")
 
 
 @bp.route("/solicitacoes/<int:request_id>/confirmar-rebloqueio", methods=["POST"])

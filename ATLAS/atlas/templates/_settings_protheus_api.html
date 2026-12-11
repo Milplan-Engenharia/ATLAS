@@ -1,8 +1,10 @@
-{# Configurações > Conexões > Protheus: API REST para GRAVAR no Protheus (rotas settings.save_protheus_api /
-   test_protheus_api; regras em atlas/protheus_api.py). A leitura continua pelo SQL Server (card acima). #}
+{# Configurações > Conexões > Protheus: API REST para GRAVAR no Protheus — registro dos patrimônios na ZZ4
+   (rotas settings.save_protheus_api / test_protheus_api; regras em atlas/protheus_api.py e
+   atlas/protheus_patrimonios.py). A leitura continua pelo SQL Server (card acima). #}
+{% set fila = protheus_fila or {} %}
 <div class="card card-outline {{ 'card-success' if protheus_api.enabled else 'card-secondary' }}" id="protheus-api">
     <div class="card-header">
-        <h3 class="card-title fw-semibold"><i class="bi bi-cloud-upload me-1"></i>API REST do Protheus (envio de dados)</h3>
+        <h3 class="card-title fw-semibold"><i class="bi bi-cloud-upload me-1"></i>API REST do Protheus — Patrimônios (ZZ4)</h3>
         <div class="card-tools d-flex align-items-center gap-2">
             {% if protheus_api.last_test_at %}
                 <span class="badge {{ 'text-bg-success' if protheus_api.last_test_ok else 'text-bg-danger' }}"
@@ -15,10 +17,19 @@
     </div>
     <form method="post" action="{{ url_for('settings.save_protheus_api') }}" autocomplete="off">
         <div class="card-body">
+            <p class="small text-secondary mb-2">
+                Usada para o ATLAS <strong>gravar</strong> no Protheus: quando a TI aprova o termo de responsabilidade de um desbloqueio
+                feito pelo formulário do ATLAS (Dispositivos &gt; Bloqueio/Desbloqueio), o equipamento é registrado na tabela ZZ4 para
+                o colaborador da matrícula informada — tipo <strong>N</strong> (notebook) ou <strong>D</strong> (desktop), descrição
+                da EMC, número de série (8 últimos dígitos), patrimônio e data de início (dia do formulário). Se o item estiver com
+                outro colaborador sem DTFIM, o Protheus grava o DTFIM dele e passa o item ao novo.
+            </p>
             <p class="small text-secondary">
-                Usada para o ATLAS <strong>gravar</strong> no Protheus — primeiro uso: registrar na tabela ZZY as licenças cadastradas em
-                Softwares &gt; Contratados. O envio ainda não está implementado: preencha e teste a conexão quando o endpoint
-                existir no Protheus.
+                Com o envio desligado, os registros ficam pendentes e vão quando ele for ligado. Falhas são tentadas de novo pela
+                tarefa "ATLAS - Solicitações"; recusas do Protheus ficam com erro até a sede usar "Reenviar".
+                <a href="{{ url_for('geral.index', visao='solicitacoes') }}#solicitacoes">
+                    Fila: {{ fila.get('pendente', 0) }} pendente(s), {{ fila.get('erro', 0) }} com erro,
+                    {{ fila.get('enviado', 0) }} registrado(s)</a>.
             </p>
             <div class="row g-3">
                 <div class="col-md-7">
@@ -28,10 +39,10 @@
                     <div class="form-text">Endereço base do serviço REST do AppServer (sem a rota do endpoint).</div>
                 </div>
                 <div class="col-md-5">
-                    <label for="api_licenses_path" class="form-label">Endpoint das licenças</label>
-                    <input type="text" class="form-control font-monospace" id="api_licenses_path" name="api_licenses_path"
-                           value="{{ protheus_api.licenses_path }}" placeholder="/api/atlas/v1/softwares" maxlength="255">
-                    <div class="form-text">Rota que recebe o POST com as licenças (combinada com a equipe do Protheus).</div>
+                    <label for="api_endpoint_path" class="form-label">Endpoint dos patrimônios</label>
+                    <input type="text" class="form-control font-monospace" id="api_endpoint_path" name="api_endpoint_path"
+                           value="{{ protheus_api.endpoint_path }}" placeholder="{{ protheus_api.DEFAULT_ENDPOINT }}" maxlength="255">
+                    <div class="form-text">Rota que recebe o POST de cada equipamento (combinada com a equipe do Protheus). Vai depois da URL.</div>
                 </div>
                 <div class="col-md-4">
                     <label for="api_auth_type" class="form-label">Autenticação</label>
@@ -84,7 +95,7 @@
             <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Salvar API</button>
             {% if protheus_api.is_configured() %}
                 <button type="submit" form="test-protheus-api" class="btn btn-outline-secondary"
-                        title="OAuth2: pede um token. Basic: GET autenticado no endpoint das licenças.">
+                        title="OAuth2: pede um token. Basic: GET autenticado no endpoint dos patrimônios (nada é gravado).">
                     <i class="bi bi-plug me-1"></i>Testar conexão
                 </button>
             {% endif %}

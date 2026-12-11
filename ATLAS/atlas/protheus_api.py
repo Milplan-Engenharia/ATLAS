@@ -1,27 +1,25 @@
-"""API REST do Protheus — envio de dados do ATLAS para o Protheus (Configurações > Conexões >
-Protheus > "API REST do Protheus").
+"""API REST do Protheus — o ATLAS grava no Protheus (Configurações > Conexões > Protheus >
+"API REST do Protheus — Patrimônios (ZZ4)").
 
-Primeiro uso previsto: registrar no Protheus (tabela ZZY) as licenças de software cadastradas
-no ATLAS (Softwares > Contratados). O envio em si ainda não está ligado a nenhuma tela/tarefa:
-aqui ficam a configuração, o teste de conexão e o formato da requisição (`license_payload`),
-combinado com a equipe do Protheus antes de o endpoint existir.
+Uso: registrar na tabela ZZ4 os notebooks e desktops entregues com termo de responsabilidade
+aprovado. A montagem do registro, a fila e as novas tentativas ficam em
+atlas/protheus_patrimonios.py; aqui ficam a configuração, a autenticação, o teste de conexão e o POST.
 
-Leitura continua pelo SQL Server (atlas/protheus.py); esta API é só para gravar.
+Até dez/2026 esta API estava reservada ao envio das licenças de software (tabela ZZY), que foi
+descontinuado sem ter sido ligado. A leitura do Protheus continua pelo SQL Server (atlas/protheus.py).
 """
+import json
 from base64 import b64encode
-from datetime import datetime
 
 import requests
 
 from atlas.extensions import db
-from atlas.models import ProtheusApiConfig, SoftwareLicense
+from atlas.models import ProtheusApiConfig
 from atlas.security import decrypt_secret
-
-LAYOUT_VERSION = "1.0"  # versão do formato do JSON combinado com o Protheus
 
 
 class ProtheusApiError(Exception):
-    pass
+    """Sem resposta do Protheus (rede, certificado, tempo esgotado) ou credencial que não serve."""
 
 
 def get_config() -> ProtheusApiConfig:
@@ -79,72 +77,47 @@ def headers(cfg: ProtheusApiConfig) -> dict[str, str]:
 
 
 def test_connection(cfg: ProtheusApiConfig | None = None) -> str:
-    """Confere se o REST responde e se as credenciais passam. No OAuth2 pede um token; no
-    Basic faz um GET autenticado no endpoint de licenças (404/405 = servidor e login ok,
-    endpoint ainda não publicado)."""
+    """Confere se o REST responde e se as credenciais passam. No OAuth2 pede um token; no Basic faz
+    um GET autenticado no endpoint dos patrimônios: 405 (método não permitido) mostra que a rota
+    existe e só aceita o POST do envio; 404 é falha, porque nada garante que a rota exista nesse
+    endereço (até dez/2026 o teste dava 404 como "ok", o que escondia URL errada)."""
     cfg = cfg or get_config()
     if not cfg.is_configured():
         raise ProtheusApiError("informe e salve a URL, o usuário e a senha da API")
     if cfg.auth_type == ProtheusApiConfig.AUTH_OAUTH2:
         get_token(cfg)
         return "token OAuth2 obtido com sucesso"
+    url = cfg.url(cfg.endpoint_path)
     try:
-        response = requests.get(cfg.url(cfg.licenses_path), headers=headers(cfg),
-                                timeout=cfg.timeout_seconds or 30, verify=cfg.verify_tls)
+        response = requests.get(url, headers=headers(cfg), timeout=cfg.timeout_seconds or 30, verify=cfg.verify_tls)
     except requests.RequestException as exc:
         raise ProtheusApiError(f"sem resposta de {cfg.base_url}: {exc}") from exc
     if response.status_code in (401, 403):
         raise ProtheusApiError(f"usuário ou senha recusados (HTTP {response.status_code})")
-    if response.status_code in (404, 405):
-        return f"servidor respondeu e aceitou o login; o endpoint {cfg.licenses_path} ainda não existe (HTTP {response.status_code})"
+    if response.status_code == 404:
+        raise ProtheusApiError(
+            f"o servidor respondeu, mas não encontrou {url} (HTTP 404) — confira a URL e o endpoint com a equipe "
+            "do Protheus (se o serviço só aceita POST e devolve 404 no GET, o primeiro envio é que confirma)"
+        )
+    if response.status_code == 405:
+        return "endpoint encontrado; ele não aceita GET (HTTP 405), como esperado para o envio por POST"
     if response.status_code >= 500:
         raise ProtheusApiError(f"erro no servidor do Protheus (HTTP {response.status_code}): {response.text[:300]}")
     return f"servidor respondeu (HTTP {response.status_code})"
 
 
-# --- formato do envio das licenças ----------------------------------------------------
+# --- envio ---------------------------------------------------------------------------------
 
 
-def _date(value) -> str:
-    return value.strftime("%Y%m%d") if value else ""  # data no padrão do Protheus (AAAAMMDD)
-
-
-def license_item(lic: SoftwareLicense, key: str | None) -> dict:
-    """Uma licença no formato da tabela ZZY (colunas da VIEW_BI_TI_SOFT).
-
-    Sem IDENT: na view ele é a junção com outra tabela (centro de custo, matrícula e nome do
-    colaborador) e não é gravado pelo ATLAS — o vínculo com o colaborador será tratado à parte.
-    """
-    return {
-        "ZZY_GRUPO": lic.grupo or "",
-        # Código do ATLAS (único por licença; a ZZY tinha códigos repetidos).
-        "ZZY_CODIGO": lic.codigo,
-        "ZZY_DESCRI": lic.descricao or "",
-        "ZZY_LICENC": key or "",
-        "ZZY_LOCADO": "" if lic.locado is None else ("S" if lic.locado else "N"),
-        "ZZY_NF": lic.nota_fiscal or "",
-        "ZZY_FORNEC": lic.fornecedor or "",
-        "ZZY_DTNF": _date(lic.data_nf),
-        "ZZY_DTFIM": _date(lic.data_fim),
-        "ZZY_FILCOM": lic.filial_compra or "",
-        "ZZY_STATUS": lic.status or "",
-        "atlas": {
-            "id": lic.id,
-            "codigo": lic.codigo,
-            "perpetua": lic.perpetua,
-            "valor": None if lic.valor_centavos is None else round(lic.valor_centavos / 100, 2),
-            "atualizadoEm": (lic.updated_at or lic.created_at or datetime.utcnow()).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        },
-    }
-
-
-def license_payload(items: list[tuple[SoftwareLicense, str | None]], performed_by: str, operation: str = "upsert") -> dict:
-    """Corpo do POST <licenses_path>: lote de licenças (inclusão/alteração por ZZY_CODIGO)."""
-    return {
-        "origem": "ATLAS",
-        "versaoLayout": LAYOUT_VERSION,
-        "operacao": operation,  # "upsert" (inclui ou altera pelo código) | "delete"
-        "enviadoEm": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "enviadoPor": performed_by,
-        "itens": [license_item(lic, key) for lic, key in items],
-    }
+def post(payload: dict, cfg: ProtheusApiConfig | None = None) -> requests.Response:
+    """POST do JSON (UTF-8) no endpoint dos patrimônios. ProtheusApiError quando não há resposta
+    (rede, certificado, tempo esgotado) ou o token OAuth2 é recusado; qualquer resposta HTTP é
+    devolvida para quem chamou interpretar (atlas/protheus_patrimonios.py)."""
+    cfg = cfg or get_config()
+    url = cfg.url(cfg.endpoint_path)
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    try:
+        return requests.post(url, data=body, headers=headers(cfg), timeout=cfg.timeout_seconds or 30,
+                             verify=cfg.verify_tls)
+    except requests.RequestException as exc:
+        raise ProtheusApiError(f"sem resposta de {url}: {exc}") from exc
