@@ -104,8 +104,9 @@ class Outcome:
 
 
 def applies(request: UnlockRequest) -> bool:
-    """Só solicitações do formulário do ATLAS (as do SharePoint não trazem a matrícula)."""
-    return request.origem == UnlockRequest.ORIGEM_ATLAS and bool((request.matricula or "").strip())
+    """Só solicitações com matrícula: as do formulário do ATLAS e as do SharePoint que receberam a
+    matrícula pela importação retroativa (atlas/protheus_retroativo.py) — a lista não a traz."""
+    return bool((request.matricula or "").strip())
 
 
 def _serial_key(value: str | None) -> str:

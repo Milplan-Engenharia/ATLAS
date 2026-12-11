@@ -634,6 +634,8 @@ class UnlockRequestLog(db.Model):
     EVENT_PROTHEUS_SENT = "protheus_registrado"
     EVENT_PROTHEUS_PENDING = "protheus_pendente"
     EVENT_PROTHEUS_ERROR = "protheus_erro"
+    # Matrícula/nome gravados pela importação retroativa dos termos (atlas/protheus_retroativo.py).
+    EVENT_MATRICULA_SET = "matricula_informada"
     BLOCK_EVENTS = (EVENT_BLOCK_REQUESTED, EVENT_BLOCK_APPROVED, EVENT_BLOCK_REJECTED, EVENT_BLOCK_CANCELLED,
                     EVENT_BLOCK_ERROR)
     EVENT_LABELS = {
@@ -651,6 +653,7 @@ class UnlockRequestLog(db.Model):
         EVENT_PROTHEUS_SENT: "Registrado no Protheus (ZZ4)",
         EVENT_PROTHEUS_PENDING: "Registro no Protheus pendente",
         EVENT_PROTHEUS_ERROR: "Erro no registro no Protheus",
+        EVENT_MATRICULA_SET: "Matrícula informada (importação retroativa)",
     }
 
     id = db.Column(db.Integer, primary_key=True)

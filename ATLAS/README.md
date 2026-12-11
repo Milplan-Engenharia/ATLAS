@@ -280,8 +280,8 @@ solicitações agora** na tela Geral.
 `atlas/protheus_patrimonios.py` (montagem, fila e tentativas) e `atlas/protheus_api.py` (cliente
 REST). Quando a TI aprova o termo (**Termo OK**) de uma solicitação feita pelo **formulário do
 ATLAS**, o equipamento é registrado na tabela **ZZ4** do Protheus para o colaborador da matrícula
-informada. As do SharePoint ficam de fora (não trazem a matrícula); as aprovadas antes de dez/2026
-também. Um equipamento por POST no endpoint configurado, com os campos da ZZ4 no formato que a
+informada. As do SharePoint (não trazem a matrícula) e as aprovadas antes de dez/2026 entram pela
+importação retroativa (abaixo). Um equipamento por POST no endpoint configurado, com os campos da ZZ4 no formato que a
 API do Protheus espera (dez/2026):
 
 ```json
@@ -322,6 +322,18 @@ sucesso: **HTTP 201** com `{"status": "OK", "mensagem": "Patrimonio vinculado co
   linha "Registro no Protheus" no detalhe da solicitação (só sede), resumo da fila no card da API e
   eventos `protheus_registrado`/`protheus_pendente`/`protheus_erro` em Registro → Solicitações (a
   mesma falha não se repete no log a cada tentativa).
+- **Importação retroativa** (termos aprovados antes da integração, dez/2026) —
+  `scripts/importar_termos_protheus.py <planilha.csv>` (prévia: não grava nem envia nada) e
+  `... --enviar` (`atlas/protheus_retroativo.py`). A planilha tem uma linha por termo, com Data do
+  termo, Origem, Patrimônio, Número de série, Matrícula, Nome no termo, **Registrar** (Sim/Não) e
+  Observação; as do SharePoint trazem nela a matrícula que a lista não tinha. Cada linha "Sim" é
+  ligada à solicitação aprovada do mesmo patrimônio e série (a do dia do termo; senão a mais
+  próxima). No envio, a matrícula/nome da planilha são gravados na solicitação (evento
+  `matricula_informada` no log) e ela segue o caminho normal (fila, coluna Protheus, Reenviar), do
+  termo mais antigo para o mais novo. Ao lado da planilha sai `<planilha>_relatorio_<data>.csv`
+  com o resultado de cada linha (Erro e A corrigir primeiro). Pode ser importada de novo depois de
+  corrigida: solicitação já Registrada nunca é reenviada. Sem resposta do Protheus, para e as
+  restantes ficam "Não tentado". Em modo de teste ou com o envio desligado, `--enviar` é recusado.
 - **Configuração** — Configurações → Conexões → Protheus → **API REST do Protheus — Patrimônios
   (ZZ4)**: URL do REST, **Endpoint dos patrimônios** (no banco, coluna `licenses_path`, da época das
   licenças), autenticação, `tenantId`, tempo limite e **Envio ao Protheus ligado**. Desligado, os
