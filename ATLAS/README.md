@@ -286,7 +286,8 @@ API do Protheus espera (dez/2026):
 
 ```json
 {"ZZ4_MAT": "900100", "ZZ4_NUMPAT": "137747", "ZZ4_DESCPT": "NOTEBOOK DELL LATITUDE 3420",
- "ZZ4_DTINI": "2026-12-10", "ZZ4_NUMSER": "JXMHVP3", "ZZ4_TPEQPT": "N", "ZZ4_LOCADO": "S"}
+ "ZZ4_DTINI": "2026-12-10", "ZZ4_NUMSER": "JXMHVP3", "ZZ4_TPEQPT": "N", "ZZ4_LOCADO": "S",
+ "ZZ4_OPERAD": "N"}
 ```
 
 Endpoint: `<URL do REST>/api/v1/patrimonio`, com URL do REST
@@ -303,8 +304,8 @@ sucesso: **HTTP 201** com `{"status": "OK", "mensagem": "Patrimonio vinculado co
   "WS MOBILE"). Sem tipo (ex.: monitor), erro.
 - **ZZ4_DESCPT** — o modelo do item na EMC; **ZZ4_NUMSER** — os 8 últimos dígitos da série;
   **ZZ4_NUMPAT** — o imobilizado da EMC; **ZZ4_DTINI** — dia (Brasília) do envio do formulário,
-  AAAA-MM-DD; **ZZ4_LOCADO** — sempre `S` (locados da EMC). **ZZ4_OPERAD** (operadora, só para
-  linhas telefônicas) não vai: o Protheus grava vazio.
+  AAAA-MM-DD; **ZZ4_LOCADO** — sempre `S` (locados da EMC); **ZZ4_OPERAD** — sempre `N` para
+  notebooks e desktops (a operadora só existe nas linhas telefônicas).
 - **Troca de colaborador** — se o item estiver com outro colaborador sem DTFIM, o Protheus grava o
   DTFIM dele e passa o item ao novo, na mesma chamada. O mesmo item de novo para a mesma matrícula
   não duplica: a API responde **HTTP 409** com o JSON dela embrulhado em `errorMessage`

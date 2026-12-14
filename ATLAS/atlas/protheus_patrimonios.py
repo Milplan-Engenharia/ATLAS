@@ -16,8 +16,8 @@ JSON de cada equipamento (um por POST, campos da ZZ4 como a API do Protheus espe
 - ZZ4_NUMSER: os 8 últimos dígitos do número de série (regra da EMC em todo o ATLAS);
 - ZZ4_NUMPAT: o imobilizado da EMC;
 - ZZ4_DTINI: o dia (Brasília) do envio do formulário, AAAA-MM-DD — a entrega com o termo assinado;
-- ZZ4_LOCADO: "S" (todo equipamento daqui é locado da EMC).
-ZZ4_OPERAD (operadora, só para linhas telefônicas) não vai: o Protheus grava vazio.
+- ZZ4_LOCADO: "S" (todo equipamento daqui é locado da EMC);
+- ZZ4_OPERAD: "N" — sempre, para notebooks e desktops (a operadora só existe nas linhas telefônicas).
 Resposta (testada na base de testes em 11/12/2026): HTTP 201 com {"status": "OK", "mensagem":
 "Patrimonio vinculado com sucesso.", "seq": ...}. Um 2xx com "status" diferente de OK é recusa.
 O mesmo item de novo para a mesma matrícula não duplica: HTTP 409 com {"errorCode": 409,
@@ -185,6 +185,7 @@ def build_payload(request: UnlockRequest, performed_by: str) -> dict:
         "ZZ4_NUMSER": item.serial_key,
         "ZZ4_TPEQPT": tipo,
         "ZZ4_LOCADO": "S",
+        "ZZ4_OPERAD": "N",
     }
 
 

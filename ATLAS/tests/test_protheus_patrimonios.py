@@ -150,6 +150,7 @@ class ProtheusZZ4Tests(unittest.TestCase):
             "ZZ4_NUMSER": "PE09L698",
             "ZZ4_TPEQPT": "N",
             "ZZ4_LOCADO": "S",
+            "ZZ4_OPERAD": "N",
         })
 
     def test_tipo_desktop_workstation_and_unknown(self):
